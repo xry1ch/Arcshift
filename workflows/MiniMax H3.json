@@ -1,0 +1,59 @@
+{
+  "source": "H3 I2VA PLAGUE.json",
+  "defaults": {
+    "mode": "i2va",
+    "scaleMode": "mp",
+    "megapixels": 0.98,
+    "width": 1344,
+    "height": 768,
+    "duration": 5,
+    "steps": 13,
+    "sampler": "euler",
+    "scheduler": "beta",
+    "seed": 657314389011045,
+    "randomSeed": false,
+    "sparseRatio": 0.85,
+    "lowVram": true,
+    "h3Cache": true,
+    "model": "H3\\h3ErosMax_beta6_int8.safetensors",
+    "textEncoder": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "vae": "minimax_h3_video_vae_fp16.safetensors",
+    "audioVae": "minimax_h3_audio_vae_fp32.safetensors",
+    "loras": []
+  },
+  "patches": {
+    "sparse": {
+      "sparsity_ratio": 0.85,
+      "block_size": "32",
+      "min_seq_len": 12288,
+      "dense_last_steps": 0,
+      "protect_audio": false,
+      "enabled": true,
+      "dense_steps": "0",
+      "dense_backend": "comfy_kitchen",
+      "disable_fp16_accum": true,
+      "stabilize_motion": false,
+      "reference_protection": "Off",
+      "tail_correction": false,
+      "use_int8_qk": false,
+      "engine": "comfy_kitchen"
+    },
+    "lowAttention": {
+      "head_chunks": 4
+    },
+    "lowFeedForward": {
+      "chunks": 2,
+      "seq_threshold": 4096
+    },
+    "cache": {
+      "reuse_threshold": 0.05,
+      "start_percent": 0.3,
+      "end_percent": 0.8,
+      "max_steps": 1,
+      "device": "cpu",
+      "verbose": false
+    },
+    "loraMode": "normal",
+    "loraFix": "port"
+  }
+}

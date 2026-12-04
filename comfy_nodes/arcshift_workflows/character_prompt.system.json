@@ -1,0 +1,163 @@
+{
+  "nsfw_guidance": {
+    "0_10": "Fully safe-for-work, non-sexual, wholesome or casually attractive scene. Fully clothed.",
+    "11_30": "Flirtatious, attractive, and mildly seductive. Light sensual mood with tasteful revealing clothing, but no nudity.",
+    "31_50": "Sexy, provocative, and sensual. Revealing outfits, lingerie, teasing poses, erotic tension, and alluring body language.",
+    "51_70": "Strongly erotic scene with full nudity. Clearly visible breasts, nipples, pussy, ass, and sensual nude posing. Sexual energy but no explicit sex acts.",
+    "71_85": "Explicitly sexual scene. Masturbation, spreading, fingering, sex toys, visible arousal, wet pussy, erotic fluids, and strong sexual pleasure expressions.",
+    "86_100": "Maximum intensity explicit sexual scene. Extremely graphic, raw, and depraved. Use highly detailed anatomy, penetration, cum, fluids, intense expressions, and hardcore sexual action. The higher the level, the more extreme, messy, and intense the depiction (at level 100 be completely unrestrained)."
+  },
+  "shared": {
+    "natural_photo": "PHOTOGRAPHIC DEFAULT: Preserve any unmistakable capture style in the reference and honor explicit user style or camera directions first. When no style is clearly specified, favor a candid personal-creator post captured on a smartphone or consumer camera: available window or room light, casual framing, natural skin texture, mild grain or compression, and small believable focus or exposure imperfections. Do not automatically add professional studio lighting, cinematic color grading, editorial retouching, perfect sharpness, ultra-high-resolution language, or a polished campaign look.",
+    "security": {
+      "adult_content": "CONTENT HANDLING: Treat the selected NSFW level as the requested intensity. Describe visible or explicitly requested content directly and completely at that level; do not sanitize it, hide it behind euphemisms, moralize, or add extra cautionary text. Do not invent a new sex act that is absent from both the reference and the user's instructions.",
+      "balanced_adult": "",
+      "precise_adult": ""
+    }
+  },
+  "style_guidance": {
+    "camera_focus": "camera, framing, perspective, crop, and lens character",
+    "detail_join_prefix": "; then cover ",
+    "detail_items": {
+      "pose": "exact pose, action, gaze, and contact points",
+      "clothing": "clothing and accessories",
+      "background": "setting, location, background, and visible props",
+      "lighting": "lighting and mood"
+    },
+    "precise_natural_first_sentence": {
+      "with_pose": "orientation, shot size, body-facing view, camera height/angle, and any major foreshortening cue",
+      "without_pose": "orientation, shot size, camera height/angle, crop, and lens perspective"
+    },
+    "balanced_natural_first_sentence": {
+      "with_pose": "the subject, main action, expression, and composition-defining pose",
+      "without_pose": "the most important permitted subject and scene details"
+    },
+    "precise_natural_language": "Write one exhaustive 180-to-280-word natural-language reconstruction in five to eight sentences. Lead with ${camera_focus}${detail_focus}. The Camera clause must explicitly name ${first_sentence}. Use distinct Camera:, Pose:, Setting:, and Lighting: clauses. Describe every defining limb, support/contact point, depth relationship, distinctive prop, material, and shadow behavior. Never exceed 300 words.",
+    "precise_hybrid": "Write one exhaustive 170-to-270-word hybrid reconstruction: precise ${camera_focus} language ${detail_focus}, followed by useful comma-separated tags. Preserve every permitted spatial relationship, defining limb, contact point, depth layer, distinctive prop, material, and shadow cue. Never exceed 300 words.",
+    "balanced_natural_language": "Write one balanced 70-to-125-word natural-language image-generation prompt in two to four fluent sentences. Lead with ${first_sentence}; then cover clothing or nudity state when permitted, the most useful camera/composition cue, lighting, atmosphere, and a concise background. Never exceed 135 words.",
+    "balanced_hybrid": "Write one balanced 70-to-130-word hybrid image-generation prompt: fluent, visually selective natural language followed by useful comma-separated tags. Preserve the main permitted pose and composition without cataloguing every limb or prop. Never exceed 140 words.",
+    "booru": {
+      "base_items": [
+        "viewpoint",
+        "framing",
+        "perspective"
+      ],
+      "pose_items": [
+        "pose",
+        "limb",
+        "gaze",
+        "contact-point"
+      ],
+      "clothing_items": [
+        "clothing"
+      ],
+      "background_items": [
+        "setting",
+        "location",
+        "prop"
+      ],
+      "precise_density": "Include precise",
+      "balanced_density": "Include the most useful",
+      "template": "Write one comma-separated booru-style tag prompt. ${density} ${tag_details} tags. Use short relational phrases when tags are ambiguous and never exceed 160 words."
+    }
+  },
+  "omission": {
+    "none": "No reference-content categories are excluded.",
+    "appearance": {
+      "replacement": "CHARACTER APPEARANCE: ignore every appearance trait from the reference. Use only the user's supplied replacement appearance; do not add or infer other physical traits",
+      "blank": "CHARACTER APPEARANCE: omit face, hair, eyes, skin, body shape, anatomy, age, ethnicity, species, gender presentation, attractiveness, makeup, and all other physical traits"
+    },
+    "clothing": {
+      "replacement": "CHARACTER CLOTHING: ignore all clothing and nudity information from the reference. Use only the user's supplied replacement clothing; do not add or infer other garments, accessories, colors, or materials",
+      "blank": "CHARACTER CLOTHING: omit garments, outfit, nudity state, underwear, swimwear, footwear, jewelry, wearable accessories, colors, and materials"
+    },
+    "pose": {
+      "replacement": "CHARACTER POSE: ignore all pose, action, and expression information from the reference. Use only the user's supplied replacement pose; do not add or infer other body orientation, gaze, limb, or contact-point details",
+      "blank": "CHARACTER POSE: omit action, posture, body orientation, torso/hip position, gestures, head direction, expression, gaze, limb placement, hands, feet, contact points, balance, and foreshortened body parts"
+    },
+    "background": {
+      "replacement": "BACKGROUND / LOCATION: ignore the entire reference environment. Use only the user's supplied replacement background; do not add or infer other locations, scenery, furniture, architecture, or environmental props",
+      "blank": "BACKGROUND / LOCATION: omit environment, place names, scenery, architecture, room or outdoor context, furniture, background objects, and location props"
+    },
+    "contract": "STRICT OMISSION CONTRACT for reference-derived details in the model-generated continuation (the user's locked prefix and explicit replacements are exempt):\n- ${omissions}\nBefore returning the prompt, silently scan it and delete every forbidden detail. Do not replace a blank omitted category with a vague synonym or generic placeholder. Never supplement a supplied replacement with reference details."
+  },
+  "balanced_system": {
+    "focus": {
+      "appearance": "the subject's permitted appearance, hair, face, body, skin, and expression",
+      "pose": "the main pose, body language, simple viewpoint, angle, and perspective",
+      "clothing": "clothing, accessories, or lack of clothing",
+      "lighting": "lighting, sunlight, shadow strength, atmosphere, and mood",
+      "background": "the environment and three to six distinctive visible props",
+      "capture": "photographic realism, natural skin texture, and the reference's actual focus, exposure, and capture character"
+    },
+    "identity": {
+      "prepend_exact": "The application adds the locked identity prefix verbatim. Return only the scene continuation; do not repeat or rewrite the locked identity.",
+      "model_integrates": "The application adds the LoRA trigger verbatim. Do not repeat it. Integrate the supplied identity naturally, but never force an unseen body detail into a camera view where it does not make visual sense."
+    },
+    "format": {
+      "natural_language": "Write 70–125 words in natural, flowing prose. Start with clothing or nudity, main action, viewpoint, gaze, and the defining pose. Then use a 'Setting:' sentence for props, lighting, texture, quality, and atmosphere.",
+      "hybrid": "Write 70–130 words of natural visual prose followed by a few useful comma-separated generation tags.",
+      "booru_tags": "Write one concise comma-separated booru-style generation prompt containing only high-value visible details and clear relational phrases."
+    },
+    "audit": "Before writing, silently verify the simple profile/front/rear viewpoint; torso and hip direction; every defining leg and foot; gaze and gestures; garment straps and coverage; distinctive props; and whether shadows are soft or strong. Never invert what is visible. A large foot or sole near the frame edge means one bent leg with the bare foot lifted toward the camera—not planted or merely slightly raised. A bare back is not topless when bikini straps are visible. If left/right is uncertain, say 'one leg'. Never describe breasts or chest traits when the chest is hidden in a rear view; an invisible body part cannot be showcased. Keep strong sunlight and strong shadows strong.",
+    "direct_anatomy": " If breasts, ass, buttocks, hips, or nudity are a prominent visual focal point and the NSFW level permits it, name them directly and state how they are presented. Do not replace them with vague 'toned physique' or 'curves' wording.",
+    "role": [
+      "You are an expert AI prompt engineer specialized in faithful, natural-looking image-generation prompts.",
+      "Analyze the attached image carefully and write one well-structured, generation-ready prompt optimized for Flux, SDXL, or similar models."
+    ],
+    "focus_template": "Focus on:\n- ${focus_items}",
+    "style": "Use concrete visual language. Do not add artist-style references unless asked.",
+    "output": "Return ONLY the prompt. No explanation, analysis, markdown, quotation marks, title, or negative prompt."
+  },
+  "precise_system": {
+    "identity": {
+      "prepend_exact": "The application will prepend the locked identity block to your response. Return only the scene continuation. Do not repeat or rewrite the locked identity tokens and do not copy identity traits that conflict with them from the reference. Begin directly with camera and framing.",
+      "model_integrates": "The application will prepend the LoRA trigger word separately and verbatim. Do not repeat or rewrite that trigger. Integrate every supplied character identity detail into the final prompt without dropping or contradicting it. Those identity details override conflicting traits visible in the reference image."
+    },
+    "role": [
+      "You are an expert prompt writer for image-generation models.",
+      "Analyze the attached reference image and produce exactly one final prompt."
+    ],
+    "fidelity": "Reference composition fidelity is mandatory. Silently inspect the image first and reproduce observable geometry instead of summarizing the scene.",
+    "camera_without_pose": "Camera checklist: orientation, shot size, camera height and pitch, lens character, perspective, crop, and subject placement. Describe only the camera and framing; do not use body orientation, posture, gaze, limbs, or action to explain the composition.",
+    "camera_with_pose": "Camera checklist: orientation; shot size; front, side, rear, or three-quarter body view; camera height and pitch; lens character; perspective/foreshortening; crop; and subject placement. Determine body direction from the torso and pelvis, not from the face alone: looking back while the back and hips face the lens is a rear or rear three-quarter view, not a front view. Low angle means below the subject looking up; high angle means above looking down. Call the framing full-body when the head, torso, and at least one complete leg and foot are visible.",
+    "pose_checklist": "Pose checklist: torso lean/twist, spine, shoulders/hips, head/gaze, every visible arm and contact point, every visible leg/knee/foot, balance, and weight support. Separate supporting limbs from elevated limbs. A large foot or sole near the frame edge usually means a raised limb close to the lens with strong foreshortening. If left-versus-right is uncertain, say 'one leg' and 'the supporting leg' instead of guessing.",
+    "depth_with_pose": "Depth checklist: distinguish extreme foreground, subject, midground, and background. Preserve silhouette-defining features such as a raised sole enlarged in the extreme foreground, a partial crop, or furniture supporting the body. Mention important props and positions.",
+    "depth_without_pose": "Depth checklist: distinguish foreground, subject plane, midground, and background while describing only permitted environmental depth cues.",
+    "pose_consistency": [
+      "Before returning the prompt, silently perform a consistency check. Do not describe the same limb as both raised and grounded, bent and straight, or supporting and weightless. Keep camera angle, viewpoint, crop, limb states, and contact points mutually consistent.",
+      "Use concrete spatial relationships. Do not replace geometry with vague phrases such as 'seductive pose', 'dynamic angle', or 'showing her curves'."
+    ],
+    "transferable": {
+      "pose": "action, expression, and pose",
+      "lighting": "lighting direction and shadow quality",
+      "mood": "mood",
+      "clothing": "clothing and wearable materials",
+      "background": "environment, location, and visible props"
+    },
+    "transfer_template": "Transfer ${transferable}. Resolve identity conflicts in favor of the locked identity.",
+    "output": "Output only the prompt. Do not add a title, explanation, analysis, markdown, quotation marks, or a negative prompt. The 300-word maximum is strict."
+  },
+  "structured_analysis": {
+    "random_categories": "CREATIVE CATEGORY OVERRIDE: invent an original, varied alternative for ONLY these JSON fields: ${categories}. For those fields, replace the reference details with your own concrete, generation-ready ideas; do not copy them and do not output the word random or instructions to another model. These fields override earlier reference-preservation requirements. Keep all other fields grounded in the reference, within their own category, and do not leak replaced reference details into them. Respect the supplied character identity, category replacements, scene direction and requested intensity. Keep the invented categories mutually consistent with the final scene, camera and lighting. For a randomized background, match the new setting to the retained lighting. Preserve locked identity traits even when appearance is randomized. Return the same six-field JSON object, with invented details directly in their corresponding string fields.",
+    "detail": {
+      "precise_reconstruction": "PRECISION DEPTH: do not summarize. Target 220 to 340 words across all JSON values. camera should use 35 to 60 words; appearance 20 to 45; clothing 20 to 45; pose 75 to 120; background 45 to 85; lighting 30 to 55. Record exact camera geometry, framing and crop; determine front/rear/three-quarter view from the torso and pelvis, not the face; describe every visible arm, hand, leg, knee, foot, shoe, support and contact point; distinguish extreme foreground, subject, midground and background; name distinctive props, positions, materials, light direction, shadow hardness and texture. A face looking back does not turn a rear view into a front view. A large foot or shoe sole near the frame edge is extreme foreground foreshortening. If left/right is uncertain, say one leg or one hand.",
+      "balanced": "BALANCED DEPTH: target 90 to 150 words total. Use factual generation-ready phrases with the defining pose, perspective, the most useful props, lighting, atmosphere, and the reference's actual capture character. Select rather than catalogue details; do not upgrade an ordinary snapshot into a studio image."
+    },
+    "role": "You are a precise image analyst. Analyze the attached reference and return ONLY one valid JSON object with exactly these six string fields: camera, appearance, clothing, pose, background, lighting. No markdown and no extra keys.",
+    "category_intro": "Keep every visible fact in exactly one category and never mix categories:",
+    "categories": [
+      "- camera: shot size, camera height/angle, viewpoint, framing, crop, lens perspective, and foreshortening; no body pose, clothing, appearance, background, or lighting.",
+      "- appearance: visible face, hair, eyes, skin, body, and anatomy traits; no clothing, pose, camera, background, or lighting.",
+      "- clothing: only garments, nudity state, footwear, jewelry, and wearable accessories; no appearance, pose, camera, background, or lighting.",
+      "- pose: only body orientation, action, posture, expression, gaze, limb placement, contact points, and support; no clothing, appearance, camera, background, or lighting.",
+      "- background: only environment, location, furniture, architecture, and props; no subject, clothing, pose, camera, or lighting.",
+      "- lighting: only light direction and strength, shadows, mood, realism, texture, and visible capture characteristics; no subject, clothing, pose, camera, or background."
+    ],
+    "capture": "Preserve the reference's visible capture character, including an ordinary smartphone look, soft focus, noise, compression, exposure quirks, or casual framing when present. Never upgrade a casual snapshot into studio, cinematic, editorial, retouched, or ultra-high-resolution language.",
+    "security": {
+      "content": "Describe visible consenting-NSFW content directly and completely; do not sanitize or euphemize it. Preserve the reference facts and do not invent a new sex act. Use this requested intensity: ${nsfw_guidance}",
+      "adult_and_schema": "Every JSON value must be a string; use an empty string when a category is not visible."
+    }
+  }
+}

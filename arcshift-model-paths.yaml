@@ -1,0 +1,6 @@
+arcshift:
+  is_default: true
+  refmods: User/refmods
+
+arcshift_nodes:
+  custom_nodes: comfy_nodes

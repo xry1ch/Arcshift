@@ -1,0 +1,10 @@
+node_modules/
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+.studio-start.lock
+/User/
+/comfy_nodes/**/__pycache__/
+/comfy_nodes/**/h3_states/

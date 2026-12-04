@@ -1,0 +1,183 @@
+:root[data-theme="retrowave"] {
+  --workspace: #100908;
+  --surface: #1a100d;
+  --raised: #261713;
+  --input: #1d120f;
+  --monitor: #090909;
+  --text: #fff0e6;
+  --muted: #c3a69b;
+  --line: #39251f;
+  --border: #614136;
+  --hover: #36201a;
+  --accent: #ff8954;
+  --accent-hover: #ffc29b;
+  --accent-ink: #32140e;
+  --accent-muted: #e8a68b;
+  --accent-surface: #40231a;
+  --positive: #93d4a9;
+  --brand-coral: #ff6945;
+  --brand-tint: #5a2920;
+  --glass-rail: linear-gradient(180deg, #ffc5a214, #ffd8c206 78%, transparent);
+  --key-shadow: inset 0 1px #ffc7a91a, inset 0 -1px #0005;
+  --preview-wave-rgb: 255 148 96;
+  --switch-glow-rgb: 255 145 87;
+  --selection-glow-rgb: 255 150 102;
+  --selection-glow-edge: #d78a6d;
+}
+
+:root[data-theme="retrowave"] body {
+  background: radial-gradient(ellipse 75% 340px at 48% 0, #32140d, transparent);
+}
+:root[data-theme="retrowave"] :is(.inspector-content, .setup-model-packs) {
+  scrollbar-color: var(--border) var(--surface);
+}
+:root[data-theme="retrowave"] ::-webkit-scrollbar-thumb { background: var(--border); }
+:root[data-theme="retrowave"] ::-webkit-scrollbar-thumb:hover { background: #8c5947; }
+@supports not selector(::-webkit-scrollbar) {
+  :root[data-theme="retrowave"] * { scrollbar-color: var(--border) var(--workspace); }
+}
+
+:root[data-theme="retrowave"] .topbar {
+  --glass-finish: linear-gradient(180deg, #ffae7e14, transparent 46%),
+                  linear-gradient(155deg, #49241be0, #1d110edd 72%);
+  border-color: #9e604e76;
+  box-shadow: var(--key-shadow), 0 10px 24px #0004;
+}
+:root[data-theme="retrowave"] .header-nav[data-tab-indicator]::before {
+  border-color: #b3614590;
+  background: linear-gradient(180deg, #a352333c, #62301b23);
+  box-shadow: var(--key-shadow);
+}
+:root[data-theme="retrowave"] .nav-item:hover { background: #ffc3a517; }
+:root[data-theme="retrowave"] .header-nav[data-tab-indicator] .nav-item.active { background: transparent; }
+:root[data-theme="retrowave"] .workflow-picker-icon {
+  background: var(--glass-rail), var(--accent-surface); border-color: var(--border);
+}
+:root[data-theme="retrowave"] :is(#workflow-select, #workflow-fixed) {
+  background: var(--glass-rail), var(--raised); border-color: var(--border);
+}
+:root[data-theme="retrowave"] #workflow-select:is(:hover, :open):enabled { border-color: var(--accent-muted); }
+@supports (appearance: base-select) {
+  :root[data-theme="retrowave"] #workflow-select::picker(select) { border-color: var(--border); }
+}
+:root[data-theme="retrowave"] :is(.compose-panel, .workflow-inspector, .preview-panel, .queue-panel) {
+  --glass-finish: linear-gradient(160deg, #2b1912, var(--surface) 44%);
+}
+:root[data-theme="retrowave"] :is(.compose-actions, .queue-panel .queue-summary) {
+  background: var(--glass-rail), #20130fee;
+}
+:root[data-theme="retrowave"] .compose-meta kbd { color: var(--muted); }
+:root[data-theme="retrowave"] .queue-row.selected {
+  background: var(--accent-surface); box-shadow: inset 2px 0 var(--accent);
+}
+:root[data-theme="retrowave"] .workspace-model-cover { background: #100807ad; }
+:root[data-theme="retrowave"] .workspace-model-card {
+  background: linear-gradient(160deg, #342016, var(--raised) 70%);
+  box-shadow: var(--key-shadow), 0 16px 48px #0008;
+}
+:root[data-theme="retrowave"] .workspace-model-emblem {
+  background: var(--brand-tint); border-color: var(--border);
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
+  :root[data-theme="retrowave"] :is(.topbar, .compose-panel, .workflow-inspector, .preview-panel, .queue-panel) {
+    background-image:
+      radial-gradient(ellipse var(--glass-pointer-size, 330px 360px) at var(--glass-pointer-x) var(--glass-pointer-y),
+        rgb(255 128 70 / var(--glass-pointer-opacity)),
+        rgb(255 96 53 / calc(var(--glass-pointer-opacity) * .38)) 45%, transparent 100%),
+      var(--glass-finish);
+  }
+  :root[data-theme="retrowave"] .topbar::after {
+    background: radial-gradient(ellipse 165px 80px at calc(var(--glass-pointer-x) - 10px) var(--glass-pointer-y),
+      rgb(255 166 106 / calc(var(--glass-pointer-opacity) * 4.2)), transparent);
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root[data-theme="retrowave"] .workspace-skeleton > span::after {
+    background: linear-gradient(105deg, transparent 26%, #ffad7d24 50%, transparent 74%);
+  }
+  :root[data-theme="retrowave"] .working-overlay:not([hidden]):has(.spinner:not([hidden])) > .working-field {
+    background: #ffad7d2a;
+  }
+}
+@media (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
+  :root[data-theme="retrowave"] .empty-preview {
+    background: radial-gradient(ellipse 180px 132px at 50% 49%, #ff94671b, transparent);
+  }
+}
+
+:root[data-theme="retrowave"] :is(.generate-button, .accept-button):enabled {
+  background-image: linear-gradient(180deg, #ffdfab80, transparent 70%);
+  box-shadow: inset 0 1px #ffd7b491, inset 0 -1px #95372370, 0 2px 9px #db5e282e;
+}
+:root[data-theme="retrowave"] :is(.generate-button, .accept-button):enabled:hover {
+  background-color: var(--accent-hover); border-color: #ffd2ad;
+}
+:root[data-theme="retrowave"] :is(.generate-button, .accept-button):enabled:active {
+  background-color: #ec7541; border-color: var(--accent); box-shadow: inset 0 1px 3px #0003;
+}
+@media (forced-colors: none) {
+  :root[data-theme="retrowave"] .switch input:checked + span {
+    background-color: #8e3b24; border-color: #ce7554;
+  }
+  :root[data-theme="retrowave"] .switch input:checked + span::after { background-color: #ffd4be; }
+  :root[data-theme="retrowave"] .switch:has(input:enabled):hover > span { border-color: var(--accent-muted); }
+  :root[data-theme="retrowave"] :is(.segment-options, .mask-tool-modes)[data-tab-indicator]::before,
+  :root[data-theme="retrowave"] .segment-options:not([data-tab-indicator]) input:checked + span {
+    border-color: #92533d;
+  }
+}
+
+:root[data-theme="retrowave"] dialog:not(.image-dialog) { background: var(--glass-rail), #231612fa; }
+:root[data-theme="retrowave"] dialog::backdrop { background: #0b0402bd; }
+:root[data-theme="retrowave"] .image-dialog::backdrop { background: #080808f0; }
+:root[data-theme="retrowave"] dialog#setup-dialog { background: var(--raised); border-color: var(--border); }
+:root[data-theme="retrowave"] #setup-dialog::backdrop {
+  background: radial-gradient(ellipse at 38% 40%, #38150e, #160b09 64%, var(--workspace));
+}
+:root[data-theme="retrowave"] .setup-panel { background: linear-gradient(160deg, #2f1e18, var(--raised) 60%); }
+:root[data-theme="retrowave"] .setup-visual { border-color: var(--line); }
+:root[data-theme="retrowave"] .setup-studio {
+  background: radial-gradient(ellipse at 62% 40%, #a4372069, transparent 63%),
+              radial-gradient(ellipse at 9% 1%, #532519, transparent 58%), #130907;
+}
+:root[data-theme="retrowave"] .setup-studio::before {
+  background: repeating-linear-gradient(0deg, #ff865219 0 1px, transparent 1px 5px),
+              repeating-linear-gradient(0deg, #ffc09022 0 1px, transparent 1px 29px);
+}
+:root[data-theme="retrowave"] .setup-studio::after {
+  background: linear-gradient(0deg, #180b08 12%, #180b08b0 60%, transparent);
+}
+:root[data-theme="retrowave"] .setup-plate {
+  background: linear-gradient(145deg, #bb6b4344, #783f291e 45%, #2f130f70 75%);
+  border-color: #ffaf7c52;
+}
+:root[data-theme="retrowave"] .setup-plate:last-child {
+  background: repeating-linear-gradient(0deg, #ffb0781c 0 1px, transparent 1px 5px),
+              linear-gradient(145deg, #e997555b, #b9432a37 42%, #4d1f13a1 82%), #2510099c;
+  border-color: #ffab778f;
+  box-shadow: inset 0 1px #ffd1a74f, inset 0 -3px #0005, 0 12px 30px #0008;
+}
+:root[data-theme="retrowave"] :is(.setup-specs > div, .setup-model-pack) { background: var(--input); }
+:root[data-theme="retrowave"] .setup-specs .setup-spec-gpu {
+  background: linear-gradient(140deg, var(--accent-surface), var(--input) 72%);
+}
+:root[data-theme="retrowave"] .setup-model-pack[data-selected] { background: var(--raised); }
+:root[data-theme="retrowave"] :is(.setup-path-control, .setup-model-pack[data-selected], .setup-lora-mode:has(input:checked)) {
+  border-color: var(--border);
+}
+:root[data-theme="retrowave"] .setup-path-control:focus-within {
+  border-color: var(--accent-muted); box-shadow: 0 0 0 2px #ff895433;
+}
+:root[data-theme="retrowave"] .setup-model-file-progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #df593a, #ffba78);
+}
+:root[data-theme="retrowave"] .setup-model-file-progress::-moz-progress-bar { background: var(--accent); }
+:root[data-theme="retrowave"] .setup-model-file[data-complete] .setup-model-file-progress::-webkit-progress-value { background: var(--positive); }
+:root[data-theme="retrowave"] .setup-model-file[data-complete] .setup-model-file-progress::-moz-progress-bar { background: var(--positive); }
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="retrowave"] :is(.topbar, .compose-actions, .queue-panel .queue-summary, dialog:not(.image-dialog), .workspace-model-cover) {
+    background: var(--raised);
+  }
+}

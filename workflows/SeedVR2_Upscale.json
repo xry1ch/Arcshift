@@ -1,0 +1,785 @@
+{
+  "id": "e2c8e6ec-9e8a-4a81-a240-7e7d2befc2bf",
+  "revision": 0,
+  "last_node_id": 29,
+  "last_link_id": 34,
+  "nodes": [
+    {
+      "id": 10,
+      "type": "SeedVR2VideoUpscaler",
+      "pos": [
+        439.47856104820517,
+        -230.27198919986722
+      ],
+      "size": [
+        308.11484375,
+        496
+      ],
+      "flags": {
+        "pinned": true
+      },
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 34
+        },
+        {
+          "name": "dit",
+          "type": "SEEDVR2_DIT",
+          "link": 23
+        },
+        {
+          "name": "vae",
+          "type": "SEEDVR2_VAE",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            20
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "seedvr2_videoupscaler",
+        "ver": "690cc39379c1481159ddd451368dbf2295930fc6",
+        "Node name for S&R": "SeedVR2VideoUpscaler",
+        "aux_id": "ainvfx/ComfyUI-SeedVR2_VideoUpscaler",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "seed": true,
+            "resolution": true,
+            "max_resolution": true,
+            "batch_size": true,
+            "uniform_batch_size": true,
+            "color_correction": true,
+            "temporal_overlap": true,
+            "prepend_frames": true,
+            "input_noise_scale": true,
+            "latent_noise_scale": true,
+            "offload_device": true,
+            "enable_debug": true
+          },
+          "version": "7.1",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        2450738527,
+        "randomize",
+        2048,
+        2048,
+        1,
+        false,
+        "lab",
+        0,
+        0,
+        0,
+        0,
+        "cpu",
+        false
+      ],
+      "widgets_values_named": {
+        "seed": 2450738527,
+        "control_after_generate": "randomize",
+        "resolution": 2048,
+        "max_resolution": 2048,
+        "batch_size": 1,
+        "uniform_batch_size": false,
+        "color_correction": "lab",
+        "temporal_overlap": 0,
+        "prepend_frames": 0,
+        "input_noise_scale": 0,
+        "latent_noise_scale": 0,
+        "offload_device": "cpu",
+        "enable_debug": false
+      },
+      "color": "#009933"
+    },
+    {
+      "id": 13,
+      "type": "SeedVR2LoadVAEModel",
+      "pos": [
+        441.51933269351207,
+        184.9111584915173
+      ],
+      "size": [
+        281.953125,
+        412
+      ],
+      "flags": {
+        "pinned": true
+      },
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "torch_compile_args",
+          "shape": 7,
+          "type": "TORCH_COMPILE_ARGS",
+          "link": 24
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SEEDVR2_VAE",
+          "type": "SEEDVR2_VAE",
+          "links": [
+            10
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "seedvr2_videoupscaler",
+        "ver": "690cc39379c1481159ddd451368dbf2295930fc6",
+        "Node name for S&R": "SeedVR2LoadVAEModel",
+        "aux_id": "ainvfx/ComfyUI-SeedVR2_VideoUpscaler",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "model": true,
+            "device": true,
+            "encode_tiled": true,
+            "encode_tile_size": true,
+            "encode_tile_overlap": true,
+            "decode_tiled": true,
+            "decode_tile_size": true,
+            "decode_tile_overlap": true,
+            "tile_debug": true,
+            "offload_device": true,
+            "cache_model": true
+          },
+          "version": "7.1",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "ema_vae_fp16.safetensors",
+        "cuda:0",
+        true,
+        1024,
+        128,
+        true,
+        1024,
+        128,
+        "false",
+        "cpu",
+        false
+      ],
+      "widgets_values_named": {
+        "model": "ema_vae_fp16.safetensors",
+        "device": "cuda:0",
+        "encode_tiled": true,
+        "encode_tile_size": 1024,
+        "encode_tile_overlap": 128,
+        "decode_tiled": true,
+        "decode_tile_size": 1024,
+        "decode_tile_overlap": 128,
+        "tile_debug": "false",
+        "offload_device": "cpu",
+        "cache_model": false
+      }
+    },
+    {
+      "id": 16,
+      "type": "LoadImage",
+      "pos": [
+        -9.153632359389078,
+        -230.58917546469854
+      ],
+      "size": [
+        450.1875,
+        713.96875
+      ],
+      "flags": {
+        "pinned": true
+      },
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            21,
+            34
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            22
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.3.68",
+        "Node name for S&R": "LoadImage",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "image": true,
+            "upload": true
+          },
+          "version": "7.1",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 21,
+      "type": "> Save Image",
+      "pos": [
+        722.3800284244156,
+        -230.54274915002472
+      ],
+      "size": [
+        597.9375,
+        715.46875
+      ],
+      "flags": {
+        "pinned": true
+      },
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 20
+        },
+        {
+          "name": "filename_opt",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "cnr_id": "ComfyUI_yanc",
+        "ver": "923c366c2937cf6ce55e8a808e29f23831281bb5",
+        "Node name for S&R": "> Save Image",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "filename_prefix": true,
+            "folder": true,
+            "overwrite_warning": true,
+            "include_metadata": true,
+            "extension": true,
+            "quality": true
+          },
+          "version": "7.1",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "PostProcessing",
+        "",
+        false,
+        false,
+        "png",
+        100
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "PostProcessing",
+        "folder": "",
+        "overwrite_warning": false,
+        "include_metadata": false,
+        "extension": "png",
+        "quality": 100
+      }
+    },
+    {
+      "id": 22,
+      "type": "9eaa13b5-240d-4340-af23-0c4ecac65f68",
+      "pos": [
+        -122.43642997720968,
+        -227.92073806783077
+      ],
+      "size": [
+        225,
+        66
+      ],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 21
+        },
+        {
+          "name": "alpha",
+          "type": "MASK",
+          "link": 22
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SEEDVR2_DIT",
+          "type": "SEEDVR2_DIT",
+          "links": [
+            23
+          ]
+        },
+        {
+          "name": "TORCH_COMPILE_ARGS",
+          "type": "TORCH_COMPILE_ARGS",
+          "links": [
+            24
+          ]
+        },
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": []
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.3.76",
+        "proxyWidgets": [],
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.1",
+          "input_ue_unconnectable": {}
+        },
+        "previewExposures": []
+      }
+    }
+  ],
+  "links": [
+    [
+      10,
+      13,
+      0,
+      10,
+      2,
+      "SEEDVR2_VAE"
+    ],
+    [
+      20,
+      10,
+      0,
+      21,
+      0,
+      "IMAGE"
+    ],
+    [
+      21,
+      16,
+      0,
+      22,
+      0,
+      "IMAGE"
+    ],
+    [
+      22,
+      16,
+      1,
+      22,
+      1,
+      "MASK"
+    ],
+    [
+      23,
+      22,
+      0,
+      10,
+      1,
+      "SEEDVR2_DIT"
+    ],
+    [
+      24,
+      22,
+      1,
+      13,
+      0,
+      "TORCH_COMPILE_ARGS"
+    ],
+    [
+      34,
+      16,
+      0,
+      10,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "definitions": {
+    "subgraphs": [
+      {
+        "id": "9eaa13b5-240d-4340-af23-0c4ecac65f68",
+        "version": 1,
+        "state": {
+          "lastGroupId": 1,
+          "lastNodeId": 29,
+          "lastLinkId": 34,
+          "lastRerouteId": 0
+        },
+        "revision": 0,
+        "config": {},
+        "name": "Setup",
+        "inputNode": {
+          "id": -10,
+          "bounding": [
+            -652.0024675215686,
+            43.94318721866044,
+            120,
+            80
+          ]
+        },
+        "outputNode": {
+          "id": -20,
+          "bounding": [
+            -168.69125893902242,
+            33.94318721866044,
+            183.78334045410156,
+            100
+          ]
+        },
+        "inputs": [
+          {
+            "id": "fce4fd98-ca52-4243-b522-d4f2a6c95a7d",
+            "name": "image",
+            "type": "IMAGE",
+            "linkIds": [
+              14
+            ],
+            "localized_name": "image",
+            "pos": [
+              55,
+              20
+            ]
+          },
+          {
+            "id": "52f7b5c1-8061-4b98-a53e-fbcc2a0a8e7e",
+            "name": "alpha",
+            "type": "MASK",
+            "linkIds": [
+              17
+            ],
+            "localized_name": "alpha",
+            "pos": [
+              55,
+              40
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "14ef93a4-7a57-46ca-8da6-fcdeb6a89993",
+            "name": "SEEDVR2_DIT",
+            "type": "SEEDVR2_DIT",
+            "linkIds": [
+              11
+            ],
+            "localized_name": "SEEDVR2_DIT",
+            "pos": [
+              20,
+              20
+            ]
+          },
+          {
+            "id": "cd447429-752e-4865-a11c-ebfe263f2d49",
+            "name": "TORCH_COMPILE_ARGS",
+            "type": "TORCH_COMPILE_ARGS",
+            "linkIds": [
+              19
+            ],
+            "localized_name": "TORCH_COMPILE_ARGS",
+            "pos": [
+              20,
+              40
+            ]
+          },
+          {
+            "id": "5d34ac06-280d-4c81-9b34-c3b78368125f",
+            "name": "IMAGE",
+            "type": "IMAGE",
+            "linkIds": [
+              16
+            ],
+            "localized_name": "IMAGE",
+            "pos": [
+              20,
+              60
+            ]
+          }
+        ],
+        "widgets": [],
+        "nodes": [
+          {
+            "id": 14,
+            "type": "SeedVR2LoadDiTModel",
+            "pos": [
+              -472.0024675215687,
+              100.47117491144195
+            ],
+            "size": [
+              307.6646484375,
+              202
+            ],
+            "flags": {
+              "collapsed": true
+            },
+            "order": 1,
+            "mode": 0,
+            "inputs": [
+              {
+                "localized_name": "torch_compile_args",
+                "name": "torch_compile_args",
+                "shape": 7,
+                "type": "TORCH_COMPILE_ARGS",
+                "link": 18
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "SEEDVR2_DIT",
+                "name": "SEEDVR2_DIT",
+                "type": "SEEDVR2_DIT",
+                "links": [
+                  11
+                ]
+              }
+            ],
+            "properties": {
+              "cnr_id": "seedvr2_videoupscaler",
+              "ver": "690cc39379c1481159ddd451368dbf2295930fc6",
+              "Node name for S&R": "SeedVR2LoadDiTModel",
+              "aux_id": "ainvfx/ComfyUI-SeedVR2_VideoUpscaler",
+              "ue_properties": {
+                "widget_ue_connectable": {
+                  "model": true,
+                  "device": true,
+                  "blocks_to_swap": true,
+                  "swap_io_components": true,
+                  "offload_device": true,
+                  "cache_model": true,
+                  "attention_mode": true
+                },
+                "version": "7.1",
+                "input_ue_unconnectable": {}
+              }
+            },
+            "widgets_values": [
+              "seedvr2_ema_7b_sharp_fp16.safetensors",
+              "cuda:0",
+              36,
+              false,
+              "cpu",
+              false,
+              "sdpa"
+            ],
+            "widgets_values_named": {
+              "model": "seedvr2_ema_7b_sharp_fp16.safetensors",
+              "device": "cuda:0",
+              "blocks_to_swap": 36,
+              "swap_io_components": false,
+              "offload_device": "cpu",
+              "cache_model": false,
+              "attention_mode": "sdpa"
+            }
+          },
+          {
+            "id": 19,
+            "type": "SeedVR2TorchCompileSettings",
+            "pos": [
+              -466.6912589390224,
+              133.955576896887
+            ],
+            "size": [
+              307.671484375,
+              178
+            ],
+            "flags": {
+              "collapsed": true
+            },
+            "order": 0,
+            "mode": 4,
+            "inputs": [],
+            "outputs": [
+              {
+                "localized_name": "TORCH_COMPILE_ARGS",
+                "name": "TORCH_COMPILE_ARGS",
+                "type": "TORCH_COMPILE_ARGS",
+                "links": [
+                  18,
+                  19
+                ]
+              }
+            ],
+            "properties": {
+              "cnr_id": "seedvr2_videoupscaler",
+              "ver": "690cc39379c1481159ddd451368dbf2295930fc6",
+              "Node name for S&R": "SeedVR2TorchCompileSettings",
+              "aux_id": "ainvfx/ComfyUI-SeedVR2_VideoUpscaler",
+              "ue_properties": {
+                "widget_ue_connectable": {
+                  "backend": true,
+                  "mode": true,
+                  "fullgraph": true,
+                  "dynamic": true,
+                  "dynamo_cache_size_limit": true,
+                  "dynamo_recompile_limit": true
+                },
+                "version": "7.1",
+                "input_ue_unconnectable": {}
+              }
+            },
+            "widgets_values": [
+              "inductor",
+              "default",
+              false,
+              false,
+              64,
+              128
+            ],
+            "widgets_values_named": {
+              "backend": "inductor",
+              "mode": "default",
+              "fullgraph": false,
+              "dynamic": false,
+              "dynamo_cache_size_limit": 64,
+              "dynamo_recompile_limit": 128
+            }
+          },
+          {
+            "id": 17,
+            "type": "JoinImageWithAlpha",
+            "pos": [
+              -440.48550304692,
+              63.93079754043387
+            ],
+            "size": [
+              185.8609375,
+              46
+            ],
+            "flags": {
+              "collapsed": true
+            },
+            "order": 2,
+            "mode": 0,
+            "inputs": [
+              {
+                "localized_name": "image",
+                "name": "image",
+                "type": "IMAGE",
+                "link": 14
+              },
+              {
+                "localized_name": "alpha",
+                "name": "alpha",
+                "type": "MASK",
+                "link": 17
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "IMAGE",
+                "name": "IMAGE",
+                "type": "IMAGE",
+                "links": [
+                  16
+                ]
+              }
+            ],
+            "properties": {
+              "cnr_id": "comfy-core",
+              "ver": "0.3.68",
+              "Node name for S&R": "JoinImageWithAlpha",
+              "ue_properties": {
+                "widget_ue_connectable": {},
+                "version": "7.1",
+                "input_ue_unconnectable": {}
+              }
+            }
+          }
+        ],
+        "groups": [],
+        "links": [
+          {
+            "id": 18,
+            "origin_id": 19,
+            "origin_slot": 0,
+            "target_id": 14,
+            "target_slot": 0,
+            "type": "TORCH_COMPILE_ARGS"
+          },
+          {
+            "id": 14,
+            "origin_id": -10,
+            "origin_slot": 0,
+            "target_id": 17,
+            "target_slot": 0,
+            "type": "IMAGE"
+          },
+          {
+            "id": 17,
+            "origin_id": -10,
+            "origin_slot": 1,
+            "target_id": 17,
+            "target_slot": 1,
+            "type": "MASK"
+          },
+          {
+            "id": 11,
+            "origin_id": 14,
+            "origin_slot": 0,
+            "target_id": -20,
+            "target_slot": 0,
+            "type": "SEEDVR2_DIT"
+          },
+          {
+            "id": 19,
+            "origin_id": 19,
+            "origin_slot": 0,
+            "target_id": -20,
+            "target_slot": 1,
+            "type": "TORCH_COMPILE_ARGS"
+          },
+          {
+            "id": 16,
+            "origin_id": 17,
+            "origin_slot": 0,
+            "target_id": -20,
+            "target_slot": 2,
+            "type": "IMAGE"
+          }
+        ],
+        "extra": {
+          "workflowRendererVersion": "LG",
+          "ue_links": [],
+          "links_added_by_ue": []
+        }
+      }
+    ]
+  },
+  "config": {},
+  "extra": {},
+  "version": 0.4,
+  "seed_widgets": {
+    "10": 0
+  }
+}

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="212" viewBox="0 0 1280 212" role="img" aria-labelledby="title description">
+  <title id="title">The Arcshift workflow</title>
+  <desc id="description">Compose a prompt or attach media. Queue the job in ComfyUI. Preview the result and approve or discard it. Save approved work and reuse its settings and seed.</desc>
+  <defs>
+    <linearGradient id="panel" x2="0" y2="1">
+      <stop stop-color="#15161a"/>
+      <stop offset="1" stop-color="#0a0b0e"/>
+    </linearGradient>
+    <linearGradient id="track">
+      <stop stop-color="#777984"/>
+      <stop offset=".49" stop-color="#858690"/>
+      <stop offset=".7" stop-color="#ff8c7c"/>
+      <stop offset="1" stop-color="#c27970"/>
+    </linearGradient>
+  </defs>
+
+  <rect x=".5" y=".5" width="1279" height="211" rx="20" fill="url(#panel)" stroke="#33353d"/>
+  <path d="M88 64h978" fill="none" stroke="url(#track)" stroke-opacity=".52"/>
+  <g fill="none" stroke="#81838d" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+    <path d="m270 61 3 3-3 3m320-6 3 3-3 3m320-6 3 3-3 3"/>
+  </g>
+
+  <g font-family="Inter, 'Segoe UI', sans-serif">
+    <g transform="translate(45 0)">
+      <rect x="0" y="42" width="44" height="44" rx="10" fill="#1d1e23" stroke="#464851"/>
+      <g transform="translate(10 52)" fill="none" stroke="#dedee4" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6">
+        <path d="M5 5h14M5 10h14M5 15h8M5 20h5m5 0 5-5 2 2-5 5h-2Z"/>
+      </g>
+      <text y="131" fill="#f5f5f6" font-size="28" font-weight="650">Compose</text>
+      <text y="163" fill="#aaaab4" font-size="19">Write a prompt or<tspan x="0" dy="24">attach media.</tspan></text>
+    </g>
+
+    <g transform="translate(365 0)">
+      <rect x="0" y="42" width="44" height="44" rx="10" fill="#1d1e23" stroke="#464851"/>
+      <g transform="translate(10 52)" fill="none" stroke="#dedee4" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6">
+        <path d="M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01"/>
+      </g>
+      <text y="131" fill="#f5f5f6" font-size="28" font-weight="650">Queue</text>
+      <text y="163" fill="#aaaab4" font-size="19">Send the job to<tspan x="0" dy="24">local ComfyUI.</tspan></text>
+    </g>
+
+    <g transform="translate(685 0)">
+      <rect x="0" y="42" width="44" height="44" rx="10" fill="#352325" stroke="#a75e56"/>
+      <g transform="translate(10 52)" fill="none" stroke="#ff9f91" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6">
+        <path d="M3 9V5a1 1 0 0 1 1-1h5m12 5V5a1 1 0 0 0-1-1h-5M3 15v4a1 1 0 0 0 1 1h5m12-5v4a1 1 0 0 1-1 1h-5m-6-8 2 2 4-4"/>
+      </g>
+      <text y="131" fill="#f5f5f6" font-size="28" font-weight="650">Review</text>
+      <text y="163" fill="#aaaab4" font-size="19">Preview, compare,<tspan x="0" dy="24">then approve or discard.</tspan></text>
+    </g>
+
+    <g transform="translate(1005 0)">
+      <rect x="0" y="42" width="44" height="44" rx="10" fill="#1d1e23" stroke="#464851"/>
+      <g transform="translate(10 52)" fill="none" stroke="#dedee4" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6">
+        <path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4M12 4v11m-4-4 4 4 4-4"/>
+      </g>
+      <text y="131" fill="#f5f5f6" font-size="28" font-weight="650">Save</text>
+      <text y="163" fill="#aaaab4" font-size="19">Keep the output.<tspan x="0" dy="24">Reuse settings and seed.</tspan></text>
+    </g>
+  </g>
+</svg>

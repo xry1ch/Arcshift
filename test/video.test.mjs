@@ -1,0 +1,301 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { buildVideoPrompt, VIDEO_DEFAULTS, VIDEO_ENHANCE_NODE, VIDEO_ENHANCE_INSTRUCTIONS } from "../video.mjs";
+import { videoDimensions, videoFrames } from "../public/video-size.js";
+import { postAsset } from "../post.mjs";
+import { createApp } from "../server.mjs";
+import { CATALOG, createMockComfy } from "./mock-comfy.mjs";
+import { makePng } from "./png.mjs";
+
+const imageBytes = makePng(321, 481), asset = postAsset(imageBytes, "image");
+const values = (extra = {}) => ({ ...structuredClone(VIDEO_DEFAULTS), prompt: "A paper boat floats across a quiet pond. Birds sing nearby.", ...extra });
+
+test("H3 builds I2VA and T2VA with independent size modes, audio, patches, LoRAs and approval before saving", () => {
+  for (const mode of ["i2va", "t2va"]) for (const scaleMode of ["mp", "dimensions"]) {
+    const settings = values({ mode, scaleMode }), { prompt: graph, seed } = buildVideoPrompt(settings, CATALOG, asset);
+    assert.equal(seed, settings.seed);
+    const size = graph.h3_conditioning.inputs;
+    assert.equal(size.width % 32, 0); assert.equal(size.height % 32, 0); assert.equal(size.length, 124);
+    if (scaleMode === "dimensions") { assert.equal(size.width, 1344); assert.equal(size.height, 768); }
+    else if (mode === "i2va") { assert.ok(size.width < size.height); assert.ok(Math.abs(size.width / size.height - 321 / 481) < 0.04); }
+    else assert.ok(size.width > size.height);
+    assert.equal(!!graph.source, mode === "i2va"); assert.equal(!!size.first_frame, mode === "i2va");
+    assert.equal(graph.h3_clip.inputs.type, "minimax");
+    assert.equal(graph.h3_sparse.inputs.sparsity_ratio, settings.sparseRatio);
+    assert.equal(graph.h3_low_attention.inputs.head_chunks, 4); assert.equal(graph.h3_low_ff.inputs.chunks, 2);
+    assert.equal(graph.h3_cache.inputs.device, "cpu");
+    assert.equal(graph.h3_loras, undefined);
+    assert.equal(graph.h3_lora_fix.inputs.mode, "port");
+    assert.deepEqual(graph.h3_audio.inputs.samples, ["h3_sample", 1]); assert.deepEqual(graph.h3_decode.inputs.samples, ["h3_sample", 1]);
+    assert.deepEqual(graph.processed.inputs.audio, ["h3_audio", 0]); assert.equal(graph.processed.inputs.fps, 24);
+    assert.equal(graph["47"].class_type, "ArcshiftVideoApproval"); assert.deepEqual(graph["69"].inputs.video, ["47", 0]);
+    assert.equal(graph["69"].inputs.format, "mp4"); assert.equal(graph["69"].inputs["format.codec"], "h264"); assert.equal(graph["69"].inputs["format.codec.encoding.crf"], 10);
+    assert.ok(!Object.values(graph).some((node) => /RefMod|ReferenceToVideo|Sharpen|Upscale|Interpolate|SigmaShift/.test(node.class_type)));
+    for (const node of Object.values(graph)) for (const input of Object.values(node.inputs)) if (Array.isArray(input)) assert.ok(graph[input[0]], `Reference ${input[0]}`);
+  }
+  const off = buildVideoPrompt(values({ sparseRatio: 0, lowVram: false, h3Cache: false, loras: [] }), CATALOG, asset).prompt;
+  assert.equal(off.h3_sparse, undefined); assert.equal(off.h3_cache, undefined); assert.equal(off.h3_low_ff, undefined); assert.equal(off.h3_loras, undefined);
+  const personal = CATALOG.loras.find((name) => name.startsWith("H3/"));
+  const withLora = buildVideoPrompt(values({ loras: [{ name: personal, enabled: true, strength: 0.5 }] }), CATALOG, asset).prompt;
+  const stack = JSON.parse(withLora.h3_loras.inputs.stack_data);
+  assert.deepEqual(stack.map(({ lora, on, str }) => ({ lora, on, str })), [{ lora: personal, on: true, str: 0.5 }]);
+});
+
+test("H3 validates the source, frame/size grids, models, LoRAs and switch values before queuing", () => {
+  assert.throws(() => buildVideoPrompt(values(), CATALOG));
+  for (const extra of [{ mode: "ref2va" }, { scaleMode: "short" }, { prompt: " " }, { steps: 0 }, { duration: 0.5 }, { duration: 5.75 }, { duration: 17 }, { sparseRatio: 1 }, { lowVram: "true" }, { h3Cache: 1 }, { scaleMode: "dimensions", width: 703 }, { megapixels: 0 }, { model: "../model" }, { audioVae: "missing" }, { scheduler: "invalid" }, { loras: [{ name: "../lora", enabled: true, strength: 1 }] }]) assert.throws(() => buildVideoPrompt(values(extra), CATALOG, asset));
+  assert.throws(() => buildVideoPrompt(values(), { ...CATALOG, nodes: [] }, asset), /Missing ComfyUI nodes/);
+  assert.equal(videoFrames(5), 124); assert.equal(videoFrames(10), 243); assert.equal(videoFrames(16), 379);
+  assert.equal(buildVideoPrompt(values({ duration: 16 }), CATALOG, asset).prompt.h3_conditioning.inputs.length, 379);
+  assert.deepEqual(videoDimensions(values({ mode: "t2va", scaleMode: "dimensions", width: 640, height: 352 }), null), { width: 640, height: 352 });
+});
+
+test("H3 API shares visual RefMods with Pruna and applies them in both video modes", async () => {
+  const refmod = "studio/12345678-1234-1234-1234-123456789012/Character";
+  const mock = createMockComfy({ pruna: { refmods: [{ name: refmod, kind: "image" }, { name: "Voice", kind: "audio" }] } });
+  mock.server.listen(0, "127.0.0.1"); await once(mock.server, "listening");
+  const app = createApp({ comfyUrl: `http://127.0.0.1:${mock.server.address().port}` }); app.listen(0, "127.0.0.1"); await once(app, "listening");
+  const origin = `http://127.0.0.1:${app.address().port}`;
+  const call = async (path, data) => { const response = await fetch(origin + path, { method: data ? "POST" : "GET", headers: data ? { "Content-Type": "application/json" } : {}, body: data ? JSON.stringify(data) : undefined }); return { status: response.status, data: await response.json() }; };
+  try {
+    const bootstrap = await call("/api/bootstrap?panel=video"); assert.equal(bootstrap.data.connectionError, null);
+    assert.deepEqual(bootstrap.data.defaults, VIDEO_DEFAULTS);
+    assert.ok(bootstrap.data.catalog.models.every((name) => /^H3[\\/]/i.test(name)));
+    assert.deepEqual(bootstrap.data.catalog.loras, CATALOG.loras);
+    assert.equal(bootstrap.data.catalog.loraChoices, undefined);
+    assert.deepEqual(bootstrap.data.catalog.audioVaes, [VIDEO_DEFAULTS.audioVae]);
+    const pruna = await call("/api/bootstrap?panel=pruna");
+    assert.deepEqual(bootstrap.data.catalog.refmods, [refmod]);
+    assert.deepEqual(pruna.data.catalog.refmods, [refmod]);
+    assert.equal(bootstrap.data.catalog.refmodVae, VIDEO_DEFAULTS.vae);
+    assert.equal(pruna.data.catalog.refmodVae, VIDEO_DEFAULTS.vae);
+    const uploaded = await fetch(origin + "/api/post-upload?kind=image", { method: "POST", headers: { "Content-Type": "image/png" }, body: imageBytes }).then((response) => response.json());
+    mock.setNodeError("MiniMaxH3ImageConditioning", 404);
+    const creation = await call("/api/pruna/refmods", { name: "Video subject", images: [uploaded.name] });
+    assert.equal(creation.status, 200, JSON.stringify(creation.data));
+    assert.equal(mock.jobs.get(creation.data.id).graph.refmod_vae.inputs.vae_name, VIDEO_DEFAULTS.vae);
+    await call("/api/cancel", { id: creation.data.id });
+    const loras = [{ name: "H3/other.safetensors", enabled: true, strength: 0.5 }];
+    const image = await call("/api/generate", { ...values({ refmod, refmodStrength: 0.65, loras }), panel: "video", source: uploaded.name });
+    assert.equal(image.status, 200, JSON.stringify(image.data));
+    const imageGraph = mock.jobs.get(image.data.id).graph;
+    assert.equal(imageGraph.source.inputs.image, uploaded.name);
+    assert.deepEqual(imageGraph.h3_conditioning.inputs.first_frame, ["h3_first_frame", 0]);
+    mock.jobs.get(image.data.id).status = "approval";
+    const state = (await call(`/api/jobs/${image.data.id}`)).data; assert.equal(state.approval.images[0].media_type, "video");
+    const continuation = { id: image.data.id, prompt: "The boat keeps drifting and the camera follows.", duration: 4 };
+    assert.equal((await call("/api/video/continue", continuation)).status, 404);
+    await call("/api/decision", { id: image.data.id, requestId: state.approval.request_id, decision: "accept" });
+    const saved = (await call(`/api/jobs/${image.data.id}`)).data;
+    assert.equal(saved.status, "saved");
+    assert.equal(saved.canContinueVideo, true);
+    assert.equal((await call("/api/video/continue", { ...continuation, duration: 15 })).status, 400);
+    const extension = await call("/api/video/continue", { ...continuation, refmod: "Voice", refmodStrength: 0, width: 32 });
+    assert.equal(extension.status, 200, JSON.stringify(extension.data));
+    const extended = mock.jobs.get(extension.data.id).graph;
+    assert.equal(extended.source, undefined);
+    assert.equal(extended.h3_conditioning.inputs.first_frame, undefined);
+    assert.equal(extended.h3_conditioning.inputs.prompt, continuation.prompt);
+    assert.equal(extended.h3_conditioning.inputs.width, imageGraph.h3_conditioning.inputs.width);
+    assert.equal(extended.h3_conditioning.inputs.height, imageGraph.h3_conditioning.inputs.height);
+    assert.equal(extended.h3_conditioning.inputs.length, 141);
+    assert.deepEqual(JSON.parse(extended.h3_loras.inputs.stack_data), JSON.parse(imageGraph.h3_loras.inputs.stack_data).filter((lora) => lora.on));
+    assert.deepEqual(extended.h3_refmod, imageGraph.h3_refmod);
+    assert.equal(extended.h3_continue.inputs.model_id, imageGraph.h3_continue.inputs.model_id);
+    assert.equal(extended.h3_continue.inputs.context_frames, 39);
+    assert.deepEqual(extended.h3_continue.inputs.previous_latent, ["h3_load_state", 0]);
+    assert.match(extended.h3_load_state.inputs.state_filename, new RegExp(image.data.id.replaceAll("-", "")));
+    assert.deepEqual(extended.h3_trim.inputs.timing, ["h3_continue", 1]);
+    assert.deepEqual(extended.processed.inputs.images, ["h3_trim", 0]);
+    assert.deepEqual(extended.processed.inputs.audio, ["h3_trim", 1]);
+    assert.deepEqual(extended.h3_save_state.inputs.latent, ["h3_sample", 1]);
+    await call("/api/cancel", { id: extension.data.id });
+    assert.equal((await call("/api/video/continue", { ...continuation, id: extension.data.id })).status, 404);
+    const textSettings = { ...values({ mode: "t2va", refmod, refmodStrength: 0.4 }), panel: "video", source: "unused.png" };
+    const text = await call("/api/generate", textSettings); assert.equal(text.status, 200);
+    const textGraph = mock.jobs.get(text.data.id).graph;
+    assert.equal(textGraph.source, undefined);
+    for (const [graph, strength] of [[imageGraph, 0.65], [textGraph, 0.4]]) {
+      assert.equal(graph.h3_refmod.inputs.mod_1, refmod);
+      assert.equal(graph.h3_refmod.inputs.strength_1, strength);
+      assert.equal(graph.h3_refmod.inputs.components_1, "Visual");
+      assert.deepEqual(graph.h3_refmod_apply.inputs.conditioning, ["h3_conditioning", 0]);
+      assert.deepEqual(graph.h3_refmod_apply.inputs.mods, ["h3_refmod", 0]);
+      assert.deepEqual(graph.h3_continue.inputs.positive, ["h3_refmod_apply", 0]);
+      assert.deepEqual(graph.h3_guider.inputs.conditioning, ["h3_continue", 0]);
+      assert.deepEqual(graph.h3_sample.inputs.latent_image, ["h3_conditioning", 1]);
+    }
+    await call("/api/cancel", { id: text.data.id });
+    const bypass = await call("/api/generate", { ...textSettings, refmodStrength: 0 });
+    assert.equal(bypass.status, 200);
+    const withoutRefmod = mock.jobs.get(bypass.data.id);
+    assert.equal(withoutRefmod.graph.h3_refmod, undefined);
+    assert.deepEqual(withoutRefmod.graph.h3_continue.inputs.positive, ["h3_conditioning", 0]);
+    withoutRefmod.status = "approval";
+    const bypassPath = `/api/jobs/${bypass.data.id}`;
+    const review = (await call(bypassPath)).data;
+    assert.equal((await call("/api/decision", { id: bypass.data.id, requestId: review.approval.request_id, decision: "accept" })).status, 200);
+    assert.equal((await call(bypassPath)).data.canContinueVideo, true);
+    const bypassExtension = await call("/api/video/continue", { ...continuation, id: bypass.data.id });
+    assert.equal(bypassExtension.status, 200, JSON.stringify(bypassExtension.data));
+    const bypassGraph = mock.jobs.get(bypassExtension.data.id).graph;
+    assert.equal(bypassGraph.h3_refmod, undefined);
+    assert.equal(bypassGraph.h3_continue.inputs.model_id, withoutRefmod.graph.h3_continue.inputs.model_id);
+    assert.deepEqual(bypassGraph.h3_continue.inputs.previous_latent, ["h3_load_state", 0]);
+    assert.deepEqual(bypassGraph.h3_save_state.inputs.latent, ["h3_sample", 1]);
+    await call("/api/cancel", { id: bypassExtension.data.id });
+    mock.setNodeError("ArcshiftH3LoadAVState", 404);
+    const older = await call("/api/generate", textSettings);
+    assert.equal(older.status, 200);
+    assert.equal(mock.jobs.get(older.data.id).graph.h3_save_state, undefined);
+    assert.equal((await call("/api/video/continue", continuation)).status, 400);
+    await call("/api/cancel", { id: older.data.id });
+    assert.equal((await call("/api/generate", { ...textSettings, refmod: "Voice" })).status, 400);
+    assert.equal((await call("/api/generate", { ...textSettings, refmodStrength: 1.1 })).status, 400);
+    mock.uploads.set(uploaded.name, makePng(320, 480));
+    assert.equal((await call("/api/generate", { ...values(), panel: "video", source: uploaded.name })).status, 400);
+  } finally { app.close(); app.closeAllConnections(); for (const socket of mock.sockets) socket.destroy(); mock.server.close(); mock.server.closeAllConnections(); }
+});
+
+test("Video Enhance prefers the bundled node and passes settings for a configured local server", async () => {
+  const lmStudio = createServer((request, response) => {
+    assert.equal(request.url, "/api/v1/models");
+    response.end(JSON.stringify({ models: [
+      { key: "other-endpoint-vision", type: "llm", capabilities: { vision: true } },
+      { key: "text-only", type: "llm", capabilities: { vision: false } },
+    ] }));
+  });
+  const mock = createMockComfy({ bundledVideoEnhance: true });
+  lmStudio.listen(0, "127.0.0.1"); await once(lmStudio, "listening");
+  mock.server.listen(0, "127.0.0.1"); await once(mock.server, "listening");
+  const app = createApp({ comfyUrl: `http://127.0.0.1:${mock.server.address().port}` });
+  app.listen(0, "127.0.0.1"); await once(app, "listening");
+  const origin = `http://127.0.0.1:${app.address().port}`;
+  const port = lmStudio.address().port;
+  try {
+    const models = await (await fetch(`${origin}/api/video/vision-models?host=127.0.0.1&port=${port}`)).json();
+    assert.deepEqual(models, { models: ["other-endpoint-vision"], temperatureSupported: true, connectionOptionsSupported: true });
+    const invalid = await (await fetch(`${origin}/api/video/vision-models?host=example.com&port=${port}`)).json();
+    assert.match(invalid.modelError, /LM Studio host/);
+    const settings = { ...values({ mode: "t2va", enhanceTextEnabled: true }), panel: "video",
+      lm: { host: "127.0.0.1", port, maxTokens: 200, draftModel: "draft", seed: 56,
+        randomSeed: false, reasoningTag: "analysis", unloadLlm: false, unloadComfyModels: false } };
+    const response = await fetch(origin + "/api/generate", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    const job = await response.json();
+    assert.equal(job.lmSeed, 56);
+    const enhance = mock.jobs.get(job.id).graph.h3_enhance;
+    assert.equal(enhance.class_type, VIDEO_ENHANCE_NODE);
+    assert.ok(!mock.calls.some((call) => call.path.endsWith("LMStudioVideoPrompt")));
+    assert.deepEqual(enhance.inputs, {
+      model: "other-endpoint-vision", prompt: settings.prompt, system_prompt: VIDEO_ENHANCE_INSTRUCTIONS.t2va,
+      temperature: VIDEO_DEFAULTS.enhanceTemperature, ip: "127.0.0.1", port, max_tokens: 200,
+      draft_model: "draft", seed: 56, reasoning_tag: "analysis", unload_llm: false, unload_comfy_models: false,
+    });
+  } finally {
+    for (const socket of mock.sockets) socket.destroy();
+    await Promise.all([app, mock.server, lmStudio].map((server) => {
+      const closed = once(server, "close"); server.close(); server.closeAllConnections(); return closed;
+    }));
+  }
+});
+
+test("Framefield Enhance sends optional visual context without changing either video mode's inputs", async () => {
+  const models = ["preferred-vision", "other-vision"];
+  const mock = createMockComfy({ videoVisionModels: models });
+  mock.server.listen(0, "127.0.0.1"); await once(mock.server, "listening");
+  const app = createApp({ comfyUrl: `http://127.0.0.1:${mock.server.address().port}` });
+  app.listen(0, "127.0.0.1"); await once(app, "listening");
+  const origin = `http://127.0.0.1:${app.address().port}`;
+  const generate = (settings) => fetch(origin + "/api/generate", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings),
+  });
+  try {
+    assert.deepEqual(await (await fetch(origin + "/api/video/vision-models")).json(), { models, temperatureSupported: true });
+    const upload = (bytes) => fetch(origin + "/api/post-upload?kind=image&panel=video", { method: "POST", headers: { "Content-Type": "image/png" }, body: bytes }).then((response) => response.json());
+    const uploaded = await upload(imageBytes);
+    assert.equal(uploaded.type, "temp");
+    const settings = { ...values({ prompt: "", enhanceEnabled: true, enhanceUseFirstFrame: undefined }), panel: "video", source: uploaded.name, sourceType: uploaded.type, enhanceSystemPrompt: "Write two seconds of natural movement." };
+    const enhanced = await generate(settings);
+    assert.equal(enhanced.status, 200, await enhanced.clone().text());
+    const graph = mock.jobs.get((await enhanced.json()).id).graph;
+    assert.deepEqual(graph.source, { class_type: "WebcamCapture", inputs: { image: `${uploaded.name} [temp]`, width: 0, height: 0, capture_on_queue: false } });
+    assert.equal(mock.calls.find((call) => call.path === "/upload/image").upload.type, "temp");
+    assert.ok(mock.calls.filter((call) => call.path === "/view").every((call) => call.query.type === "temp"));
+    assert.deepEqual(graph.h3_enhance, { class_type: VIDEO_ENHANCE_NODE, inputs: {
+      image: ["h3_first_frame", 0], model: models[0], prompt: "", system_prompt: settings.enhanceSystemPrompt, temperature: VIDEO_DEFAULTS.enhanceTemperature,
+    } });
+    assert.deepEqual(graph.h3_conditioning.inputs.prompt, ["h3_enhance", 0]);
+    assert.deepEqual(graph.h3_conditioning.inputs.first_frame, graph.h3_enhance.inputs.image);
+    assert.equal((await generate({ ...settings, enhanceModel: "text-only" })).status, 400);
+    assert.equal((await generate({ ...settings, enhanceSystemPrompt: " " })).status, 400);
+    assert.equal((await generate({ ...settings, enhanceUseFirstFrame: false })).status, 400);
+    assert.equal((await generate({ ...settings, enhanceUseFirstFrame: "false" })).status, 400);
+    const textSettings = { ...settings, mode: "t2va", enhanceTextEnabled: true, enhanceSystemPrompt: undefined };
+    assert.equal((await generate(textSettings)).status, 400);
+    const beforeText = mock.calls.length;
+    const t2va = await generate({ ...textSettings, prompt: "A paper boat drifts by.", enhanceTemperature: 0.25 });
+    assert.equal(t2va.status, 200, await t2va.clone().text());
+    const textGraph = mock.jobs.get((await t2va.json()).id).graph;
+    assert.equal(textGraph.source, undefined);
+    assert.equal(textGraph.h3_conditioning.inputs.first_frame, undefined);
+    assert.deepEqual(textGraph.h3_conditioning.inputs.prompt, ["h3_enhance", 0]);
+    assert.equal(textGraph.h3_enhance.inputs.image, undefined);
+    assert.equal(textGraph.h3_enhance.inputs.prompt, "A paper boat drifts by.");
+    assert.equal(textGraph.h3_enhance.inputs.temperature, 0.25);
+    assert.match(textGraph.h3_enhance.inputs.system_prompt, /text-to-video/);
+    assert.ok(!mock.calls.slice(beforeText).some((call) => call.path === "/view" || call.path === "/upload/image"));
+    assert.equal((await generate({ ...settings, enhanceTemperature: -1 })).status, 400);
+    const withoutTemperature = buildVideoPrompt(values({ mode: "t2va", enhanceTextEnabled: true, enhanceModel: models[0] }), {
+      ...CATALOG, videoVisionModels: models, nodes: [...CATALOG.nodes, VIDEO_ENHANCE_NODE],
+    }).prompt;
+    assert.equal(withoutTemperature.h3_enhance.inputs.temperature, undefined);
+
+    const reference = await upload(makePng(640, 320));
+    for (const enhanceUseFirstFrame of [true, false]) {
+      const before = mock.calls.length;
+      const image = await generate({ ...settings, prompt: "Wave slowly.", enhanceUseFirstFrame, enhanceReference: reference.name });
+      assert.equal(image.status, 200, await image.clone().text());
+      const graph = mock.jobs.get((await image.json()).id).graph;
+      assert.equal(graph.h3_enhance_reference, undefined);
+      assert.equal(graph.h3_enhance.inputs.reference_image, undefined);
+      assert.deepEqual(graph.h3_enhance.inputs.image, enhanceUseFirstFrame ? ["h3_first_frame", 0] : undefined);
+      assert.deepEqual(graph.h3_conditioning.inputs.first_frame, ["h3_first_frame", 0]);
+      assert.deepEqual(mock.calls.slice(before).filter((call) => call.path === "/view").map((call) => call.query.filename), [uploaded.name]);
+    }
+    const prompt = 'She holds this pose, then whispers "Hola."';
+    const withReference = await generate({ ...textSettings, prompt, enhanceReference: reference.name });
+    assert.equal(withReference.status, 200, await withReference.clone().text());
+    const refGraph = mock.jobs.get((await withReference.json()).id).graph;
+    assert.deepEqual(refGraph.h3_enhance_reference, { class_type: "WebcamCapture", inputs: { image: `${reference.name} [temp]`, width: 0, height: 0, capture_on_queue: false } });
+    assert.deepEqual(refGraph.h3_enhance.inputs.reference_image, ["h3_enhance_reference", 0]);
+    assert.equal(refGraph.h3_enhance.inputs.prompt, prompt);
+    assert.equal(refGraph.h3_enhance.inputs.system_prompt, textGraph.h3_enhance.inputs.system_prompt);
+    assert.equal(refGraph.h3_conditioning.inputs.first_frame, undefined);
+    assert.equal((await generate({ ...textSettings, enhanceReference: reference.name })).status, 400);
+    assert.equal((await generate({ ...textSettings, prompt, enhanceReference: "../other.png" })).status, 400);
+    mock.uploads.set(reference.name, makePng(320, 640));
+    assert.equal((await generate({ ...textSettings, prompt, enhanceReference: reference.name })).status, 400);
+    models.length = 0;
+    const missing = await generate(settings);
+    assert.equal(missing.status, 400); assert.match((await missing.json()).error, /vision model/);
+    const before = mock.calls.length;
+    for (const overrides of [{ enhanceEnabled: false }, { mode: "t2va" }]) {
+      const manual = await generate({ ...settings, ...overrides, prompt: "Manual motion.", enhanceReference: "../unused.png" });
+      assert.equal(manual.status, 200, await manual.clone().text());
+      const manualGraph = mock.jobs.get((await manual.json()).id).graph;
+      assert.equal(manualGraph.h3_conditioning.inputs.prompt, "Manual motion.");
+      assert.equal(manualGraph.h3_enhance, undefined);
+      assert.equal(manualGraph.h3_enhance_reference, undefined);
+    }
+    assert.ok(!mock.calls.slice(before).some((call) => call.path.endsWith(VIDEO_ENHANCE_NODE)));
+    mock.setNodeError(VIDEO_ENHANCE_NODE, 200);
+    const unavailable = await fetch(origin + "/api/video/vision-models");
+    assert.equal(unavailable.status, 502);
+    assert.match((await unavailable.json()).error, /Start Arcshift\.bat/);
+  } finally { app.close(); app.closeAllConnections(); for (const socket of mock.sockets) socket.destroy(); mock.server.close(); mock.server.closeAllConnections(); }
+});

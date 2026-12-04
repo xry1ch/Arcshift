@@ -1,0 +1,17 @@
+{
+  "name": "arcshift",
+  "version": "1.0.0",
+  "description": "Local image and video workflows for ComfyUI.",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xry1ch/Arcshift.git"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=22.4.0" }
+}

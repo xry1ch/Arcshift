@@ -1,0 +1,180 @@
+{
+  "id": "7894fb45-5b89-487b-bd55-63bda044f5c6",
+  "revision": 0,
+  "last_node_id": 4,
+  "last_link_id": 2,
+  "nodes": [
+    {
+      "id": 4,
+      "type": "SaveVideo",
+      "pos": [
+        -3206.348167260219,
+        3318.767916511985
+      ],
+      "size": [
+        396.18181818181847,
+        718.2626262626267
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": []
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "SaveVideo"
+      },
+      "widgets_values": [
+        "video/ComfyUI",
+        "auto",
+        "h264",
+        "re-encode",
+        10,
+        "auto"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "PostProcessing",
+        "format": "auto",
+        "format.codec": "h264",
+        "format.codec.encoding": "re-encode",
+        "format.codec.encoding.crf": 10,
+        "codec": "auto"
+      },
+      "color": "#222",
+      "bgcolor": "#000"
+    },
+    {
+      "id": 1,
+      "type": "ArcshiftLowQualityVideo",
+      "pos": [
+        -3649.1655977636005,
+        3492.7949638448204
+      ],
+      "size": [
+        373.1733487215905,
+        250
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ArcshiftLowQualityVideo",
+        "lowQualityVideoAdvanced": true
+      },
+      "widgets_values": [
+        "Twitter repost",
+        75,
+        25,
+        55,
+        10,
+        15,
+        1094138267203974,
+        "randomize",
+        null
+      ],
+      "widgets_values_named": {
+        "look": "Twitter repost",
+        "effect_strength": 75,
+        "blur": 25,
+        "blockiness": 55,
+        "noise": 10,
+        "motion_smearing": 15,
+        "seed": 1094138267203974,
+        "control_after_generate": "randomize",
+        "Hide Advanced": null
+      }
+    },
+    {
+      "id": 2,
+      "type": "LoadVideo",
+      "pos": [
+        -4007.054403173066,
+        3349.18865280049
+      ],
+      "size": [
+        282.798828125,
+        576.7534722222222
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "Node name for S&R": "LoadVideo"
+      },
+      "widgets_values": [
+        "",
+        "image"
+      ],
+      "widgets_values_named": {
+        "file": "",
+        "upload": "image"
+      }
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      1,
+      0,
+      "VIDEO"
+    ],
+    [
+      2,
+      1,
+      0,
+      4,
+      0,
+      "VIDEO"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {},
+  "version": 0.4,
+  "seed_widgets": {
+    "1": 6
+  }
+}
