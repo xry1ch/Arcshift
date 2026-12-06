@@ -174,10 +174,57 @@
             <label class="sr-only" for="prompt">Prompt</label>
             <textarea id="prompt" form="generation-form" data-setting="prompt" rows="3" spellcheck="false" required></textarea>
           </section>
+          <aside class="i2i-library character-composition" data-panel-only="i2i" aria-label="Image 2 Image source" hidden>
+            <div class="character-source-slot">
+              <label class="section-heading character-description-toggle">
+                <span class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-grid"/></svg>Image Library</span>
+                <span class="switch"><input data-setting="gridEnabled" type="checkbox" role="switch" aria-label="Use image library" aria-controls="i2i-library-host"><span aria-hidden="true"></span></span>
+              </label>
+              <section id="i2i-direct" hidden>
+                <div class="section-heading">
+                  <h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Source image</h2>
+                  <button id="i2i-remove" type="button" class="text-button" hidden>Remove</button>
+                </div>
+                <input id="i2i-file" type="file" accept="image/*,.heic,.heif,.hif" hidden>
+                <button id="i2i-pick" class="image-input character-source-pick" type="button" aria-label="Choose Image 2 Image source">
+                  <img id="i2i-thumbnail" alt="Attached source image" hidden>
+                  <span class="character-source-empty" id="i2i-placeholder">
+                    <svg class="heading-icon" aria-hidden="true"><use href="#heading-input"/></svg>
+                    <span><strong>Choose or drop an image</strong><small>Ctrl+V to paste from the clipboard</small></span>
+                  </span>
+                </button>
+                <p id="i2i-source-name" class="character-media-name" role="status"></p>
+              </section>
+              <div id="i2i-library-host" class="character-library" hidden>
+                <section class="form-section" id="i2i-grid-body" hidden>
+                  <div class="library-toolbar">
+                    <div class="library-filters">
+                      <select id="i2i-folder" aria-label="Library folder"><option value="*">All folders</option></select>
+                      <button id="i2i-paste" class="library-tool" type="button" aria-label="Paste image" title="Paste image into the selected folder"><svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="6.75" y="2.5" width="6.5" height="3.5" rx="1"/><path d="M6.75 4.25H5a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 5 17.25h10a1.5 1.5 0 0 0 1.5-1.5v-10A1.5 1.5 0 0 0 15 4.25h-1.75M10 9v5m-2.5-2.5h5"/></svg></button>
+                      <button id="i2i-open-folder" class="library-tool" type="button" aria-label="Open library folder" title="Open library folder"><svg class="heading-icon" aria-hidden="true"><use href="#heading-folder"/></svg></button>
+                      <button id="i2i-refresh" class="library-tool" type="button" aria-label="Refresh image library" title="Refresh image library"><svg class="heading-icon" aria-hidden="true"><use href="#heading-restart"/></svg></button>
+                    </div>
+                    <div class="library-density">
+                      <label class="heading-with-icon" for="i2i-grid-size"><svg class="heading-icon" aria-hidden="true"><use href="#heading-grid"/></svg>Thumbnail size</label>
+                      <input id="i2i-grid-size" type="range" min="2" max="5" step="1" value="3" aria-label="Thumbnail size" aria-valuetext="3 columns">
+                      <output id="i2i-grid-size-value" for="i2i-grid-size" aria-hidden="true">3 columns</output>
+                    </div>
+                  </div>
+                  <div id="i2i-grid" class="pasted-grid" role="group" aria-label="Library images"></div>
+                  <p id="i2i-grid-status" class="input-hint" role="status"></p>
+                </section>
+              </div>
+            </div>
+            <p id="i2i-media-error" class="error-message" role="alert" hidden></p>
+          </aside>
           <section class="character-composition" id="character-composition" data-panel-only="character" aria-labelledby="character-source-title" hidden>
             <input id="character-media-file" type="file" accept="image/*,.heic,.heif,.hif" hidden>
             <div class="character-source-slot" data-character-slot="source">
-              <div class="section-heading">
+              <label class="section-heading character-description-toggle">
+                <span class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-grid"/></svg>Image Library</span>
+                <span class="switch"><input data-setting="gridEnabled" type="checkbox" role="switch" aria-label="Use image library" aria-controls="character-library"><span aria-hidden="true"></span></span>
+              </label>
+              <div class="section-heading" data-character-direct>
                 <h2 class="heading-with-icon" id="character-source-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Primary image</h2>
                 <div class="character-source-actions">
                   <button class="character-media-button" type="button" data-character-paste aria-label="Paste primary image" title="Paste primary image (Ctrl+V)"><svg class="heading-icon" aria-hidden="true"><use href="#character-paste-icon"/></svg>Paste</button>
@@ -191,6 +238,7 @@
                   <span><strong>Choose or drop an image</strong><small>Ctrl+V to paste from the clipboard</small></span>
                 </span>
               </button>
+              <div class="character-library" id="character-library" data-character-library hidden></div>
               <p class="character-media-name" data-character-name hidden></p>
             </div>
             <p id="character-media-error" class="error-message" role="alert" hidden></p>
@@ -198,7 +246,11 @@
           <section class="character-composition swap-composition" id="swap-composition" data-panel-only="character-swap" aria-labelledby="swap-source-title" hidden>
             <input id="swap-source-file" type="file" accept="image/*,.heic,.heif,.hif" hidden>
             <div class="character-source-slot" data-character-slot="source">
-              <div class="section-heading">
+              <label class="section-heading character-description-toggle">
+                <span class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-grid"/></svg>Image Library</span>
+                <span class="switch"><input data-setting="gridEnabled" type="checkbox" role="switch" aria-label="Use image library" aria-controls="swap-library"><span aria-hidden="true"></span></span>
+              </label>
+              <div class="section-heading" data-character-direct>
                 <h2 class="heading-with-icon" id="swap-source-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-pose"/></svg>Pose image</h2>
                 <div class="character-source-actions">
                   <code class="quiet pruna-picture-label" id="swap-pose-picture-number">&lt;Picture 1&gt;</code>
@@ -213,6 +265,7 @@
                   <span><strong>Choose or drop a pose image</strong><small>Ctrl+V to paste from the clipboard</small></span>
                 </span>
               </button>
+              <div class="character-library" id="swap-library" data-character-library hidden></div>
               <p class="character-media-name" data-character-name hidden></p>
             </div>
             <p id="swap-source-error" class="error-message" role="alert" hidden></p>
@@ -225,7 +278,13 @@
             </section>
           </section>
           <section class="form-section edit-inputs" data-panel-only="edit" aria-labelledby="edit-input-title" hidden>
-            <div class="section-heading"><h2 id="edit-input-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Source image</h2><button class="text-button" id="source-remove" type="button" hidden>Remove</button></div>
+            <div class="section-heading">
+              <h2 id="edit-input-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Source image</h2>
+              <div class="character-source-actions">
+                <button id="source-paste" class="character-media-button" type="button" aria-label="Paste source image" title="Paste source image (Ctrl+V)"><svg class="heading-icon" aria-hidden="true"><use href="#character-paste-icon"/></svg>Paste</button>
+                <button class="text-button" id="source-remove" type="button" hidden>Remove</button>
+              </div>
+            </div>
             <input id="source-file" type="file" accept="image/*,.heic,.heif,.hif" hidden>
             <button id="source-pick" class="image-input" type="button" aria-label="Choose source image"><img id="source-thumbnail" alt="Source image" hidden><span id="source-placeholder">＋ Add image</span></button>
             <div class="processing-row"><label for="processing-size">Processing size</label><select id="processing-size" form="generation-form" data-setting="processingMP"><option value="0">Original</option><option value="2">2 MP</option><option value="1">1 MP</option><option value="0.5">0.5 MP</option></select></div>
@@ -247,7 +306,10 @@
           <section class="pruna-edit-inputs" data-panel-only="pruna" data-pruna-mode="edit" aria-labelledby="pruna-source-title" hidden>
             <div class="section-heading">
               <h2 class="heading-with-icon" id="pruna-source-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Image to edit</h2>
-              <code class="quiet pruna-picture-label">&lt;Picture 1&gt;</code>
+              <div class="character-source-actions">
+                <code class="quiet pruna-picture-label">&lt;Picture 1&gt;</code>
+                <button id="pruna-source-paste" class="character-media-button" type="button" aria-label="Paste source image" title="Paste source image (Ctrl+V)"><svg class="heading-icon" aria-hidden="true"><use href="#character-paste-icon"/></svg>Paste</button>
+              </div>
             </div>
             <div id="pruna-source-slot"></div>
             <p id="pruna-image-error" class="error-message" role="alert" hidden></p>
@@ -313,7 +375,7 @@
           <div class="inspector-header">
             <h2 id="inspector-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tune"/></svg>Settings</h2>
             <nav class="inspector-nav" role="tablist" aria-label="Settings sections" data-panel-only="generation edit i2i character pruna video">
-              <button type="button" id="inspector-tab-input" role="tab" aria-controls="inspector-panel-input" aria-selected="false" tabindex="-1" data-inspector-target="input" data-panel-only="i2i video" hidden>Input</button>
+              <button type="button" id="inspector-tab-input" role="tab" aria-controls="inspector-panel-input" aria-selected="false" tabindex="-1" data-inspector-target="input" data-panel-only="video" hidden>Input</button>
               <button type="button" id="inspector-tab-settings" role="tab" aria-controls="inspector-panel-settings" aria-selected="true" tabindex="0" data-inspector-target="settings">Settings</button>
               <button type="button" id="inspector-tab-loras" role="tab" aria-controls="inspector-panel-loras" aria-selected="false" tabindex="-1" data-inspector-target="loras" data-panel-only="generation edit i2i pruna video">LoRAs</button>
               <button type="button" id="inspector-tab-enhance" role="tab" aria-controls="inspector-panel-enhance" aria-selected="false" tabindex="-1" data-inspector-target="enhance" data-panel-only="generation edit video" hidden><span>Enhance</span></button>
@@ -363,42 +425,6 @@
                     <p id="continue-last-video-hint" class="input-hint">Approve a video with at least 39 frames to continue it here.</p>
                     <p id="continue-last-video-file" class="input-hint" role="status" hidden></p>
                     <button id="continue-last-video" class="workspace-jump" type="button" aria-describedby="continue-last-video-file" disabled>Continue last approved video<svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
-                  </section>
-                </aside>
-                <aside class="i2i-library editor" data-panel-only="i2i" aria-label="Image 2 Image source" hidden>
-                  <section class="form-section library-heading">
-                    <div class="module-heading">
-                      <h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-grid"/></svg>Image Library</h2>
-                      <label class="switch"><input data-setting="gridEnabled" type="checkbox" aria-label="Use image library" aria-controls="i2i-grid-body" checked><span></span></label>
-                    </div>
-                  </section>
-                  <section class="form-section" id="i2i-direct" hidden>
-                    <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Source image</h2><button id="i2i-remove" type="button" class="text-button" hidden>Remove</button></div>
-                    <input id="i2i-file" type="file" accept="image/*,.heic,.heif,.hif" hidden>
-                    <button id="i2i-pick" type="button" class="image-input" aria-label="Choose Image 2 Image source">
-                      <img id="i2i-thumbnail" alt="Attached source image" hidden>
-                      <span class="heading-with-icon" id="i2i-placeholder"><svg class="heading-icon" aria-hidden="true"><use href="#heading-input"/></svg>Attach image</span>
-                    </button>
-                    <p class="input-hint">Choose, drop or paste an image to use as the source.</p>
-                    <p id="i2i-source-name" class="input-hint" role="status"></p>
-                  </section>
-                  <p id="i2i-media-error" class="error-message" role="alert" hidden></p>
-                  <section class="form-section" id="i2i-grid-body">
-                    <div class="library-toolbar">
-                      <div class="library-filters">
-                        <select id="i2i-folder" aria-label="Library folder"><option value="*">All folders</option></select>
-                        <button id="i2i-paste" class="library-tool" type="button" aria-label="Paste image" title="Paste image into the selected folder"><svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="6.75" y="2.5" width="6.5" height="3.5" rx="1"/><path d="M6.75 4.25H5a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 5 17.25h10a1.5 1.5 0 0 0 1.5-1.5v-10A1.5 1.5 0 0 0 15 4.25h-1.75M10 9v5m-2.5-2.5h5"/></svg></button>
-                        <button id="i2i-open-folder" class="library-tool" type="button" aria-label="Open library folder" title="Open library folder"><svg class="heading-icon" aria-hidden="true"><use href="#heading-folder"/></svg></button>
-                        <button id="i2i-refresh" class="library-tool" type="button" aria-label="Refresh image library" title="Refresh image library"><svg class="heading-icon" aria-hidden="true"><use href="#heading-restart"/></svg></button>
-                      </div>
-                      <div class="library-density">
-                        <label class="heading-with-icon" for="i2i-grid-size"><svg class="heading-icon" aria-hidden="true"><use href="#heading-grid"/></svg>Thumbnail size</label>
-                        <input id="i2i-grid-size" type="range" min="2" max="5" step="1" value="3" aria-label="Thumbnail size" aria-valuetext="3 columns">
-                        <output id="i2i-grid-size-value" for="i2i-grid-size" aria-hidden="true">3 columns</output>
-                      </div>
-                    </div>
-                    <div id="i2i-grid" class="pasted-grid" role="group" aria-label="Library images"></div>
-                    <p id="i2i-grid-status" class="input-hint" role="status"></p>
                   </section>
                 </aside>
               </section>
@@ -533,6 +559,18 @@
                     </fieldset>
                   </div>
                 </section>
+                <section class="form-section settings-section" data-panel-only="character" hidden>
+                  <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-canvas"/></svg>Canvas</h2></div>
+                  <fieldset class="segment-control" role="radiogroup" aria-labelledby="photo-remix-resolution-label" aria-describedby="photo-remix-output-size">
+                    <legend id="photo-remix-resolution-label" class="sr-only">Output resolution</legend>
+                    <div class="segment-options megapixel-options photo-remix-options">
+                      <label><input type="radio" name="photo-remix-megapixels" data-setting="photoRemixMP" value="0.5"><span>Fast <small>0.5 MP</small></span></label>
+                      <label><input type="radio" name="photo-remix-megapixels" data-setting="photoRemixMP" value="1" checked><span>Balanced <small>1 MP</small></span></label>
+                      <label><input type="radio" name="photo-remix-megapixels" data-setting="photoRemixMP" value="2"><span>High <small>2 MP</small></span></label>
+                    </div>
+                  </fieldset>
+                  <output id="photo-remix-output-size" class="input-hint">Attach a photo to see the output size.</output>
+                </section>
                 <section class="form-section video-size-section" data-panel-only="video" hidden>
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-expand"/></svg>Video size</h2></div>
                   <div class="video-size-controls">
@@ -638,43 +676,42 @@
                   <p class="input-hint" data-panel-only="i2i" hidden>Lower denoise keeps more of the source. The source is resized and center-cropped to the output size.</p>
                 </section>
                 <section class="form-section settings-section" data-panel-only="generation i2i">
-                  <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-canvas"/></svg>Canvas</h2></div>
-                  <div class="dimension-card">
+                  <div class="section-heading">
+                    <h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-canvas"/></svg>Canvas</h2>
                     <div class="dimension-format">
                       <span class="dimension-format-shape" aria-hidden="true"></span>
                       <output id="dimension-orientation"></output>
                     </div>
-                    <div class="dimension-header">
-                      <label for="resolution-preset" class="field-label">Image size</label>
-                      <select id="resolution-preset" aria-label="Resolution preset">
-                        <option value="" disabled>Custom</option>
-                        <optgroup label="Horizontal">
-                          <option value="1216,832">1216 × 832 (recommended)</option>
-                          <option value="1280,720">1280 × 720 (recommended)</option>
-                          <option value="1280,960">1280 × 960</option>
-                          <option value="1344,768">1344 × 768</option>
-                          <option value="1536,864">1536 × 864</option>
-                          <option value="1536,1024">1536 × 1024</option>
-                          <option value="1920,1080">1920 × 1080 (recommended)</option>
-                          <option value="1920,1320">1920 × 1320 (recommended)</option>
-                        </optgroup>
-                        <optgroup label="Vertical">
-                          <option value="832,1216">832 × 1216 (recommended)</option>
-                          <option value="720,1280">720 × 1280 (recommended)</option>
-                          <option value="960,1280">960 × 1280</option>
-                          <option value="768,1344">768 × 1344</option>
-                          <option value="864,1536">864 × 1536</option>
-                          <option value="1024,1536">1024 × 1536</option>
-                          <option value="1080,1920">1080 × 1920 (recommended)</option>
-                          <option value="1320,1920">1320 × 1920 (recommended)</option>
-                        </optgroup>
-                        <optgroup label="Square">
-                          <option value="768,768">768 × 768</option>
-                          <option value="1024,1024">1024 × 1024</option>
-                          <option value="1536,1536">1536 × 1536</option>
-                        </optgroup>
-                      </select>
-                    </div>
+                  </div>
+                  <div class="canvas-size">
+                    <select id="resolution-preset" aria-label="Resolution preset">
+                      <option value="" disabled>Custom</option>
+                      <optgroup label="Horizontal">
+                        <option value="1216,832">1216 × 832 (recommended)</option>
+                        <option value="1280,720">1280 × 720 (recommended)</option>
+                        <option value="1280,960">1280 × 960</option>
+                        <option value="1344,768">1344 × 768</option>
+                        <option value="1536,864">1536 × 864</option>
+                        <option value="1536,1024">1536 × 1024</option>
+                        <option value="1920,1080">1920 × 1080 (recommended)</option>
+                        <option value="1920,1320">1920 × 1320 (recommended)</option>
+                      </optgroup>
+                      <optgroup label="Vertical">
+                        <option value="832,1216">832 × 1216 (recommended)</option>
+                        <option value="720,1280">720 × 1280 (recommended)</option>
+                        <option value="960,1280">960 × 1280</option>
+                        <option value="768,1344">768 × 1344</option>
+                        <option value="864,1536">864 × 1536</option>
+                        <option value="1024,1536">1024 × 1536</option>
+                        <option value="1080,1920">1080 × 1920 (recommended)</option>
+                        <option value="1320,1920">1320 × 1920 (recommended)</option>
+                      </optgroup>
+                      <optgroup label="Square">
+                        <option value="768,768">768 × 768</option>
+                        <option value="1024,1024">1024 × 1024</option>
+                        <option value="1536,1536">1536 × 1536</option>
+                      </optgroup>
+                    </select>
                     <div class="dimensions">
                       <label><span class="sr-only">Width</span><span class="dimension-label">W</span><input data-setting="width" aria-label="Width" type="number" min="16" max="16384" step="8" required><span class="dimension-unit">px</span></label>
                       <button class="swap-size" id="swap-size" type="button" title="Swap width and height" aria-label="Swap width and height">⇄</button>

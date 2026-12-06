@@ -1,5 +1,5 @@
 import { processingSize, growAlpha, maskRegion, maskSignature } from "./mask-tools.js";
-import { openImage, isImageFile } from "./image-input.js";
+import { clipboardImage, openImage, isImageFile } from "./image-input.js";
 import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -94,6 +94,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
       $(`#${kind}-pick`).setAttribute("aria-busy", loading.has(kind));
       $(`#${kind}-thumbnail`).hidden = !images[kind]; $(`#${kind}-placeholder`).hidden = !!images[kind]; $(`#${kind}-remove`).hidden = !images[kind];
     }
+    $("#source-paste").disabled = loading.has("source");
     $("#reference-indicator").textContent = images.reference ? "Added" : "Optional";
     $("#mask-body").hidden = !settings.maskEnabled;
     $("#mask-edit").disabled = !images.source || busy || loading.has("source");
@@ -131,7 +132,9 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
     let image, adopted = false;
     error(); loading.add(kind); refresh();
     try {
-      image = file ? { ...await openImage(file), name: file.name || "Pasted image", id: crypto.randomUUID() } : null;
+      const input = typeof file === "function" ? await file() : file;
+      if (version !== inputVersions[kind]) return;
+      image = input ? { ...await openImage(input), name: input.name || "Pasted image", id: crypto.randomUUID() } : null;
       if (version !== inputVersions[kind]) return;
       if (image && validateForKlein) processingSize(image.bitmap.width, image.bitmap.height, 2);
       if (kind === "source") {
@@ -390,6 +393,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
       throw failure;
     }
   }
+  $("#source-paste").addEventListener("click", () => { if (isEdit()) void setImage("source", clipboardImage); });
   for (const kind of ["source", "reference"]) {
     $(`#${kind}-pick`).addEventListener("click", () => $(`#${kind}-file`).click());
     $(`#${kind}-file`).addEventListener("change", (event) => { const file = event.target.files[0]; if (file) setImage(kind, file); event.target.value = ""; });

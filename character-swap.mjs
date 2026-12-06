@@ -2,7 +2,7 @@ import { inputAssetReference } from "./images.mjs";
 import { PRUNA_DEFAULTS, PRUNA_MEGAPIXELS, buildPrunaPrompt } from "./pruna.mjs";
 import { InputError, boolean, choice, file, text } from "./workflow.mjs";
 
-export const CHARACTER_SWAP_DEFAULTS = { characterProfileId: "", prompt: "", prunaMP: "16", upsamplePrompt: false, seed: 0, randomSeed: true };
+export const CHARACTER_SWAP_DEFAULTS = { characterProfileId: "", prompt: "", gridEnabled: false, prunaMP: "16", upsamplePrompt: false, seed: 0, randomSeed: true };
 export const CHARACTER_SWAP_MODELS = {
   model: "minimax_h3_image_pruned_w4a8.safetensors",
   textEncoder: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",

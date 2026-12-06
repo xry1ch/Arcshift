@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { CHARACTER_SWAP_MODELS } from "../character-swap.mjs";
 import { createApp } from "../server.mjs";
 import { createImageLibraryFixture, createMockComfy } from "./mock-comfy.mjs";
 import { makePng } from "./png.mjs";
@@ -10,9 +11,15 @@ const { chromium } = createRequire(import.meta.url)(process.env.STUDIO_PLAYWRIGH
 const fixture = await createImageLibraryFixture();
 const presetsFile = join(fixture.directory, "presets.json");
 const openedFolders = [];
-const mock = createMockComfy(); mock.server.listen(0, "127.0.0.1"); await once(mock.server, "listening");
+const mock = createMockComfy({ pruna: {
+  models: [CHARACTER_SWAP_MODELS.model], textEncoders: [CHARACTER_SWAP_MODELS.textEncoder],
+  vaes: [CHARACTER_SWAP_MODELS.vae], loras: [CHARACTER_SWAP_MODELS.lora],
+} });
+mock.server.listen(0, "127.0.0.1"); await once(mock.server, "listening");
 const app = createApp({
   comfyUrl: `http://127.0.0.1:${mock.server.address().port}`, presetsFile, ...fixture.options,
+  characterProfilesFile: join(fixture.directory, "characters.json"), characterSwapDirectory: join(fixture.directory, "character-swap"),
+  releaseFetch: async () => Response.json([]),
   openLibraryFolder: async (folder) => { openedFolders.push(folder); },
 }); app.listen(0, "127.0.0.1"); await once(app, "listening");
 let browser;
@@ -34,12 +41,21 @@ try {
     return response.json();
   };
   const waitFor = async (condition) => { for (let i = 0; i < 100; i++) { if (await condition()) return; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error("Browser check timed out."); };
+  const ready = async (targetPage = page) => {
+    await targetPage.locator("#generation-form:not([inert])").waitFor();
+    await targetPage.locator("#startup-cover").waitFor({ state: "hidden" });
+  };
   const switchTo = async (name) => {
     await page.getByRole("link", { name, exact: true }).click();
     await waitFor(async () => await page.locator("#workspace-title").textContent() === name && !await page.locator("#generation-form").evaluate((form) => form.inert));
   };
   const openInspector = (section, targetPage = page) => targetPage.locator(`#inspector-tab-${section}`).click();
   const clipboardPng = makePng(320, 480).toString("base64");
+  const copyImage = (base64 = clipboardPng) => page.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+    const image = new Blob([bytes], { type: "image/png" });
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
+  }, base64);
   const paste = () => page.evaluate((base64) => {
     const clipboard = new DataTransfer();
     clipboard.items.add(new File([Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))], "pasted.png", { type: "image/png" }));
@@ -75,7 +91,7 @@ try {
     values: { "workflow-studio.i2i.settings": { characterEnabled: true, character: legacyCharacter } },
   } });
   assert.equal(seededSettings.status(), 200, await seededSettings.text());
-  await page.goto(origin + "/#image-2-image"); await page.waitForLoadState("networkidle");
+  await page.goto(origin + "/#image-2-image"); await ready();
   assert.equal(await page.locator("#workspace-title").textContent(), "Image 2 Image");
   const imported = await readPresets();
   assert.deepEqual(imported.character, [{ name: "Aster", character: content }]);
@@ -83,16 +99,23 @@ try {
   assert.deepEqual(imported.enhance, [legacyEnhance]);
   assert.equal(await page.locator("#generate").isDisabled(), true);
   assert.equal(await page.getByRole("tab", { name: "Character", exact: true }).count(), 0);
-  await openInspector("input");
+  assert.equal(await page.locator("#inspector-tab-input").isVisible(), false);
   const tiles = page.locator("#i2i-grid").getByRole("button", { name: /^Use / });
-  assert.equal(await tiles.count(), 2);
-  const inspector = page.locator("#workflow-inspector");
-  const library = inspector.locator(".inspector-content .i2i-library");
+  const library = page.locator("#compose-workspace .i2i-library");
+  const gridSwitch = library.getByRole("switch", { name: "Use image library", exact: true });
+  const sourceHeading = library.getByRole("heading", { name: "Source image", exact: true });
+  assert.equal(await gridSwitch.isChecked(), false);
+  assert.equal(await sourceHeading.isVisible(), true);
+  assert.equal(await page.locator("#i2i-grid-body").isVisible(), false);
+  await gridSwitch.check();
+  await waitFor(async () => await tiles.count() === 2);
   assert.ok(await library.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
-    const content = element.closest(".inspector-content").getBoundingClientRect();
-    return bounds.width > 0 && bounds.left >= content.left && bounds.right <= content.right;
-  }), "The image library fits inside the inspector");
+    const column = element.closest(".compose-panel");
+    const content = column.getBoundingClientRect();
+    const prompt = column.querySelector(".prompt-section").getBoundingClientRect();
+    return bounds.width > 0 && bounds.left >= content.left && bounds.right <= content.right && bounds.top >= prompt.bottom - 1;
+  }), "The image library fits below the prompt in the left column");
   const columns = () => page.locator("#i2i-grid").evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
   const slider = library.getByRole("slider", { name: "Thumbnail size" });
   assert.equal(await columns(), 3);
@@ -103,8 +126,6 @@ try {
   assert.equal(await columns(), 4);
   assert.equal(await library.getByRole("searchbox").count(), 0);
   await waitFor(() => tiles.first().locator("img").evaluate((image) => image.naturalWidth === 40));
-  const gridSwitch = page.getByLabel("Use image library", { exact: true });
-  const sourceHeading = library.getByRole("heading", { name: "Source image", exact: true });
   assert.equal(await sourceHeading.isVisible(), false);
   const switchPosition = () => gridSwitch.evaluate((input) => {
     const control = input.closest(".switch").getBoundingClientRect();
@@ -131,8 +152,7 @@ try {
   assert.equal(mock.jobs.size, 0);
 
   await waitFor(async () => (await readState())["workflow-studio.i2i.libraryView"]?.columns === 4);
-  await page.reload(); await page.waitForLoadState("networkidle");
-  await openInspector("input");
+  await page.reload(); await ready();
   assert.equal(await slider.inputValue(), "4");
   assert.equal(await columns(), 4);
   await openInspector("loras");
@@ -150,9 +170,8 @@ try {
   assert.deepEqual((await readPresets()).i2i.map(({ name }) => name), ["Legacy LoRA", "LoRA test"]);
   const fresh = await browser.newPage();
   try {
-    await fresh.goto(origin + "/#image-2-image"); await fresh.waitForLoadState("networkidle");
+    await fresh.goto(origin + "/#image-2-image"); await ready(fresh);
     assert.equal(await fresh.getByRole("tab", { name: "Character", exact: true }).count(), 0);
-    await openInspector("input", fresh);
     assert.equal(await fresh.getByRole("slider", { name: "Thumbnail size" }).inputValue(), "4");
     await openInspector("loras", fresh);
     assert.deepEqual(await fresh.locator("#lora-preset option").allTextContents(), ["Custom", "Legacy LoRA", "LoRA test"]);
@@ -162,9 +181,8 @@ try {
   await page.locator("#delete-lora-preset").click(); await page.locator('#delete-preset-form [type="submit"]').click();
   await page.locator("#delete-preset-dialog").waitFor({ state: "hidden" });
   assert.deepEqual((await readPresets()).i2i, [legacyLora]);
-  await page.reload(); await page.waitForLoadState("networkidle");
+  await page.reload(); await ready();
   assert.deepEqual((await readPresets()).character, imported.character);
-  await openInspector("input");
   await page.getByRole("button", { name: "Use portrait.png", exact: true }).click();
   await page.locator("#prompt").fill("A sunlit garden");
   const first = await submit();
@@ -175,7 +193,6 @@ try {
   for (const [key, value] of Object.entries(legacyCharacter)) assert.equal(savedProfile.character[key], value, `Preserved character setting ${key}`);
   assert.equal(mock.jobs.get(first).graph.source.class_type, "LoadImage");
   assert.equal(mock.jobs.get(first).graph.source.inputs.image, "pasted/portrait.png");
-  await openInspector("input");
   await page.getByRole("button", { name: "Use Scenes/landscape.png", exact: true }).click();
   await openInspector("settings");
   await page.getByRole("spinbutton", { name: "Image 2 Image denoise value", exact: true }).fill("0.42");
@@ -188,7 +205,6 @@ try {
   await waitFor(() => mock.jobs.get(first).status === "saved");
   await page.locator(`#queue-${second} .queue-cancel`).click(); await waitFor(() => mock.jobs.get(second).status === "discarded");
 
-  await openInspector("input");
   await gridSwitch.uncheck();
   await page.locator("#prompt").fill("A watercolor garden");
   await page.locator("#i2i-file").setInputFiles({ name: "input.png", mimeType: "application/octet-stream", buffer: makePng(321, 481) });
@@ -202,8 +218,7 @@ try {
   await waitFor(async () => (await readState())["workflow-studio.i2i.settings"]?.prompt === "A watercolor garden");
   const savedSource = await page.request.get(origin + "/api/workspace/drafts/i2i-source");
   assert.equal(savedSource.status(), 200);
-  await page.reload(); await page.waitForLoadState("networkidle");
-  await openInspector("input");
+  await page.reload(); await ready();
   assert.equal(await page.locator("#i2i-thumbnail").isVisible(), true);
   assert.equal(await page.locator("#prompt").inputValue(), "A watercolor garden");
   await switchTo("Image Generation");
@@ -212,13 +227,26 @@ try {
   assert.equal(await page.getByRole("spinbutton", { name: "Denoise value", exact: true }).inputValue(), "1");
   await switchTo("Image Edit");
   assert.equal(await page.locator("#compose-workspace #source-pick").isVisible(), true);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  const editPaste = page.getByRole("button", { name: "Paste source image", exact: true });
+  await copyImage();
+  await editPaste.click();
+  await page.locator('#source-pick[aria-busy="false"] #source-thumbnail').waitFor();
+  assert.match(await page.locator("#processing-dimensions").textContent(), /^320 × 480/);
+
+  await page.locator("#workflow-select").selectOption("h3-image");
+  await page.waitForURL("**/#image-edit-h3");
+  const h3Source = page.locator("#pruna-source-slot");
+  await h3Source.getByRole("button", { name: "Replace image to edit", exact: true }).waitFor();
+  await copyImage(makePng(608, 384).toString("base64"));
+  await editPaste.click();
+  await waitFor(() => h3Source.locator("img").evaluate((image) => image.naturalWidth === 608));
+
   await switchTo("Image 2 Image");
   await openInspector("settings");
   assert.equal(await page.getByRole("spinbutton", { name: "Image 2 Image denoise value", exact: true }).inputValue(), "0.42");
-  await openInspector("input");
   await gridSwitch.check();
   await page.locator("#i2i-folder").selectOption("Scenes");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   const pasteButton = page.getByRole("button", { name: "Paste image", exact: true });
   await page.evaluate(() => navigator.clipboard.writeText("Text-only clipboard test."));
   await pasteButton.click();
@@ -226,11 +254,7 @@ try {
   await clipboardError.waitFor();
   assert.equal(await clipboardError.textContent(), "No image on the clipboard. Copy an image and try again.");
   assert.equal((await libraryImages()).length, 2);
-  await page.evaluate(async (base64) => {
-    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
-    const image = new Blob([bytes], { type: "image/png" });
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
-  }, clipboardPng);
+  await copyImage();
   await pasteButton.click();
   await waitFor(async () => (await libraryImages()).length === 3);
   await waitFor(() => page.locator("#generate").isEnabled());
@@ -266,6 +290,55 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   if (process.env.STUDIO_QA_ARTIFACTS) await page.screenshot({ path: join(process.env.STUDIO_QA_ARTIFACTS, "image-2-image-mobile.png"), fullPage: true });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const i2iSelection = await selectedTile.getAttribute("aria-label");
+  await switchTo("Character");
+  assert.equal(await page.locator("#inspector-tab-settings").getAttribute("aria-selected"), "true");
+  assert.equal(await page.locator("#inspector-tab-input").isVisible(), false);
+  const remix = page.locator("#character-composition");
+  const remixToggle = remix.getByRole("switch", { name: "Use image library", exact: true });
+  const primaryPicker = remix.getByRole("button", { name: "Choose primary image", exact: true });
+  assert.equal(await remixToggle.isChecked(), false);
+  assert.equal(await primaryPicker.isVisible(), true);
+  await remixToggle.check();
+  assert.equal(await primaryPicker.isVisible(), false);
+  await remix.getByRole("button", { name: "Use portrait.png", exact: true }).click();
+  const primaryName = remix.locator("[data-character-name]");
+  await waitFor(async () => await primaryName.textContent() === "portrait.png");
+  assert.equal(await selectedTile.getAttribute("aria-label"), "Use portrait.png");
+  assert.equal(await page.locator("#photo-remix-output-size").textContent(), "320 × 480 px");
+  await remixToggle.uncheck();
+  assert.equal(await primaryPicker.isVisible(), true);
+  assert.equal(await primaryName.textContent(), "portrait.png");
+  await remixToggle.check();
+
+  await page.getByRole("link", { name: /^Character Swap\b/ }).click();
+  await page.waitForURL("**/#character-swap");
+  await page.locator("#generation-form:not([inert])").waitFor();
+  const swap = page.locator("#swap-composition");
+  const swapToggle = swap.getByRole("switch", { name: "Use image library", exact: true });
+  const posePicker = swap.getByRole("button", { name: "Choose pose image", exact: true });
+  assert.equal(await swapToggle.isChecked(), false);
+  assert.equal(await posePicker.isVisible(), true);
+  const poseSlot = swap.locator('[data-character-slot="source"]');
+  const poseHeight = (await poseSlot.boundingBox()).height;
+  await swapToggle.check();
+  assert.equal(await posePicker.isVisible(), false);
+  assert.ok((await poseSlot.boundingBox()).height > poseHeight, "The gallery uses the space above the references.");
+  await swap.getByRole("button", { name: "Use Scenes/landscape.png", exact: true }).click();
+  const poseName = swap.locator("[data-character-name]");
+  await waitFor(async () => await poseName.textContent() === "landscape.png");
+  assert.equal(await selectedTile.getAttribute("aria-label"), "Use Scenes/landscape.png");
+
+  await page.getByRole("link", { name: /^Photo Remix\b/ }).click();
+  await page.waitForURL("**/#character");
+  await page.locator("#generation-form:not([inert])").waitFor();
+  await page.reload(); await ready();
+  assert.equal(await primaryName.textContent(), "portrait.png");
+  assert.equal(await remixToggle.isChecked(), true);
+  assert.equal(await selectedTile.getAttribute("aria-label"), "Use portrait.png");
+  await switchTo("Image 2 Image");
+  assert.equal(await selectedTile.getAttribute("aria-label"), i2iSelection);
   assert.deepEqual(failures, []);
   console.log("Browser checks passed: preset import, server-backed state across browser profiles, excluded LM Studio settings, sliders, failed writes, library, direct attachment, queue snapshots, approval, cancel, persistence, panel isolation and responsive layout.");
 } finally {

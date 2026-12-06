@@ -43,6 +43,27 @@ test("Photo Remix uses a source latent, selected character and optional prompt",
   }
 });
 
+test("Photo Remix caps oversized sources in both Krea modes", () => {
+  const panorama = { ...source, width: 3200, height: 800 };
+  const vision = { models: ["photo-vl"], optionNames: [], temperatureSupported: false };
+  const visionCatalog = { ...catalog, nodes: [...catalog.nodes, VIDEO_ENHANCE_NODE] };
+  for (const [photoRemixMP, width, height] of [["0.5", 1408, 352], [undefined, 2000, 496], ["2", 2048, 512]]) {
+    const size = { width, height };
+    const imageSettings = profile({ photoRemixMP });
+    const textSettings = profile({ photoRemixMP, describeImage: true, useImageInKrea: false });
+    const { prompt: imageGraph } = buildCharacterPrompt(imageSettings, catalog, panorama, character);
+    const { prompt: textGraph } = buildCharacterPrompt(textSettings, visionCatalog, panorama, character, vision);
+    assert.deepEqual(imageGraph.resize.inputs, { image: ["source", 0], ...size, upscale_method: "area", crop: "disabled" });
+    assert.deepEqual(imageGraph.encode.inputs.pixels, ["resize", 0]);
+    assert.deepEqual(textGraph.resize.inputs, imageGraph.resize.inputs);
+    assert.deepEqual(textGraph.character_describe.inputs.image, ["resize", 0]);
+    assert.deepEqual(textGraph["19:10"].inputs, { ...size, batch_size: 1 });
+    assert.equal(imageGraph.character_output_size, undefined);
+    assert.equal(textGraph.character_output_size, undefined);
+  }
+  assert.throws(() => buildCharacterPrompt(profile({ photoRemixMP: "16" }), catalog, panorama, character), /Output resolution/);
+});
+
 test("Photo Remix describes only enabled photo details in either Krea mode", () => {
   const vision = { models: ["photo-vl"], optionNames: ["ip", "port", "max_tokens"], temperatureSupported: true };
   const visionCatalog = { ...catalog, nodes: [...catalog.nodes, VIDEO_ENHANCE_NODE, "StringConcatenate"] };

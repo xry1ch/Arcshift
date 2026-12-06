@@ -21,7 +21,7 @@ export const I2I_DEFAULTS = {
   width: models.width, height: models.height,
   finishEnabled: false,
   finish: { ...Object.fromEntries(FINISH_FIELDS.map(({ key }) => [key, finish[key]])), seed: finish.seed, randomSeed: finish.control_after_generate === "randomize" },
-  gridEnabled: true, gridImage: "", characterEnabled: false,
+  gridEnabled: false, gridImage: "", characterEnabled: false,
   character: Object.fromEntries([
     "model", "character_trigger", "character_info", "nsfw_level", "identity_mode", "output_style", "prompt_detail",
     "additional_instructions", "server_url", "api_token", "temperature", "max_output_tokens", "timeout_seconds", "manual_model", "unload_model_after_use",

@@ -5,6 +5,7 @@ import { createPostMedia } from "./post-media.js";
 import { createVideoMedia } from "./video-media.js";
 import { createPrunaMedia } from "./pruna-media.js";
 import { createCharacterMedia } from "./character-media.js";
+import { PHOTO_REMIX_MEGAPIXELS } from "./character-size.js";
 import { createCharacterProfiles } from "./character-profiles.js";
 import { createSwapProfiles, createSwapReferences } from "./character-swap.js";
 import { setDraftMediaPersistence } from "./draft-media.js";
@@ -236,6 +237,9 @@ function restore(defaults, saved) {
 
 function restoreProfile(defaults, saved) {
   const profile = restore(defaults, saved);
+  if (typeof defaults.photoRemixMP === "string" && !PHOTO_REMIX_MEGAPIXELS.includes(profile.photoRemixMP)) {
+    profile.photoRemixMP = defaults.photoRemixMP;
+  }
   if (typeof defaults.refmod === "string") {
     profile.refmodEnabled = typeof saved?.refmodEnabled === "boolean" ? saved.refmodEnabled : Boolean(profile.refmod);
   }
@@ -1040,6 +1044,8 @@ function renderForm() {
   if (post) {
     for (const section of inspectorPanels) section.hidden = true;
   } else selectInspectorTab(inspectorSelection.get(workspace.id), false);
+  if (i2i) i2iMedia.refresh();
+  if (workspace.task === "character") syncCharacterLibrary();
   renderWorkspaceHeader();
   $("#generation-form").noValidate = post;
   if (get(finishPath())) {
@@ -1335,6 +1341,12 @@ function syncButtons() {
     for (const id of ["#generate", "#accept", "#animate", "#deny", "#cancel", "#connection", "#continue-video", "#continue-last-video", "#send-preview"]) $(id).disabled = true;
     if ($("#send-preview-options").matches(":popover-open")) $("#send-preview-options").hidePopover();
     return;
+  }
+  if (panel === "character" && settings) {
+    const size = characterMedia?.outputSize(settings.photoRemixMP);
+    const output = $("#photo-remix-output-size");
+    const label = size ? `${size.width} × ${size.height} px` : "Attach a photo to see the output size.";
+    if (output.value !== label) output.value = label;
   }
   const prunaEdit = workspace.mode === "edit";
   const missingActiveNode = renderOptionalNodeNotice();
@@ -1769,6 +1781,13 @@ $("#character-vision-refresh").addEventListener("click", loadCharacterModels);
 function characterReady() {
   return characterMedia?.hasSource() && !characterMedia.isBusy()
     && characterProfiles.ready() && (!settings.describeImage || characterVisionReady());
+}
+
+function syncCharacterLibrary() {
+  const media = panel === "character" ? characterMedia : swapMedia;
+  media.showLibrary(settings.gridEnabled);
+  i2iMedia.refresh();
+  if (settings.gridEnabled) void i2iMedia.loadLibrary();
 }
 
 function openEnhancePreset(edit) {
@@ -2406,7 +2425,7 @@ async function generate(event) {
       if (characterTab.hidden) values.characterEnabled = false;
       Object.assign(values, await i2iMedia.prepare(values));
     }
-    if (values.panel === "character") Object.assign(values, await characterMedia.prepare());
+    if (values.panel === "character") Object.assign(values, await characterMedia.prepare(values.photoRemixMP));
     if (values.panel === "character-swap") {
       values.identityPhotoIds = swapProfiles.photoIds();
       const [source, references] = await Promise.all([swapMedia.prepare(), swapReferences.prepare()]);
@@ -3530,6 +3549,7 @@ document.addEventListener("input", (event) => {
   if (panel === "character" && path === "describeImage") void loadCharacterModels();
   if (path === "lmEnabled") void loadImageModels();
   if (panel === "i2i" && path === "gridEnabled") void i2iMedia.load();
+  if (workspace.task === "character" && path === "gridEnabled") syncCharacterLibrary();
   if (panel === "edit" && ["processingMP", "maskEnabled", "maskAuto", "maskTarget", "maskMargin", "maskFeather", "maskModel"].includes(path)) editMedia.refresh();
 });
 document.addEventListener("change", (event) => {
@@ -3573,6 +3593,7 @@ $("#reset-settings").addEventListener("click", () => {
   profileSettings.set(workspace.id, settings);
   useAvailableModelChoices();
   renderForm(); saveSettings(); error();
+  if (panel === "i2i") void i2iMedia.load();
 });
 $("#video-reset").addEventListener("click", () => $("#reset-settings").click());
 $("#pruna-reset").addEventListener("click", () => $("#reset-settings").click());
@@ -3640,9 +3661,14 @@ editMedia = createEditMedia({ api, getSettings: () => panel === "edit" ? setting
   onSourceChange: (source) => prunaMedia?.setSharedSource(source) });
 i2iMedia = createI2iMedia({ api, getSettings: () => panel === "i2i" ? settings : profileSettings.get("i2i"), isActive: () => panelActive("i2i"), onBusyChange: syncButtons,
   onChange: () => store("settings", panel === "i2i" ? settings : profileSettings.get("i2i"), "i2i"),
+  getSharedLibraryTarget: () => {
+    if (!settings?.gridEnabled) return;
+    if (panelActive("character")) return characterMedia.libraryTarget();
+    if (panelActive("character-swap")) return swapMedia.libraryTarget();
+  },
   view: read("libraryView", "i2i"), saveView: (view) => store("libraryView", view, "i2i"),
 });
-characterMedia = createCharacterMedia({ isActive: () => panelActive("character"), onBusyChange: syncButtons });
+characterMedia = createCharacterMedia({ isActive: () => panelActive("character"), onBusyChange: i2iMedia.refresh });
 characterProfiles = createCharacterProfiles({
   api, isActive: () => panelActive("character"), syncSelectionIndicator,
   onSelect: (profile) => {
@@ -3650,7 +3676,7 @@ characterProfiles = createCharacterProfiles({
     if (panel === "character") syncButtons();
   },
 });
-swapMedia = createCharacterMedia({ panel: "character-swap", isActive: () => panelActive("character-swap"), onBusyChange: syncButtons });
+swapMedia = createCharacterMedia({ panel: "character-swap", isActive: () => panelActive("character-swap"), onBusyChange: i2iMedia.refresh });
 swapReferences = createSwapReferences({ isActive: () => panelActive("character-swap"), onChange: syncButtons });
 swapProfiles = createSwapProfiles({
   api, isActive: () => panelActive("character-swap"),

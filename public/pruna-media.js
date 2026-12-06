@@ -1,4 +1,4 @@
-import { isImageFile, openImage } from "./image-input.js";
+import { clipboardImage, isImageFile, openImage } from "./image-input.js";
 
 const MAX_REFERENCES = 15;
 
@@ -34,6 +34,7 @@ async function upload(image, maxLongEdge, maxShortEdge, refmod) {
 
 export function createPrunaMedia({ isActive, onChange, editMedia, refmod = false }) {
   const sourceSlot = refmod ? null : document.querySelector("#pruna-source-slot");
+  const sourcePaste = sourceSlot && document.querySelector("#pruna-source-paste");
   const referenceSlots = document.querySelector(refmod ? "#refmod-photo-slots" : "#pruna-reference-slots");
   const template = document.querySelector("#pruna-image-slot-template");
   const count = document.querySelector(refmod ? "#refmod-photo-count" : "#pruna-reference-count");
@@ -51,6 +52,7 @@ export function createPrunaMedia({ isActive, onChange, editMedia, refmod = false
 
   function render() {
     count.textContent = `${images.length - firstReference} / ${maxReferences}`;
+    if (sourcePaste) sourcePaste.disabled = opening !== null;
     slots.forEach(({ root, input, button, img, placeholder, remove, filename }, index) => {
       const image = images[index];
       root.hidden = index > images.length;
@@ -130,6 +132,7 @@ export function createPrunaMedia({ isActive, onChange, editMedia, refmod = false
     return { root, input, button, img, placeholder, remove, filename };
   });
   render();
+  sourcePaste?.addEventListener("click", () => void changeImages(0, [clipboardImage]));
   if (editMedia) document.addEventListener("paste", (event) => {
     if (!loaded || !isActive() || document.querySelector("dialog[open]")) return;
     const files = [...event.clipboardData.files].filter(isImageFile);

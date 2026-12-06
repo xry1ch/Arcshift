@@ -76,6 +76,7 @@ try {
   assert.equal(await page.locator("#compose-workspace #post-pick").isVisible(), true);
   assert.equal(await page.locator("#post-operation").count(), 0);
   assert.equal(await media("Image").isChecked(), true);
+  assert.equal(await effect("upscale").isChecked(), false);
   assert.deepEqual(await page.locator("[data-post-effect]").evaluateAll((modules) => modules.map((module) => module.dataset.postEffect)),
     ["upscale", "colors", "finish", "downgrade"], "The visible order matches the processing order");
   const postSeed = page.locator('[data-setting="post.seed"]');
