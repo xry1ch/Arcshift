@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createApp, startOnboardingPreview } from "../server.mjs";
+import { APP_VERSION } from "../server-version.mjs";
 import { DEFAULTS } from "../workflow.mjs";
 import { createMockComfy, CATALOG } from "./mock-comfy.mjs";
 import { EDIT_DEFAULTS } from "../klein.mjs";
@@ -47,7 +48,7 @@ test("arranca con catálogo, defaults y presets, sin instalar dependencias", asy
   const health = await call("/api/health");
   assert.match(health.data.version, /^[a-f0-9]{64}$/);
   assert.equal(health.data.app, "arcshift");
-  assert.equal(health.data.appVersion, "1.0.0");
+  assert.equal(health.data.appVersion, APP_VERSION);
   assert.equal((await call("/api/setup")).data.appVersion, health.data.appVersion);
   const postModule = await fetch(origin + "/post-media.js");
   assert.equal(postModule.status, 200);
