@@ -5,6 +5,7 @@ import { createPostMedia } from "./post-media.js";
 import { createVideoMedia } from "./video-media.js";
 import { createPrunaMedia } from "./pruna-media.js";
 import { createCharacterMedia } from "./character-media.js";
+import { PHOTO_REMIX_MEGAPIXELS } from "./character-size.js";
 import { createCharacterProfiles } from "./character-profiles.js";
 import { createSwapProfiles, createSwapReferences } from "./character-swap.js";
 import { setDraftMediaPersistence } from "./draft-media.js";
@@ -236,6 +237,9 @@ function restore(defaults, saved) {
 
 function restoreProfile(defaults, saved) {
   const profile = restore(defaults, saved);
+  if (typeof defaults.photoRemixMP === "string" && !PHOTO_REMIX_MEGAPIXELS.includes(profile.photoRemixMP)) {
+    profile.photoRemixMP = defaults.photoRemixMP;
+  }
   if (typeof defaults.refmod === "string") {
     profile.refmodEnabled = typeof saved?.refmodEnabled === "boolean" ? saved.refmodEnabled : Boolean(profile.refmod);
   }
@@ -1336,6 +1340,12 @@ function syncButtons() {
     if ($("#send-preview-options").matches(":popover-open")) $("#send-preview-options").hidePopover();
     return;
   }
+  if (panel === "character" && settings) {
+    const size = characterMedia?.outputSize(settings.photoRemixMP);
+    const output = $("#photo-remix-output-size");
+    const label = size ? `${size.width} × ${size.height} px` : "Attach a photo to see the output size.";
+    if (output.value !== label) output.value = label;
+  }
   const prunaEdit = workspace.mode === "edit";
   const missingActiveNode = renderOptionalNodeNotice();
   generateButton.disabled = !bootstrap?.catalog || isModelBlocked() || missingActiveNode || starting
@@ -2406,7 +2416,7 @@ async function generate(event) {
       if (characterTab.hidden) values.characterEnabled = false;
       Object.assign(values, await i2iMedia.prepare(values));
     }
-    if (values.panel === "character") Object.assign(values, await characterMedia.prepare());
+    if (values.panel === "character") Object.assign(values, await characterMedia.prepare(values.photoRemixMP));
     if (values.panel === "character-swap") {
       values.identityPhotoIds = swapProfiles.photoIds();
       const [source, references] = await Promise.all([swapMedia.prepare(), swapReferences.prepare()]);

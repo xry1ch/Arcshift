@@ -82,9 +82,9 @@ async function freshWorkspace(values) {
   }
 }
 
-async function attach(page, picker) {
+async function attach(page, picker, file = image) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), picker.click()]);
-  await chooser.setFiles(image);
+  await chooser.setFiles(file);
 }
 
 async function expectGenerateReady(page) {
@@ -907,11 +907,21 @@ try {
         assert.equal(await useImage.isVisible(), false);
         await inspector.getByRole("spinbutton", { name: "Denoise value", exact: true }).fill("0.42");
         assert.equal(await denoise.inputValue(), "0.42");
-        assert.equal(await inspector.getByRole("heading", { name: "Canvas", exact: true }).count(), 0);
+        await inspector.getByRole("heading", { name: "Canvas", exact: true }).waitFor();
+        const resolution = inspector.getByRole("radiogroup", { name: "Output resolution", exact: true });
+        const fast = resolution.getByRole("radio", { name: "Fast 0.5 MP", exact: true });
+        const balanced = resolution.getByRole("radio", { name: "Balanced 1 MP", exact: true });
+        const high = resolution.getByRole("radio", { name: "High 2 MP", exact: true });
+        assert.deepEqual(await resolution.getByRole("radio").evaluateAll((radios) => radios.map(({ value }) => value)), ["0.5", "1", "2"]);
+        assert.equal(await balanced.isChecked(), true);
         await inspector.getByRole("button", { name: "Sampling", exact: true }).waitFor();
         if (viewport.width === 1366) {
-          await attach(page, source.getByRole("button", { name: "Choose primary image", exact: true }));
+          const photo = { ...image, name: "remix-panorama.png", buffer: makePng(3200, 800) };
+          await attach(page, source.getByRole("button", { name: "Choose primary image", exact: true }), photo);
           await source.locator('[aria-busy="false"] [data-character-image]').waitFor();
+          await inspector.getByText("2000 × 496 px", { exact: true }).waitFor();
+          await fast.check();
+          await inspector.getByText("1408 × 352 px", { exact: true }).waitFor();
           assert.equal(await composer.locator("#generate").isDisabled(), true, "The primary image and a legacy LoRA are insufficient without a saved character");
 
           const editor = page.locator("#character-profile-dialog");
@@ -1004,6 +1014,8 @@ try {
 
           await page.reload();
           await expectGenerateReady(page);
+          assert.equal(await fast.isChecked(), true);
+          await inspector.getByText("1408 × 352 px", { exact: true }).waitFor();
           assert.equal(await denoise.inputValue(), "0.42");
           assert.equal(await prompt.inputValue(), "");
           assert.equal(await profileName.textContent(), "Edited character");
@@ -1023,9 +1035,14 @@ try {
           assert.equal(graph["55"].inputs.lora_1.lora, lora);
           assert.equal(graph["55"].inputs.lora_1.strength, 0.55);
           assert.deepEqual(Object.values(graph).filter((node) => node.class_type === "LoadImage"), [graph.source]);
+          const fastUpload = pngAsset(mock.uploads.get(graph.source.inputs.image), 1);
+          assert.deepEqual([fastUpload.width, fastUpload.height], [1408, 352]);
+          assert.deepEqual(graph.encode.inputs.pixels, ["source", 0]);
           const row = queue.locator(`#queue-${id}`);
           await row.getByRole("button", { name: /Cancel job/ }).click();
           await row.waitFor({ state: "detached" });
+          await high.check();
+          await inspector.getByText("2048 × 512 px", { exact: true }).waitFor();
           visionOffline = true;
           await describe.check();
           await inspector.getByText(/Start the LM Studio Local Server/).waitFor();
@@ -1053,6 +1070,7 @@ try {
           await denoise.waitFor({ state: "hidden" });
           await page.reload();
           await expectGenerateReady(page);
+          assert.equal(await high.isChecked(), true);
           assert.equal(await describe.isChecked(), true);
           assert.equal(await useImage.isChecked(), false);
           assert.equal(await vision.inputValue(), visionModel);
@@ -1068,7 +1086,9 @@ try {
           assert.equal(textGraph.encode, undefined);
           assert.deepEqual(textGraph["2"].inputs.latent_image, ["19:10", 0]);
           assert.equal(textGraph["2"].inputs.denoise, 1);
-          assert.deepEqual(textGraph["19:10"].inputs, { width: 320, height: 480, batch_size: 1 });
+          assert.deepEqual(textGraph["19:10"].inputs, { width: 2048, height: 512, batch_size: 1 });
+          const highUpload = pngAsset(mock.uploads.get(textGraph.source.inputs.image), 1);
+          assert.deepEqual([highUpload.width, highUpload.height], [2048, 512]);
           const description = textGraph.character_describe;
           assert.equal(description.class_type, "ArcshiftVideoEnhance");
           assert.equal(description.inputs.model, visionModel);
@@ -1115,6 +1135,7 @@ try {
           assert.equal(await baseModel.inputValue(), DEFAULTS.model);
           assert.equal(await negativePrompt.inputValue(), "");
           await openInspector("settings");
+          assert.equal(await balanced.isChecked(), true);
           await page.locator("#character-profile-edit").click();
           await traitsTab.click();
           await editor.getByRole("button", { name: "Remove Green eyes", exact: true }).waitFor();

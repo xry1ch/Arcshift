@@ -1,8 +1,7 @@
 import { isImageFile, openImage } from "./image-input.js";
+import { photoRemixSize } from "./character-size.js";
 import { processingSize } from "./mask-tools.js";
 import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
-
-const megapixels = 16;
 
 export function png(bitmap, width, height) {
   const canvas = Object.assign(document.createElement("canvas"), { width, height });
@@ -26,23 +25,24 @@ async function clipboardImage() {
   throw new Error("No image on the clipboard. Copy a photo and try again.");
 }
 
-async function photo(file) {
+async function photo(file, keepOriginal) {
   const { bitmap, blob } = await openImage(file);
   try {
     const { width, height } = bitmap;
-    processingSize(width, height, megapixels, 1);
+    processingSize(width, height, 16, 1);
     const scale = Math.min(1, 512 / Math.max(width, height));
     const thumbnail = await png(bitmap, Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
-    return { name: file.name || "Pasted photo", blob, thumbnail };
+    return { name: file.name || "Pasted photo", blob: keepOriginal ? file : blob, thumbnail, width, height };
   } finally { bitmap.close(); }
 }
 
-export async function uploadCharacterPhoto(blob, panel) {
+export async function uploadCharacterPhoto(blob, panel, megapixels) {
   const { bitmap } = await openImage(blob);
   let bytes;
   try {
-    const maxSide = panel === "character-swap" ? 2048 : undefined;
-    const { width, height } = processingSize(bitmap.width, bitmap.height, megapixels, 1, maxSide);
+    const { width, height } = panel === "character-swap"
+      ? processingSize(bitmap.width, bitmap.height, 16, 1, 2048)
+      : photoRemixSize(bitmap.width, bitmap.height, megapixels);
     bytes = await png(bitmap, width, height);
   } finally { bitmap.close(); }
   return uploadCharacterPng(bytes, panel);
@@ -98,7 +98,7 @@ export function createCharacterMedia({ isActive, onBusyChange, panel = "characte
     if (!loaded || opening || !isActive()) return;
     error(); setBusy(true);
     try {
-      const next = readFile ? await photo(await readFile()) : null;
+      const next = readFile ? await photo(await readFile(), !swap) : null;
       show(next);
       try { await writeDraftAsset(storageKey, next); }
       catch { error("Arcshift storage is unavailable. The photo selection applies to this session."); }
@@ -145,7 +145,15 @@ export function createCharacterMedia({ isActive, onBusyChange, panel = "characte
         try {
           const saved = await readDraftAsset(storageKey);
           const restored = !swap && saved === undefined ? (await readDraftAsset("character-photos"))?.source : saved;
-          if (restored?.blob instanceof Blob && restored.thumbnail instanceof Blob) show(restored);
+          if (restored?.blob instanceof Blob && restored.thumbnail instanceof Blob) {
+            if (!swap && (!restored.width || !restored.height)) {
+              const { bitmap } = await openImage(restored.blob);
+              restored.width = bitmap.width;
+              restored.height = bitmap.height;
+              bitmap.close();
+            }
+            show(restored);
+          }
         } catch { error("Could not restore the photo. Add it again."); }
         loaded = true;
         onBusyChange();
@@ -153,9 +161,10 @@ export function createCharacterMedia({ isActive, onBusyChange, panel = "characte
     },
     hasSource: () => !!image,
     isBusy: () => !loaded || !!opening,
-    async prepare() {
+    outputSize: (megapixels) => image && photoRemixSize(image.width, image.height, megapixels),
+    async prepare(megapixels) {
       if (!image) throw new Error(swap ? "Add a pose image first." : "Add a source photo first.");
-      return { source: await uploadCharacterPhoto(image.blob, panel) };
+      return { source: await uploadCharacterPhoto(image.blob, panel, megapixels) };
     },
   };
 }

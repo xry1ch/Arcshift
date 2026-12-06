@@ -2,12 +2,13 @@ import { DEFAULTS, InputError, boolean, buildPrompt, choice, file, lmNodeOptions
 import { I2I_DEFAULTS } from "./i2i.mjs";
 import { validateImageAsset } from "./klein.mjs";
 import { inputAssetReference } from "./images.mjs";
+import { PHOTO_REMIX_MEGAPIXELS, photoRemixSize } from "./public/character-size.js";
 import { processingSize } from "./public/mask-tools.js";
 import { characterTriggerWord, characterWeight } from "./character-profile-store.mjs";
 import { VIDEO_DEFAULTS, VIDEO_ENHANCE_NODE } from "./video.mjs";
 
 export const CHARACTER_DEFAULTS = {
-  ...structuredClone(DEFAULTS), prompt: "", loras: [], denoise: I2I_DEFAULTS.denoise,
+  ...structuredClone(DEFAULTS), prompt: "", loras: [], denoise: I2I_DEFAULTS.denoise, photoRemixMP: "1",
   lmEnabled: false, finishEnabled: false, characterProfileId: "", describeImage: false, useImageInKrea: true,
   visionModel: "", describeClothing: true, describePose: true, describeBackground: true, describeAppearance: false,
   lm: { ...VIDEO_DEFAULTS.lm, temperature: 0.4 },
@@ -68,8 +69,12 @@ export function buildCharacterPrompt(settings, catalog, source, character, visio
   const prefix = [leadingTrigger, ...(prompt ? [prompt] : traits)].filter(Boolean).join(", ");
   const { describe, useImage, include, exclude } = descriptionSettings(settings);
   const { name, width, height } = validateImageAsset(source, "Source image", 1);
-  const size = processingSize(width, height);
-  const needsAlignment = size.width !== width || size.height !== height;
+  const megapixels = choice(settings.photoRemixMP ?? CHARACTER_DEFAULTS.photoRemixMP, PHOTO_REMIX_MEGAPIXELS, "Output resolution");
+  const outputSize = photoRemixSize(width, height, megapixels);
+  const size = processingSize(outputSize.width, outputSize.height);
+  const needsReduction = outputSize.width !== width || outputSize.height !== height;
+  const needsAlignment = size.width !== outputSize.width || size.height !== outputSize.height;
+  const resize = needsReduction || (useImage && needsAlignment);
   const loras = [{
     name: file(character.lora, catalog.loras, "Character LoRA"), enabled: true,
     strength: characterWeight(character.weight),
@@ -80,6 +85,7 @@ export function buildCharacterPrompt(settings, catalog, source, character, visio
   const graph = built.prompt;
   const add = (id, class_type, inputs) => { graph[id] = { class_type, inputs }; };
   add("source", "LoadImage", { image: name });
+  if (resize) add("resize", "ImageScale", { image: ["source", 0], ...size, upscale_method: "area", crop: "disabled" });
   if (describe) {
     if (!vision?.models?.length) throw new InputError("Start LM Studio and make a vision model available.");
     const model = choice(settings.visionModel === undefined || settings.visionModel === "" ? vision.models[0] : settings.visionModel,
@@ -93,7 +99,7 @@ export function buildCharacterPrompt(settings, catalog, source, character, visio
       : `No written direction. Use the enabled photo details. Saved character traits: ${traits.join(", ") || "none"}.`;
     const config = { ...CHARACTER_DEFAULTS.lm, ...settings.lm };
     const options = lmNodeOptions(config);
-    const inputs = { model, image: ["source", 0], prompt: request, system_prompt: system.join("\n") };
+    const inputs = { model, image: [needsReduction ? "resize" : "source", 0], prompt: request, system_prompt: system.join("\n") };
     for (const key of vision.optionNames) if (Object.hasOwn(options, key)) inputs[key] = options[key];
     if (vision.temperatureSupported) inputs.temperature = number(config.temperature, "Vision temperature", 0, 1);
     add("character_describe", VIDEO_ENHANCE_NODE, inputs);
@@ -107,13 +113,12 @@ export function buildCharacterPrompt(settings, catalog, source, character, visio
   }
   if (useImage) {
     delete graph["19:10"];
-    if (needsAlignment) add("resize", "ImageScale", { image: ["source", 0], ...size, upscale_method: "area", crop: "disabled" });
-    add("encode", "VAEEncode", { pixels: [needsAlignment ? "resize" : "source", 0], vae: ["19:4", 0] });
+    add("encode", "VAEEncode", { pixels: [resize ? "resize" : "source", 0], vae: ["19:4", 0] });
     graph["2"].inputs.latent_image = ["encode", 0];
   }
   if (needsAlignment) {
     add("character_output_size", "ImageScale", {
-      image: graph["47"].inputs.images, width, height, upscale_method: "lanczos", crop: "disabled",
+      image: graph["47"].inputs.images, ...outputSize, upscale_method: "lanczos", crop: "disabled",
     });
     graph["47"].inputs.images = ["character_output_size", 0];
   }

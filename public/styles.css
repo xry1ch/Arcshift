@@ -829,6 +829,8 @@ h3 { font-size: 12px; font-weight: 500; margin: 0; }
 .megapixel-options span { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 46px; line-height: 1.15; }
 .megapixel-options strong { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .megapixel-options small { font-size: 10px; opacity: .8; }
+.photo-remix-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#photo-remix-output-size { display: block; font-family: var(--mono-font); font-variant-numeric: tabular-nums; }
 #sampling-fields.fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .steps-field { grid-column: 1/-1; }
 #steps { padding-inline: 4px; text-align: center; font-variant-numeric: tabular-nums; }

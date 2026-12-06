@@ -74,6 +74,7 @@ const ASSETS = new Map([
   ["/image-compare.js", ["image-compare.js", "text/javascript; charset=utf-8"]],
   ["/i2i-media.js", ["i2i-media.js", "text/javascript; charset=utf-8"]],
   ["/character-media.js", ["character-media.js", "text/javascript; charset=utf-8"]],
+  ["/character-size.js", ["character-size.js", "text/javascript; charset=utf-8"]],
   ["/character-profiles.js", ["character-profiles.js", "text/javascript; charset=utf-8"]],
   ["/character-swap.js", ["character-swap.js", "text/javascript; charset=utf-8"]],
   ["/post-media.js", ["post-media.js", "text/javascript; charset=utf-8"]],

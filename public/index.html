@@ -533,6 +533,18 @@
                     </fieldset>
                   </div>
                 </section>
+                <section class="form-section settings-section" data-panel-only="character" hidden>
+                  <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-canvas"/></svg>Canvas</h2></div>
+                  <fieldset class="segment-control" role="radiogroup" aria-labelledby="photo-remix-resolution-label" aria-describedby="photo-remix-output-size">
+                    <legend id="photo-remix-resolution-label" class="sr-only">Output resolution</legend>
+                    <div class="segment-options megapixel-options photo-remix-options">
+                      <label><input type="radio" name="photo-remix-megapixels" data-setting="photoRemixMP" value="0.5"><span>Fast <small>0.5 MP</small></span></label>
+                      <label><input type="radio" name="photo-remix-megapixels" data-setting="photoRemixMP" value="1" checked><span>Balanced <small>1 MP</small></span></label>
+                      <label><input type="radio" name="photo-remix-megapixels" data-setting="photoRemixMP" value="2"><span>High <small>2 MP</small></span></label>
+                    </div>
+                  </fieldset>
+                  <output id="photo-remix-output-size" class="input-hint">Attach a photo to see the output size.</output>
+                </section>
                 <section class="form-section video-size-section" data-panel-only="video" hidden>
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-expand"/></svg>Video size</h2></div>
                   <div class="video-size-controls">
