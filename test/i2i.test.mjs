@@ -11,7 +11,7 @@ import { CATALOG, createImageLibraryFixture, createMockComfy } from "./mock-comf
 import { makePng } from "./png.mjs";
 
 const asset = { name: `workflow-studio-${"a".repeat(64)}.png`, width: 640, height: 480 };
-const settings = (extra = {}) => ({ ...structuredClone(I2I_DEFAULTS), prompt: "A sunlit garden", source: "pasted/portrait.png", ...extra });
+const settings = (extra = {}) => ({ ...structuredClone(I2I_DEFAULTS), gridEnabled: true, prompt: "A sunlit garden", source: "pasted/portrait.png", ...extra });
 
 test("I2I encodes and center-crops the source, keeps KREA settings and always approves before saving", () => {
   for (const gridEnabled of [true, false]) for (const characterEnabled of [true, false]) {
@@ -155,6 +155,7 @@ test("I2I uses a native image library and shares approval, cancel and save", asy
     assert.equal(bootstrap.data.connectionError, null);
     assert.deepEqual(bootstrap.data.catalog.visionModels, CATALOG.visionModels);
     assert.equal(bootstrap.data.defaults.characterEnabled, false);
+    assert.equal(bootstrap.data.defaults.gridEnabled, false);
     const catalogue = (await call("/api/pasted-images?refresh=1")).data;
     assert.deepEqual(new Set(catalogue.images), new Set(["pasted/portrait.png", "pasted/Scenes/landscape.png"]));
     assert.deepEqual(new Set(catalogue.folders), new Set(["", "Scenes"]));
@@ -169,6 +170,11 @@ test("I2I uses a native image library and shares approval, cancel and save", asy
     assert.equal((await conditionalThumbnail()).status, 304);
     const bytes = makePng(640, 480);
     await writeFile(join(imageLibraryDirectory, "portrait.png"), bytes);
+    const original = await fetch(origin + "/api/pasted-image?filename=pasted%2Fportrait.png");
+    assert.equal(original.status, 200);
+    assert.equal(original.headers.get("content-disposition"), "attachment");
+    assert.deepEqual(Buffer.from(await original.arrayBuffer()), bytes);
+    assert.equal((await call("/api/pasted-image?filename=Other%2Fportrait.png")).status, 400);
     const updated = (await call("/api/pasted-images?refresh=1")).data;
     assert.notEqual(updated.versions["pasted/portrait.png"], catalogue.versions["pasted/portrait.png"]);
     assert.equal((await conditionalThumbnail()).status, 200);

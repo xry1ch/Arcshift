@@ -64,6 +64,8 @@ export function createCharacterMedia({ isActive, onBusyChange, panel = "characte
   const fileInput = root.querySelector('input[type="file"]');
   const notice = root.querySelector('[role="alert"]');
   const source = root.querySelector('[data-character-slot="source"]');
+  const directHeading = source.querySelector("[data-character-direct]");
+  const libraryHost = source.querySelector("[data-character-library]");
   const pick = source.querySelector("[data-character-pick]");
   const thumbnail = source.querySelector("[data-character-image]");
   const placeholder = source.querySelector("[data-character-placeholder]");
@@ -94,11 +96,12 @@ export function createCharacterMedia({ isActive, onBusyChange, panel = "characte
     remove.disabled = busy;
     onBusyChange();
   }
-  async function update(readFile) {
+  async function update(readFile, libraryImage) {
     if (!loaded || opening || !isActive()) return;
     error(); setBusy(true);
     try {
       const next = readFile ? await photo(await readFile(), !swap) : null;
+      if (next && libraryImage) next.libraryImage = libraryImage;
       show(next);
       try { await writeDraftAsset(storageKey, next); }
       catch { error("Arcshift storage is unavailable. The photo selection applies to this session."); }
@@ -133,7 +136,7 @@ export function createCharacterMedia({ isActive, onBusyChange, panel = "characte
     if (file) void update(() => file);
   });
   document.addEventListener("paste", (event) => {
-    if (!loaded || opening || !isActive() || document.querySelector("dialog[open]")) return;
+    if (event.defaultPrevented || !loaded || opening || !isActive() || document.querySelector("dialog[open]")) return;
     const file = [...event.clipboardData.files].find(isImageFile);
     if (!file) return;
     event.preventDefault();
@@ -159,6 +162,20 @@ export function createCharacterMedia({ isActive, onBusyChange, panel = "characte
         onBusyChange();
       })();
     },
+    showLibrary(enabled) {
+      directHeading.hidden = pick.hidden = enabled;
+      libraryHost.hidden = !enabled;
+    },
+    libraryTarget: () => ({
+      host: libraryHost,
+      notice,
+      selected: image?.libraryImage,
+      select: (name) => update(async () => {
+        const response = await fetch(`/api/pasted-image?${new URLSearchParams({ filename: name })}`, { signal: AbortSignal.timeout(30_000) });
+        if (!response.ok) throw new Error((await response.json()).error || "Could not open the library image.");
+        return new File([await response.blob()], name.split("/").at(-1));
+      }, name),
+    }),
     hasSource: () => !!image,
     isBusy: () => !loaded || !!opening,
     outputSize: (megapixels) => image && photoRemixSize(image.width, image.height, megapixels),

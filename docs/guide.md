@@ -67,7 +67,7 @@ Click a LoRA name to replace it from the available catalog. Replacement keeps it
 
 ## Image Edit
 
-**Image Edit** accepts a source image by choosing a file, dropping it on the image slot, or pasting it. Klein and H3 share the original source and remember their references separately. In Klein, **Processing size** keeps the image's orientation and reduces it only when needed: Original, 2 MP, 1 MP, or 0.5 MP. Dimensions are rounded down to Klein's 16-pixel grid; the working image is also the output size. Original is limited to 16 MP. A second **Reference image** is optional and is capped at 1 MP. Describe the intended transfer in the prompt, for example, “Use the jacket from image 2 on the person in image 1.” Each queued edit captures its own images, mask and settings.
+**Image Edit** accepts a source image by choosing a file, dropping it on the image slot, or using **Paste** beside the source heading. Klein and H3 share the original source and remember their references separately. In Klein, **Processing size** keeps the image's orientation and reduces it only when needed: Original, 2 MP, 1 MP, or 0.5 MP. Dimensions are rounded down to Klein's 16-pixel grid; the working image is also the output size. Original is limited to 16 MP. A second **Reference image** is optional and is capped at 1 MP. Describe the intended transfer in the prompt, for example, “Use the jacket from image 2 on the person in image 1.” Each queued edit captures its own images, mask and settings.
 
 Editing uses Klein's native reference conditioning, the original Flux2 scheduler. Base models are limited to `KLEIN 9b/`, and LoRAs to `Klein/`. Settings and named LoRA presets are separate from Image Generation. Advanced contains the base model, encoder, VAE, CFG, and automatic mask model. The Enhance tab starts with edit-focused prompts.
 
@@ -79,7 +79,7 @@ Arcshift keeps source and reference files, painted masks and pending selection t
 
 ## Image 2 Image
 
-**Image 2 Image** adapts `workflows/KREA 2 I2I.json`. **Input** opens Arcshift's **Image Library** at the folder chosen during setup and defaults to `input/pasted` for existing libraries. Pick a subfolder, open it in Explorer, and adjust the gallery from two to five columns. Arcshift remembers the folder and gallery size in `User/`. Use **Paste image**, press **Ctrl+V**, or drop an image to save it in the selected folder and select it as the source. In **All folders**, images are saved in **Root**. Create new folders in Explorer and click **Refresh** to list them. Turn off **Use image library** to attach a source directly. Direct attachments are restored from `User/drafts/` and prepared in the workspace input folder when queued. Both source modes use ComfyUI's standard image loader.
+**Image 2 Image** adapts `workflows/KREA 2 I2I.json`. Attach a source below **Prompt** in the left column. Turn on **Image Library** to see the folder chosen during setup, which defaults to `input/pasted` for existing libraries. Pick a subfolder, open it in Explorer, and adjust the gallery from two to five columns. Arcshift remembers the folder and gallery size in `User/`. Use **Paste image**, press **Ctrl+V**, or drop an image to save it in the selected folder and select it as the source. In **All folders**, images are saved in **Root**. Create new folders in Explorer and click **Refresh** to list them. Direct attachments are restored from `User/drafts/` and prepared in the workspace input folder when queued. Both source modes use ComfyUI's standard image loader.
 
 Enter a prompt for the result. Each job captures its source and settings independently and uses the shared queue, preview, approval and save controls. Settings and LoRA presets are separate from the other panels. The source is resized with area sampling and center-cropped to the output dimensions before VAE encoding. Denoise starts at 0.73. Lower values retain more of the source. Direct inputs are capped at 16 MP and aligned to 16 pixels before upload. Output dimensions support KREA's 8-pixel grid up to 16 MP. Photo Finish starts off. Saved Character presets and settings remain available for future use.
 
@@ -95,11 +95,11 @@ New RefMods are saved under `User/refmods/`. Existing RefMods are still availabl
 
 ### Photo Remix
 
-Select a saved Krea 2 LoRA character and add a primary image. The prompt is optional. A character can define a trigger word and appearance traits. **Describe image** uses a vision model through LM Studio to help write the prompt. Turn off **Use image in Krea 2** to run from the written description without image conditioning.
+Select a saved Krea 2 LoRA character and add a primary image. Turn on **Image Library** below the prompt to choose it from the shared gallery in place of the picker. The prompt is optional. A character can define a trigger word and appearance traits. **Describe image** uses a vision model through LM Studio to help write the prompt. Turn off **Use image in Krea 2** to run from the written description without image conditioning.
 
 ### Character Swap
 
-Create a character with two to six identity photos and an optional avatar. Arcshift builds one reference mosaic when you save the character. Add a pose image and, optionally, up to four references for clothing, objects or details. The prompt can also request changes on its own. Arcshift loads the Character Swap LoRA for this workflow. If it is missing, open Character Swap and choose **Set up LoRA** to download it. Image Generation and Image Edit with MiniMax H3 Image only need the shared base models.
+Create a character with two to six identity photos and an optional avatar. Arcshift builds one reference mosaic when you save the character. Add a pose image or turn on **Image Library** below the prompt to choose one from the shared gallery. Add up to four optional references for clothing, objects or details. The prompt can also request changes on its own. Arcshift loads the Character Swap LoRA for this workflow. If it is missing, open Character Swap and choose **Set up LoRA** to download it. Image Generation and Image Edit with MiniMax H3 Image only need the shared base models.
 
 ## Video Generation
 

@@ -1,4 +1,4 @@
-import { openImage, isImageFile } from "./image-input.js";
+import { clipboardImage, openImage, isImageFile } from "./image-input.js";
 import { processingSize } from "./mask-tools.js";
 import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
 
@@ -7,31 +7,27 @@ const png = (canvas) => new Promise((resolve, reject) => canvas.toBlob((blob) =>
 const thumbnail = (name, version = "") => `/api/pasted-thumbnail?${new URLSearchParams({ filename: name, v: version })}`;
 const pageSize = 48;
 
-async function clipboardImage() {
-  let items;
-  try { items = await navigator.clipboard?.read(); } catch {
-    throw new Error("Allow clipboard access or press Ctrl+V to paste the image.");
-  }
-  if (!items) throw new Error("Press Ctrl+V to paste the image.");
-  for (const item of items) {
-    const type = item.types.find((format) => format.startsWith("image/"));
-    if (type) return item.getType(type);
-  }
-  throw new Error("No image on the clipboard. Copy an image and try again.");
-}
-
-export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyChange, view, saveView }) {
+export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyChange, getSharedLibraryTarget, view, saveView }) {
   let direct = null, directUrl = "", busy = false, version = 0, loadPromise;
   let library, libraryPromise, libraryNames = new Set(), folderImages = new Map();
   let entries = [], rendered = 0, selectedTile;
   const tiles = new Map();
   const grid = $("#i2i-grid"), folderSelect = $("#i2i-folder"), pasteButton = $("#i2i-paste");
+  const libraryBody = $("#i2i-grid-body"), libraryHome = libraryBody.parentElement, directNotice = $("#i2i-media-error");
   const gridSize = $("#i2i-grid-size"), gridStatus = $("#i2i-grid-status"), openFolder = $("#i2i-open-folder");
   const more = Object.assign(document.createElement("button"), { type: "button", className: "text-button library-more", textContent: "Show more images" });
   const settings = () => getSettings();
   const selectedFolder = () => folderSelect.value === "*" ? "" : folderSelect.value;
   const libraryPath = (name) => name.slice((library.root || "pasted").length + 1);
-  function error(message = "") { $("#i2i-media-error").textContent = message; $("#i2i-media-error").hidden = !message; }
+  function libraryTarget() {
+    if (!isActive()) return getSharedLibraryTarget();
+    const profile = settings();
+    if (profile?.gridEnabled) return {
+      selected: profile.gridImage,
+      select(name) { profile.gridImage = name; onChange(); },
+    };
+  }
+  function error(message = "", notice = directNotice) { notice.textContent = message; notice.hidden = !message; }
   function setDirect(image) {
     direct?.bitmap.close(); if (directUrl) URL.revokeObjectURL(directUrl);
     direct = image; directUrl = image ? URL.createObjectURL(image.blob) : "";
@@ -64,11 +60,15 @@ export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyCha
     grid.replaceChildren(hint);
   }
   async function loadLibrary(force = false) {
+    const target = libraryTarget();
+    if (!target) return;
     if (libraryPromise) {
       await libraryPromise;
-      if (!force) return;
-      return loadLibrary(true);
+      if (!force && (!target.selected || libraryNames.has(target.selected))) return;
+      return loadLibrary(force);
     }
+    error("", target.notice);
+    refresh();
     $("#i2i-refresh").disabled = true;
     grid.setAttribute("aria-busy", "true");
     if (!library) gridMessage("Loading images…");
@@ -76,7 +76,7 @@ export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyCha
       try {
         const query = new URLSearchParams();
         if (force) query.set("refresh", "1");
-        if (settings()?.gridImage) query.set("selected", settings().gridImage);
+        if (target.selected) query.set("selected", target.selected);
         const catalog = await api(`/api/pasted-images?${query}`);
         const selected = library ? folderSelect.value : view?.folder;
         library = catalog;
@@ -95,7 +95,7 @@ export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyCha
         rememberView();
         renderGrid();
       } catch (failure) {
-        error(failure.message);
+        error(failure.message, target.notice);
         if (!library) gridMessage("Refresh to retry loading the library.");
       } finally {
         libraryPromise = null;
@@ -142,7 +142,7 @@ export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyCha
   }
   function markSelection() {
     if (!library) return;
-    const active = settings()?.gridImage;
+    const active = libraryTarget()?.selected;
     const previous = library.selection && library.selection === active ? active : "";
     const source = previous ? ` · Selected: ${previous.split("/").at(-1)}` : "";
     gridStatus.textContent = `${entries.length} ${entries.length === 1 ? "image" : "images"}${source}`;
@@ -155,9 +155,13 @@ export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyCha
     }
   }
   function refresh() {
-    const useGrid = settings()?.gridEnabled;
-    $("#i2i-direct").hidden = !!useGrid; $("#i2i-grid-body").hidden = !useGrid;
-    $("#i2i-remove").hidden = !!useGrid || !direct;
+    const target = libraryTarget();
+    const host = target?.host ?? libraryHome;
+    if (libraryBody.parentElement !== host) host.append(libraryBody);
+    libraryHome.hidden = !target || host !== libraryHome;
+    libraryBody.hidden = !target;
+    $("#i2i-direct").hidden = !isActive() || !!target;
+    $("#i2i-remove").hidden = !!target || !direct;
     $("#i2i-thumbnail").hidden = !direct; $("#i2i-placeholder").hidden = !!direct;
     $("#i2i-source-name").textContent = direct ? `${direct.bitmap.width} × ${direct.bitmap.height}` : "";
     markSelection();
@@ -165,10 +169,10 @@ export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyCha
     onBusyChange();
   }
   async function saveToLibrary(readImage) {
-    const profile = settings();
-    if (busy || !profile?.gridEnabled) return;
+    const target = libraryTarget();
+    if (busy || !target) return;
     const folder = selectedFolder();
-    busy = true; error(); refresh();
+    busy = true; error("", target.notice); refresh();
     let image;
     try {
       image = await openImage(await readImage());
@@ -176,17 +180,17 @@ export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyCha
       canvas.getContext("2d").drawImage(image.bitmap, 0, 0);
       const response = await fetch(`/api/pasted-images?${new URLSearchParams({ folder })}`, { method: "POST", headers: { "Content-Type": "image/png" }, body: await png(canvas), signal: AbortSignal.timeout(90_000) });
       const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not save the library image.");
-      profile.gridImage = result.filename; onChange();
+      await target.select(result.filename);
       await loadLibrary(true);
-    } catch (failure) { error(failure.message); }
+    } catch (failure) { error(failure.message, target.notice); }
     finally { image?.bitmap.close(); busy = false; refresh(); }
   }
-  function receive(file) { return settings()?.gridEnabled ? saveToLibrary(() => file) : attach(file); }
+  function receive(file) { return libraryTarget() ? saveToLibrary(() => file) : attach(file); }
   $("#i2i-pick").addEventListener("click", () => $("#i2i-file").click());
   $("#i2i-file").addEventListener("change", (event) => { if (event.target.files[0]) attach(event.target.files[0]); event.target.value = ""; });
   $("#i2i-remove").addEventListener("click", () => attach(null));
   pasteButton.addEventListener("click", () => saveToLibrary(clipboardImage));
-  $("#i2i-refresh").addEventListener("click", () => { error(); loadLibrary(true); });
+  $("#i2i-refresh").addEventListener("click", () => loadLibrary(true));
   folderSelect.addEventListener("change", () => {
     rememberView();
     renderGrid();
@@ -197,18 +201,21 @@ export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyCha
   gridSize.addEventListener("input", resizeGrid);
   gridSize.addEventListener("change", rememberView);
   openFolder.addEventListener("click", async () => {
+    const target = libraryTarget();
+    if (!target) return;
     openFolder.disabled = true;
-    error();
+    error("", target.notice);
     try { await api("/api/pasted-images/open-folder", { folder: selectedFolder() }); }
-    catch (failure) { error(failure.message); }
+    catch (failure) { error(failure.message, target.notice); }
     finally { openFolder.disabled = false; }
   });
   more.addEventListener("click", appendTiles);
-  grid.addEventListener("click", (event) => {
+  grid.addEventListener("click", async (event) => {
     const tile = event.target.closest(".pasted-tile");
-    if (!tile || !settings()) return;
-    settings().gridImage = tile.dataset.image;
-    onChange();
+    const target = libraryTarget();
+    if (busy || !tile || !target) return;
+    error("", target.notice);
+    await target.select(tile.dataset.image);
     refresh();
   });
   for (const id of ["#i2i-pick", "#i2i-grid"]) {
@@ -217,16 +224,18 @@ export function createI2iMedia({ api, getSettings, isActive, onChange, onBusyCha
     $(id).addEventListener("drop", (event) => { event.preventDefault(); event.currentTarget.classList.remove("drag-over"); if (event.dataTransfer.files[0]) receive(event.dataTransfer.files[0]); });
   }
   document.addEventListener("paste", (event) => {
-    if (!isActive() || document.querySelector("dialog[open]") || !settings()) return;
+    const acceptsPaste = isActive() ? settings() : libraryTarget();
+    if (!acceptsPaste || event.defaultPrevented || document.querySelector("dialog[open]")) return;
     const file = [...event.clipboardData.files].find(isImageFile);
     if (file) { event.preventDefault(); receive(file); }
   });
   return {
-    refresh, isBusy: () => busy,
+    refresh, loadLibrary, isBusy: () => busy,
     hasSource: () => settings()?.gridEnabled ? libraryNames.has(settings()?.gridImage) : !!direct,
     async load() {
       if (settings()?.gridEnabled) {
-        if (!library) await loadLibrary();
+        const selected = settings().gridImage;
+        if (!library || (selected && !libraryNames.has(selected))) await loadLibrary();
       } else {
         loadPromise ||= (async () => {
           const token = version;

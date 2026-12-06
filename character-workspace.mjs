@@ -9,7 +9,7 @@ import { VIDEO_DEFAULTS, VIDEO_ENHANCE_NODE } from "./video.mjs";
 
 export const CHARACTER_DEFAULTS = {
   ...structuredClone(DEFAULTS), prompt: "", loras: [], denoise: I2I_DEFAULTS.denoise, photoRemixMP: "1",
-  lmEnabled: false, finishEnabled: false, characterProfileId: "", describeImage: false, useImageInKrea: true,
+  lmEnabled: false, finishEnabled: false, characterProfileId: "", gridEnabled: false, describeImage: false, useImageInKrea: true,
   visionModel: "", describeClothing: true, describePose: true, describeBackground: true, describeAppearance: false,
   lm: { ...VIDEO_DEFAULTS.lm, temperature: 0.4 },
 };

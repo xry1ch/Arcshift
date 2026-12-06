@@ -3,6 +3,20 @@ export const MAX_INPUT_BYTES = 40 * 1024 * 1024;
 export function isImageFile(file) {
   return file.type?.startsWith("image/") || /\.(png|jpe?g|webp|avif|gif|bmp|svg|tiff?|hei[cf]|hif)$/i.test(file.name || "");
 }
+
+export async function clipboardImage() {
+  let items;
+  try { items = await navigator.clipboard?.read(); } catch {
+    throw new Error("Allow clipboard access or press Ctrl+V to paste the image.");
+  }
+  if (!items) throw new Error("Press Ctrl+V to paste the image.");
+  for (const item of items) {
+    const type = item.types.find((format) => format.startsWith("image/"));
+    if (type) return item.getType(type);
+  }
+  throw new Error("No image on the clipboard. Copy an image and try again.");
+}
+
 async function isHeif(file) {
   if (/\.(hei[cf]|hif)$/i.test(file.name || "") || /^image\/hei[cf]/i.test(file.type || "")) return true;
   const header = new Uint8Array(await file.slice(0, 64).arrayBuffer());

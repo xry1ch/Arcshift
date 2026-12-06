@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { createReadStream } from "node:fs";
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -12,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildPrompt, DEFAULTS, FINISH_FIELDS, FINISH_PRESETS, InputError, boolean, choice, number } from "./workflow.mjs";
 import { buildEditPrompt, buildMaskPrompt, EDIT_DEFAULTS, EDIT_PRESETS } from "./klein.mjs";
 import { MAX_IMAGE_BYTES, canonicalPreparedName, inputAssetReference, readLimited, pngAsset } from "./images.mjs";
+import { MAX_INPUT_BYTES } from "./public/image-input.js";
 import { stopComfy } from "./shutdown.mjs";
 import { configuredComfyInstallation, configureComfyInstallation, findComfyInstallations, portableComfyPaths, prepareRestart } from "./start.mjs";
 import { buildI2iPrompt, I2I_DEFAULTS, CHARACTER_SECTIONS } from "./i2i.mjs";
@@ -1399,6 +1401,15 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           catch (error) { if (!(error instanceof InputError)) throw error; }
         }
         json({ ...catalog, selection });
+      } else if (request.method === "GET" && url.pathname === "/api/pasted-image") {
+        const library = await activeImageLibrary();
+        const { path } = await library.image(url.searchParams.get("filename") || "");
+        const bytes = await readLimited(createReadStream(path), MAX_INPUT_BYTES);
+        response.writeHead(200, {
+          "Content-Type": "application/octet-stream", "Content-Length": bytes.length,
+          "Content-Disposition": "attachment", "Cache-Control": "no-store",
+        });
+        response.end(bytes);
       } else if (request.method === "GET" && url.pathname === "/api/pasted-thumbnail") {
         const library = await activeImageLibrary();
         const source = await library.image(url.searchParams.get("filename") || "");

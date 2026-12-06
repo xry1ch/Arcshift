@@ -20,7 +20,7 @@ const REPOST_LOOK = "Social Media Repost";
 const COMFY_REPOST_LOOK = "Twitter repost";
 export const LOW_PRESETS = { [REPOST_LOOK]: [25, 55, 10, 15], "Old phone": [50, 35, 35, 25], "Heavily reposted": [45, 85, 20, 35] };
 export const UPSCALE_SCALES = Array.from({ length: 13 }, (_, index) => 1 + index / 4);
-const DEFAULT_EFFECTS = { upscale: true, colors: false, finish: false, downgrade: false };
+const DEFAULT_EFFECTS = { upscale: false, colors: false, finish: false, downgrade: false };
 const EFFECTS = Object.keys(DEFAULT_EFFECTS);
 export const POST_DEFAULTS = { post: {
   effects: DEFAULT_EFFECTS, mediaType: "image", seed: up.seed, randomSeed: true,

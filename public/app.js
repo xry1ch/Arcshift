@@ -1044,6 +1044,8 @@ function renderForm() {
   if (post) {
     for (const section of inspectorPanels) section.hidden = true;
   } else selectInspectorTab(inspectorSelection.get(workspace.id), false);
+  if (i2i) i2iMedia.refresh();
+  if (workspace.task === "character") syncCharacterLibrary();
   renderWorkspaceHeader();
   $("#generation-form").noValidate = post;
   if (get(finishPath())) {
@@ -1779,6 +1781,13 @@ $("#character-vision-refresh").addEventListener("click", loadCharacterModels);
 function characterReady() {
   return characterMedia?.hasSource() && !characterMedia.isBusy()
     && characterProfiles.ready() && (!settings.describeImage || characterVisionReady());
+}
+
+function syncCharacterLibrary() {
+  const media = panel === "character" ? characterMedia : swapMedia;
+  media.showLibrary(settings.gridEnabled);
+  i2iMedia.refresh();
+  if (settings.gridEnabled) void i2iMedia.loadLibrary();
 }
 
 function openEnhancePreset(edit) {
@@ -3540,6 +3549,7 @@ document.addEventListener("input", (event) => {
   if (panel === "character" && path === "describeImage") void loadCharacterModels();
   if (path === "lmEnabled") void loadImageModels();
   if (panel === "i2i" && path === "gridEnabled") void i2iMedia.load();
+  if (workspace.task === "character" && path === "gridEnabled") syncCharacterLibrary();
   if (panel === "edit" && ["processingMP", "maskEnabled", "maskAuto", "maskTarget", "maskMargin", "maskFeather", "maskModel"].includes(path)) editMedia.refresh();
 });
 document.addEventListener("change", (event) => {
@@ -3583,6 +3593,7 @@ $("#reset-settings").addEventListener("click", () => {
   profileSettings.set(workspace.id, settings);
   useAvailableModelChoices();
   renderForm(); saveSettings(); error();
+  if (panel === "i2i") void i2iMedia.load();
 });
 $("#video-reset").addEventListener("click", () => $("#reset-settings").click());
 $("#pruna-reset").addEventListener("click", () => $("#reset-settings").click());
@@ -3650,9 +3661,14 @@ editMedia = createEditMedia({ api, getSettings: () => panel === "edit" ? setting
   onSourceChange: (source) => prunaMedia?.setSharedSource(source) });
 i2iMedia = createI2iMedia({ api, getSettings: () => panel === "i2i" ? settings : profileSettings.get("i2i"), isActive: () => panelActive("i2i"), onBusyChange: syncButtons,
   onChange: () => store("settings", panel === "i2i" ? settings : profileSettings.get("i2i"), "i2i"),
+  getSharedLibraryTarget: () => {
+    if (!settings?.gridEnabled) return;
+    if (panelActive("character")) return characterMedia.libraryTarget();
+    if (panelActive("character-swap")) return swapMedia.libraryTarget();
+  },
   view: read("libraryView", "i2i"), saveView: (view) => store("libraryView", view, "i2i"),
 });
-characterMedia = createCharacterMedia({ isActive: () => panelActive("character"), onBusyChange: syncButtons });
+characterMedia = createCharacterMedia({ isActive: () => panelActive("character"), onBusyChange: i2iMedia.refresh });
 characterProfiles = createCharacterProfiles({
   api, isActive: () => panelActive("character"), syncSelectionIndicator,
   onSelect: (profile) => {
@@ -3660,7 +3676,7 @@ characterProfiles = createCharacterProfiles({
     if (panel === "character") syncButtons();
   },
 });
-swapMedia = createCharacterMedia({ panel: "character-swap", isActive: () => panelActive("character-swap"), onBusyChange: syncButtons });
+swapMedia = createCharacterMedia({ panel: "character-swap", isActive: () => panelActive("character-swap"), onBusyChange: i2iMedia.refresh });
 swapReferences = createSwapReferences({ isActive: () => panelActive("character-swap"), onChange: syncButtons });
 swapProfiles = createSwapProfiles({
   api, isActive: () => panelActive("character-swap"),

@@ -872,8 +872,11 @@ try {
         assert.equal(await draft.inputValue(), kleinPrompt);
         assert.equal(await composer.locator("#reference-thumbnail").isVisible(), true);
       } else if (hash === "image-2-image") {
-        await openInspector("input");
-        await inspector.getByRole("button", { name: "Use portrait.png", exact: true }).click();
+        assert.equal(await inspectorTabs.getByRole("tab", { name: "Input", exact: true }).count(), 0);
+        const libraryToggle = composer.getByRole("switch", { name: "Use image library", exact: true });
+        assert.equal(await libraryToggle.isChecked(), false);
+        await libraryToggle.check();
+        await composer.getByRole("button", { name: "Use portrait.png", exact: true }).click();
         assert.equal(await inspectorTabs.getByRole("tab", { name: "Character", exact: true }).count(), 0);
         await expectGenerateReady(page);
         const tabs = await inspectorTabs.getByRole("tab").all();
