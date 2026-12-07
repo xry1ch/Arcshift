@@ -111,8 +111,10 @@ with mock_lm({
     assert [path for path, _ in calls] == ["/api/v1/models", "/api/v1/chat"]
     assert_jpeg(calls[1][1]["input"][0]["data_url"], (64, 32))
 
+reasoning_vision = vision_model("already-loaded")
+reasoning_vision["models"][0]["capabilities"]["reasoning"] = {"allowed_options": ["off", "on"]}
 with mock_lm({
-    "/api/v1/models": [vision_model("already-loaded")],
+    "/api/v1/models": [reasoning_vision],
     "/api/v1/chat": [{"model_instance_id": "already-loaded", "output": [
         {"type": "message", "content": "A portrait in a navy jacket, seated near a window."},
     ]}],
@@ -123,6 +125,7 @@ with mock_lm({
     assert result == ("A portrait in a navy jacket, seated near a window.",)
     payload = calls[1][1]
     assert payload["system_prompt"] == system
+    assert payload["reasoning"] == "off"
     assert [item["type"] for item in payload["input"]] == ["image", "text"]
     assert payload["input"][1]["content"] == direction
     assert_jpeg(payload["input"][0]["data_url"], (64, 32))

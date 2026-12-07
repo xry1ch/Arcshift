@@ -83,15 +83,19 @@ test("workspace settings and draft inputs live in User and honor Remember inputs
     assert.equal((await post(stateRoute, { jobs: { remove: [42] } })).status, 400);
     assert.deepEqual((await (await get(stateRoute)).json())[jobsKey], [job]);
 
+    const failure = "Private error details ".repeat(100);
+    const failedJob = { ...job, state: { status: "failed", error: failure } };
+    assert.equal((await post(stateRoute, { jobs: { update: [failedJob] } })).status, 200);
+    assert.equal((await (await get(stateRoute)).json())[jobsKey][0].state.error, failure.slice(0, 1000));
     assert.equal((await post("/api/settings", { rememberInputs: false })).status, 200);
     saved = JSON.parse(await readFile(file, "utf8"));
     assert.deepEqual(saved[settingsKey], { loras: settings.loras });
-    assert.deepEqual(saved[jobsKey], [privateJob]);
+    assert.deepEqual(saved[jobsKey], [{ ...privateJob, state: { status: "failed" } }]);
     const inputsRevisionKey = "workflow-studio.krea2.savedImageInputsRevision";
     const inputsRevision = saved[inputsRevisionKey];
     assert.match(inputsRevision, /^[a-f0-9-]{36}$/);
     const workspace = await (await get(stateRoute)).json();
-    assert.deepEqual(workspace[jobsKey], [privateJob]);
+    assert.deepEqual(workspace[jobsKey], [{ ...privateJob, state: { status: "failed" } }]);
     assert.equal(workspace[inputsRevisionKey], undefined);
     assert.equal((await post(stateRoute, { values: { [inputsRevisionKey]: null } })).status, 400);
     assert.equal((await post(stateRoute, { jobs: { update: [approvalJob] } })).status, 200);

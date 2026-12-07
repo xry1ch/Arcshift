@@ -19,7 +19,7 @@ import { configuredComfyInstallation, configureComfyInstallation, findComfyInsta
 import { buildI2iPrompt, I2I_DEFAULTS, CHARACTER_SECTIONS } from "./i2i.mjs";
 import { buildCharacterPrompt, CHARACTER_CLASSES, CHARACTER_DEFAULTS, characterSource } from "./character-workspace.mjs";
 import { createCharacterProfileStore } from "./character-profile-store.mjs";
-import { buildCharacterSwapPrompt, CHARACTER_SWAP_CLASSES, CHARACTER_SWAP_DEFAULTS, CHARACTER_SWAP_OUTPUT, CHARACTER_SWAP_UPSAMPLER_CLASSES, characterSwapInput, characterSwapModels, characterSwapUpsampler } from "./character-swap.mjs";
+import { buildCharacterSwapPrompt, CHARACTER_SWAP_CLASSES, CHARACTER_SWAP_DEFAULTS, CHARACTER_SWAP_MODELS, CHARACTER_SWAP_OUTPUT, CHARACTER_SWAP_UPSAMPLER_CLASSES, characterSwapInput, characterSwapModels, characterSwapUpsampler } from "./character-swap.mjs";
 import { createCharacterSwapStore } from "./character-swap-store.mjs";
 import { createImageLibrary } from "./image-library.mjs";
 import { buildPostPrompt, POST_DEFAULTS, POST_CLASSES, POST_INPUT, POST_OUTPUT, MAX_POST_BYTES, COLOR_FIELDS, LOW_FIELDS, LOW_PRESETS, postAsset } from "./post.mjs";
@@ -1203,8 +1203,9 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         let currentCatalog = null;
         let connectionError = null;
         try { currentCatalog = await catalog(panel, true); } catch (error) { connectionError = error.message; }
-        if (currentCatalog?.loras && panel !== "character-swap") {
-          const choices = loraChoices(currentCatalog.loras, panel, progress?.loraFolders);
+        if (currentCatalog?.loras) {
+          let choices = loraChoices(currentCatalog.loras, panel, progress?.loraFolders);
+          if (panel === "character-swap") choices = choices.filter((name) => basename(name) !== basename(CHARACTER_SWAP_MODELS.lora));
           if (choices !== currentCatalog.loras) currentCatalog.loraChoices = choices;
         }
         const nodeDependencies = currentCatalog ? nodeStatus(panel, new Set(currentCatalog.nodes)) : [];
@@ -1312,7 +1313,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const edit = settings.panel === "edit";
         if (settings.panel === "character-swap") {
           const input = characterSwapInput(settings);
-          const { mosaic } = await characterSwapProfiles.resolve(input.characterProfileId, input.identityPhotoIds);
+          const { mosaic, photos } = await characterSwapProfiles.resolve(input.characterProfileId, input.identityPhotoIds, input.identityMode);
           const [source, references, models] = await Promise.all([
             imageAsset(input.source, 1),
             Promise.all(input.references.map((name) => imageAsset(name, 1))),
@@ -1320,8 +1321,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           ]);
           if (models.characterSwapError) throw new InputError(models.characterSwapError);
           if (input.upsamplePrompt && models.characterSwapUpsamplerError) throw new InputError(models.characterSwapUpsamplerError);
-          const identity = await uploadInputPng(mosaic, pngAsset(mosaic, 1), 1);
-          const built = buildCharacterSwapPrompt(input, models, source, identity, references);
+          const identities = await Promise.all((photos ?? [mosaic]).map((bytes) => uploadInputPng(bytes, pngAsset(bytes, 1), 1)));
+          const built = buildCharacterSwapPrompt(input, models, source, identities, references);
           const queued = await submit(built, { ...submitOptions, panel: "character-swap" });
           if (queued) json(queued);
           return;

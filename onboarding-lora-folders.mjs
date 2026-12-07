@@ -6,6 +6,7 @@ const modelForPanel = new Map([
   ["character", "krea2"],
   ["edit", "klein"],
   ["pruna", "h3-image"],
+  ["character-swap", "h3-image"],
   ["video", "h3-video"],
 ]);
 const modelIds = new Set(modelForPanel.values());

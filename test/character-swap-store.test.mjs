@@ -163,3 +163,32 @@ test("Character Swap avatar and name edits reuse the identity mosaic and preserv
   assert.equal((await lstat(path)).mtime.getTime(), savedAt.getTime());
   for (const [index, { id }] of renamed.images.entries()) assert.deepEqual(await restarted.image(legacy.id, id), photos[index]);
 });
+
+test("Character Swap remembers how each profile sends its identity photos", async (t) => {
+  const { directory, store } = await libraryFixture(t);
+  const photos = [makePng(320, 480), makePng(480, 320)];
+  const { profiles: [mosaic] } = await store.update({ action: "create", profile: { name: "Dahlia", images: photos.map(upload) } });
+  const metadataPath = join(directory, "profiles.json");
+  const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+  delete metadata.profiles[0].identityMode;
+  await writeFile(metadataPath, JSON.stringify(metadata));
+
+  const reopened = createCharacterSwapStore(directory);
+  assert.deepEqual(await reopened.find(mosaic.id), mosaic);
+  assert.equal(mosaic.identityMode, "mosaic");
+  const cachedMosaic = await readFile(mosaicFile(directory, mosaic));
+  const edit = (revision, identityMode) => reopened.update({ action: "edit", id: mosaic.id, revision,
+    profile: { name: mosaic.name, identityMode } });
+  await assert.rejects(edit(mosaic.revision, "unknown"), { status: 400 });
+  const { profiles: [individual] } = await edit(mosaic.revision, "individual");
+  assert.notEqual(individual.revision, mosaic.revision);
+  const ids = photoIds(individual);
+  const restarted = createCharacterSwapStore(directory);
+  assert.deepEqual(await restarted.resolve(individual.id, ids, "individual"), { profile: individual, photos });
+  await assert.rejects(restarted.resolve(individual.id, ids, "mosaic"), { status: 409 });
+  await assert.rejects(edit(mosaic.revision, "mosaic"), { status: 409 });
+  assert.equal((await edit(individual.revision, undefined)).profiles[0].identityMode, "individual");
+
+  const { profiles: [updated] } = await edit(individual.revision, "mosaic");
+  assert.deepEqual(await restarted.resolve(updated.id, ids, "mosaic"), { profile: updated, mosaic: cachedMosaic });
+});

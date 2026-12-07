@@ -13,10 +13,11 @@ export function persistedQueueJob(entry, rememberInputs) {
     if (typeof entry[key] === type) job[key] = entry[key];
   }
   if (rememberInputs && typeof entry.label === "string") job.label = entry.label.slice(0, 100);
-  const { status, node } = entry.state ?? {};
+  const { status, node, error } = entry.state ?? {};
   if (typeof status === "string") {
     job.state = { status };
     if (status === "running" && (node === 69 || node === "69")) job.state.node = "69";
+    if (status === "failed" && rememberInputs && typeof error === "string") job.state.error = error.slice(0, 1000);
   }
   return job;
 }

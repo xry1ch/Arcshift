@@ -27,6 +27,7 @@ test("LoRA folder scopes are optional per model and only match files within that
     assert.deepEqual(loraChoices(loras, panel, settings), loras.slice(1, 3));
   }
   assert.deepEqual(loraChoices(loras, "pruna", settings), [loras[5]]);
+  assert.deepEqual(loraChoices(loras, "character-swap", settings), [loras[5]]);
   assert.deepEqual(loraChoices(loras, "video", settings), [loras[6]]);
   assert.equal(loraChoices(loras, "edit", settings), loras);
   assert.equal(loraChoices(loras, "generation", { ...settings, global: true }), loras);

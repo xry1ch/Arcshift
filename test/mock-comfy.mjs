@@ -131,6 +131,9 @@ export function createMockComfy({ pruna, previewPng, videoVisionModels = CATALOG
     if (url.pathname.startsWith("/history/")) {
       const id = url.pathname.slice(9);
       const job = jobs.get(id);
+      if (job?.status === "failed") {
+        return json({ [id]: { status: { status_str: "error", messages: [["execution_error", { exception_message: job.error }]] }, outputs: {} } });
+      }
       if (job?.status === "saved" && job.graph.refmod_save) {
         const name = `${job.graph.refmod_save.inputs.subfolder}/${job.graph.refmod_extract.inputs.name}`;
         if (pruna?.refmods && !pruna.refmods.some((item) => item.name === name)) pruna.refmods.push({ name, kind: "image" });

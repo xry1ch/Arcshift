@@ -136,7 +136,7 @@
   }
   :root[data-theme="light"] .lora-row.missing .lora-name { color: var(--light-warning); }
   :root[data-theme="light"] :is(.shutdown-button, .error-message, .power-status-mark,
-    #preview-badge[data-status="discarded"], .preview-badge[data-status="failed"],
+    #preview-badge[data-status="discarded"], .preview-badge:is([data-status="failed"], [data-status="missing"]),
     .refmod-delete-dialog .refmod-icon-well, #confirm-delete-refmod, #character-profile-delete-confirm) {
     color: var(--light-danger); border-color: var(--light-danger-line); background: var(--light-danger-fill);
   }
@@ -144,7 +144,7 @@
     .queue-row .queue-cancel, #confirm-delete-refmod, #character-profile-delete-confirm):hover:enabled {
     color: var(--light-danger); border-color: var(--light-danger-line); background: #f4dce1;
   }
-  :root[data-theme="light"] :is(.job-status.failed, .queue-status[data-state="canceling"], #shutdown-error,
+  :root[data-theme="light"] :is(.job-status:is(.failed, .missing), .queue-status:is([data-state="canceling"], [data-state="failed"], [data-state="missing"]), #shutdown-error,
     .lora-channel:has(.lora-editor:invalid) > .lora-edit-help, .remove-lora:hover) { color: var(--light-danger); }
   :root[data-theme="light"] .shutdown-confirm { color: #fff; background: var(--light-danger); border-color: var(--light-danger); }
   :root[data-theme="light"] .shutdown-confirm:hover:enabled { background: #842737; border-color: #842737; }

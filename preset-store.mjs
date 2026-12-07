@@ -6,7 +6,7 @@ import { CHARACTER_SECTIONS } from "./i2i.mjs";
 import { EDIT_PRESETS } from "./klein.mjs";
 import { FINISH_FIELDS, FINISH_PRESETS, InputError } from "./workflow.mjs";
 
-const SCOPES = ["generation", "edit", "i2i", "pruna", "video", "character", "enhance", "image-enhance", "finish"];
+const SCOPES = ["generation", "edit", "i2i", "pruna", "video", "character", "character-remix", "character-swap", "enhance", "image-enhance", "finish"];
 const CHARACTER_KEYS = [
   "character_trigger", "character_info", "nsfw_level", "identity_mode", "output_style", "prompt_detail", "additional_instructions",
   ...CHARACTER_SECTIONS.flatMap(({ ignore, override }) => [ignore, override]),
@@ -50,7 +50,8 @@ function normalizePreset(scope, preset) {
   }
 
   const { loras } = preset;
-  if (!Array.isArray(loras) || loras.length > 64 || !loras.every((item) => item && typeof item.name === "string"
+  const maxLoras = scope.startsWith("character-") ? 63 : 64;
+  if (!Array.isArray(loras) || loras.length > maxLoras || !loras.every((item) => item && typeof item.name === "string"
     && typeof item.enabled === "boolean" && validStrength(item.strength)
     && (item.strengthClip == null || validStrength(item.strengthClip)))) return null;
   return { name, loras: loras.map(({ name, enabled, strength, strengthClip }) => ({ name, enabled, strength, strengthClip: strengthClip ?? null })) };

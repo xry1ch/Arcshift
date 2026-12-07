@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { CHARACTER_SWAP_MODELS } from "../character-swap.mjs";
-import { pngAsset } from "../images.mjs";
+import { PREPARED_ASSET_PREFIX, pngAsset } from "../images.mjs";
 import { PRUNA_DEFAULTS } from "../pruna.mjs";
 import { createApp } from "../server.mjs";
 import { DEFAULTS } from "../workflow.mjs";
@@ -105,6 +105,24 @@ async function submitGeneration(page) {
   return response.json();
 }
 
+async function addCharacterLora(page, inspector, filename) {
+  await inspector.getByRole("tab", { name: "LoRAs", exact: true }).click();
+  await inspector.getByRole("button", { name: "Add", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Add LoRA", exact: true });
+  await picker.locator(".lora-option").filter({ hasText: filename }).click();
+  const strength = inspector.getByRole("slider", { name: /^Model strength of / });
+  await strength.press("ArrowLeft");
+  assert.equal(await strength.inputValue(), "0.95");
+}
+
+async function saveCharacterLoraPreset(page, inspector, name) {
+  await inspector.getByRole("button", { name: "Save LoRA preset", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Save LoRA preset", exact: true });
+  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+  await dialog.getByRole("button", { name: "Save preset", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+}
+
 async function expectDesktopLayout(page, label, width) {
   const expected = ["compose-workspace", "workflow-inspector", "preview-workspace", "queue-panel"];
   const children = page.locator(".studio-grid > :not(#workspace-model-cover)");
@@ -131,6 +149,9 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
   await page.locator("#generation-form:not([inert])").waitFor();
   assert.equal(await page.getByRole("navigation", { name: "Workflows" }).getByRole("link", { name: "Character", exact: true }).getAttribute("aria-current"), "page");
   await expectDesktopLayout(page, "Character Swap", viewport.width);
+  const loraTab = inspector.getByRole("tab", { name: "LoRAs", exact: true });
+  const settingsTab = inspector.getByRole("tab", { name: "Settings", exact: true });
+  await loraTab.waitFor();
 
   const prompt = composer.locator("#prompt");
   const generate = composer.getByRole("button", { name: "Swap character", exact: true });
@@ -173,6 +194,7 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
   const editor = page.getByRole("dialog", { name: "Create character", exact: true });
   const name = editor.getByRole("textbox", { name: "Name", exact: true });
   const create = editor.getByRole("button", { name: "Create character", exact: true });
+  assert.equal(await editor.getByRole("radio", { name: "Mosaic", exact: true }).isChecked(), true);
   await name.fill("Swap studio fixture");
   const pickPhotos = async (files) => {
     const [chooser] = await Promise.all([
@@ -208,6 +230,7 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
   const profileResponse = await savedProfile;
   assert.equal(profileResponse.status(), 200, await profileResponse.text());
   const { profiles: [profile] } = await profileResponse.json();
+  assert.equal(profile.identityMode, "mosaic");
   assert.equal(profile.images.length, 6);
   assert.equal(new Set(profile.images.map(({ id }) => id)).size, 6);
   assert.equal(profile.refmodStatus, undefined);
@@ -235,6 +258,7 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
   const firstBody = (await firstRequest).postDataJSON();
   assert.equal(firstBody.panel, "character-swap");
   assert.equal(firstBody.characterProfileId, profile.id);
+  assert.equal(firstBody.identityMode, "mosaic");
   assert.deepEqual(firstBody.identityPhotoIds, profile.images.map(({ id }) => id));
   assert.match(firstBody.source, /\.png$/i);
   assert.deepEqual(firstBody.references, []);
@@ -249,13 +273,14 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
   assert.equal(firstGraph.pruna_upsampler, undefined);
   assert.equal(Object.keys(firstGraph).some((key) => key.startsWith("pruna_vision_")), false);
   assert.equal(firstGraph.pruna_lora_1.inputs.lora_name, CHARACTER_SWAP_MODELS.lora);
+  assert.equal(firstGraph.pruna_lora_2, undefined);
   assert.deepEqual(firstGraph.pruna_guider.inputs.model, ["pruna_lora_1", 0]);
   assert.deepEqual(firstGraph.pruna_sigmas.inputs, { model: ["pruna_lora_1", 0], scheduler: "simple", steps: 6, denoise: 1 });
   assert.equal(firstGraph.pruna_sampler.inputs.sampler_name, "lcm");
   const mosaicName = firstGraph.pruna_image_2.inputs.image;
   const mosaic = pngAsset(mock.uploads.get(mosaicName), 1);
   assert.deepEqual([mosaic.width, mosaic.height], [288, 192]);
-  assert.ok(profile.images.every(({ id }) => mosaicName !== `workflow-studio-${id}.png`));
+  assert.ok(profile.images.every(({ id }) => mosaicName !== `${PREPARED_ASSET_PREFIX}${id}.png`));
   const expectedPictures = [firstBody.source, mosaicName];
   assert.equal(Object.values(firstGraph).filter((node) => node.class_type === "LoadImage").length, expectedPictures.length);
   for (const [index, filename] of expectedPictures.entries()) {
@@ -294,6 +319,12 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
   assert.equal(await size("4").isChecked(), true);
   await expandPrompt.check();
   assert.equal(await expandPrompt.isChecked(), true);
+  const swapLora = "H3/other.safetensors";
+  await addCharacterLora(page, inspector, swapLora);
+  const preset = inspector.getByRole("combobox", { name: "LoRA preset", exact: true });
+  assert.equal(await preset.locator('option[value="Remix fixture"]').count(), 0);
+  await saveCharacterLoraPreset(page, inspector, "Swap fixture");
+  await settingsTab.click();
   const autoApprove = queue.getByRole("switch", { name: "Auto approve", exact: true });
   await autoApprove.check();
   const secondRequest = captureGenerate();
@@ -306,6 +337,9 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
   assert.equal(secondBody.upsamplePrompt, true);
   assert.equal(new Set(secondBody.references).size, 4);
   const secondGraph = mock.jobs.get(referencedId).graph;
+  assert.equal(secondGraph.pruna_lora_1.inputs.strength_model, 1);
+  assert.deepEqual(secondGraph.pruna_lora_2.inputs, { model: ["pruna_lora_1", 0], lora_name: swapLora, strength_model: 0.95 });
+  assert.deepEqual(secondGraph.pruna_guider.inputs.model, ["pruna_lora_2", 0]);
   assert.equal(secondGraph.pruna_prompt.class_type, "TextGenerateV2");
   assert.equal(secondGraph.pruna_upsampler.inputs.clip_name, CHARACTER_SWAP_MODELS.upsampler);
   assert.deepEqual(secondGraph.pruna_conditioning.inputs.prompt, ["pruna_prompt", 0]);
@@ -332,6 +366,10 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
   await remix.click();
   await page.waitForURL("**/#character");
   await page.locator("#generation-form:not([inert])").waitFor();
+  await loraTab.click();
+  assert.equal(await inspector.getByRole("button", { name: "Replace other", exact: true }).count(), 0);
+  assert.equal(await preset.locator('option[value="Remix fixture"]').count(), 1);
+  assert.equal(await preset.locator('option[value="Swap fixture"]').count(), 0);
   await composer.locator("#character-profile-pick").click();
   const remixPicker = page.getByRole("dialog", { name: "Characters", exact: true });
   await remixPicker.getByText("No saved characters yet.").waitFor();
@@ -340,6 +378,10 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
   await page.waitForURL("**/#character-swap");
   await page.reload();
   await chooseCharacter.getByText("Swap studio fixture", { exact: true }).waitFor();
+  await loraTab.click();
+  assert.equal(await inspector.getByRole("slider", { name: "Model strength of other", exact: true }).inputValue(), "0.95");
+  assert.equal(await preset.inputValue(), "Swap fixture");
+  await settingsTab.click();
   await size("4").waitFor();
   assert.equal(await size("4").isChecked(), true);
   assert.equal(await expandPrompt.isChecked(), true);
@@ -351,18 +393,52 @@ async function checkCharacterSwap(page, composer, inspector, queue, viewport) {
 
   await composer.getByRole("button", { name: "Edit character", exact: true }).click();
   const edit = page.getByRole("dialog", { name: "Edit character", exact: true });
+  const individual = edit.getByRole("radio", { name: "Individual", exact: true });
+  const identityNumbers = edit.locator("#swap-identity-grid .swap-picture-number");
+  assert.equal(await edit.getByRole("radio", { name: "Mosaic", exact: true }).isChecked(), true);
   await edit.getByRole("img", { name: "Avatar preview", exact: true }).waitFor();
   assert.equal(await edit.getByRole("slider", { name: "Zoom", exact: true }).inputValue(), "3");
   await edit.getByRole("button", { name: "Remove avatar", exact: true }).click();
   await edit.getByRole("button", { name: "Choose avatar", exact: true }).waitFor();
   assert.equal(await edit.getByRole("button", { name: /^Remove identity photo \d$/ }).count(), 6);
+  await individual.check();
+  const identityPictures = ["<Picture 2>", "<Picture 3>", "<Picture 4>", "<Picture 5>", "<Picture 6>", "<Picture 7>"];
+  assert.deepEqual(await identityNumbers.allTextContents(), identityPictures);
   await edit.getByRole("textbox", { name: "Name", exact: true }).fill("Edited swap fixture");
   await edit.getByRole("button", { name: "Save changes", exact: true }).click();
   await edit.waitFor({ state: "hidden" });
   await chooseCharacter.getByText("Edited swap fixture", { exact: true }).waitFor();
   assert.equal(await selectedAvatar.isVisible(), false);
+  const individualReferencePictures = ["<Picture 8>", "<Picture 9>", "<Picture 10>"];
+  assert.deepEqual(await referenceNumbers.allTextContents(), individualReferencePictures);
+  await page.reload();
+  await expectGenerateReady(page);
+  assert.deepEqual(await referenceNumbers.allTextContents(), individualReferencePictures);
+  const individualRequest = captureGenerate();
+  const { id: individualId } = await submitGeneration(page);
+  const individualBody = (await individualRequest).postDataJSON();
+  assert.equal(individualBody.identityMode, "individual");
+  assert.equal(individualBody.upsamplePrompt, true);
+  assert.deepEqual(individualBody.identityPhotoIds, firstBody.identityPhotoIds);
+  const { graph: individualGraph } = mock.jobs.get(individualId);
+  const individualFiles = [individualBody.source,
+    ...individualBody.identityPhotoIds.map((id) => `${PREPARED_ASSET_PREFIX}${id}.png`), ...individualBody.references];
+  assert.equal(Object.values(individualGraph).filter((node) => node.class_type === "LoadImage").length, 10);
+  for (const [index, filename] of individualFiles.entries()) {
+    const picture = index + 1;
+    assert.equal(individualGraph[`pruna_image_${picture}`].inputs.image, filename);
+    assert.deepEqual(individualGraph.pruna_conditioning.inputs[`images.image_${picture}`], [`pruna_image_${picture}`, 0]);
+    assert.deepEqual(individualGraph.pruna_prompt.inputs[`images.image${picture}`], [`pruna_vision_${picture}`, 0]);
+  }
+  const individualPrompt = individualGraph.pruna_prompt.inputs.prompt;
+  assert.ok(individualPrompt.includes(`Use ${identityPictures.join(", ")} only for the person's identity.`));
+  assert.ok(individualPrompt.includes(`Use ${individualReferencePictures.join(", ")} only for the clothing`));
+  const individualRow = queue.locator(`#queue-${individualId}`);
+  await individualRow.locator(".queue-cancel").click();
+  await individualRow.waitFor({ state: "detached" });
   assert.equal([...mock.jobs.values()].filter(({ graph }) => graph.swap_identity_save).length, 0, "Profile edits and swaps do not queue RefMod preparation");
   await composer.getByRole("button", { name: "Edit character", exact: true }).click();
+  assert.equal(await individual.isChecked(), true);
   const deleteAction = edit.getByRole("button", { name: "Delete", exact: true });
   const [removeBox, cancelBox, saveBox] = await Promise.all([
     deleteAction.boundingBox(),
@@ -895,6 +971,7 @@ try {
       } else if (hash === "character") {
         const services = page.locator("#character-services");
         assert.match(await services.locator('[aria-current]:not([aria-current="false"])').textContent(), /Photo Remix\s*Krea 2/);
+        await inspector.getByRole("tab", { name: "LoRAs", exact: true }).waitFor();
         const prompt = composer.locator("#prompt");
         assert.equal(await prompt.evaluate((element) => element.required), false);
         const source = composer.locator("#character-composition");
@@ -1014,9 +1091,16 @@ try {
           await trait.fill("Green eyes");
           await editor.getByRole("button", { name: "Save changes", exact: true }).click();
           await editor.waitFor({ state: "hidden" });
+          const remixLora = "KREA/studio-portrait.safetensors";
+          await addCharacterLora(page, inspector, remixLora);
+          await saveCharacterLoraPreset(page, inspector, "Remix fixture");
 
           await page.reload();
           await expectGenerateReady(page);
+          await openInspector("loras");
+          assert.equal(await inspector.getByRole("slider", { name: "Model strength of studio-portrait", exact: true }).inputValue(), "0.95");
+          assert.equal(await inspector.getByRole("combobox", { name: "LoRA preset", exact: true }).inputValue(), "Remix fixture");
+          await openInspector("settings");
           assert.equal(await fast.isChecked(), true);
           await inspector.getByText("1408 × 352 px", { exact: true }).waitFor();
           assert.equal(await denoise.inputValue(), "0.42");
@@ -1037,6 +1121,8 @@ try {
           assert.equal(graph["6"].inputs.text, "remix_face, Long hair, Green eyes", "A blank prompt uses the character trigger and saved Traits");
           assert.equal(graph["55"].inputs.lora_1.lora, lora);
           assert.equal(graph["55"].inputs.lora_1.strength, 0.55);
+          assert.equal(graph["55"].inputs.lora_2.lora, remixLora);
+          assert.equal(graph["55"].inputs.lora_2.strength, 0.95);
           assert.deepEqual(Object.values(graph).filter((node) => node.class_type === "LoadImage"), [graph.source]);
           const fastUpload = pngAsset(mock.uploads.get(graph.source.inputs.image), 1);
           assert.deepEqual([fastUpload.width, fastUpload.height], [1408, 352]);
