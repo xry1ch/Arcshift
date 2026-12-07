@@ -1,6 +1,6 @@
 {
   "name": "arcshift",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Local image and video workflows for ComfyUI.",
   "private": true,
   "license": "AGPL-3.0-only",
