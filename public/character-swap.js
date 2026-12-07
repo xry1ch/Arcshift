@@ -72,6 +72,13 @@ function photoTile(photo, label, remove, locked) {
   return tile;
 }
 
+function pictureBadge(number) {
+  const badge = document.createElement("code");
+  badge.className = "swap-picture-number";
+  badge.textContent = `<Picture ${number}>`;
+  return badge;
+}
+
 function attachFiles(input, dropZone, add) {
   input.addEventListener("change", () => {
     const files = [...input.files];
@@ -96,7 +103,7 @@ function attachFiles(input, dropZone, add) {
 export function createSwapReferences({ isActive, onChange }) {
   const grid = $("swap-references-grid");
   const input = $("swap-reference-files");
-  let photos = [], loadPromise, loaded = false, opening = false;
+  let photos = [], loadPromise, loaded = false, opening = false, identityPictures = 1;
 
   function render() {
     const tiles = Array.from({ length: maxReferences }, (_, index) => {
@@ -110,10 +117,7 @@ export function createSwapReferences({ isActive, onChange }) {
           grid.querySelectorAll("button")[index]?.focus();
           void save();
         }, opening);
-        const badge = document.createElement("code");
-        badge.className = "swap-picture-number";
-        badge.textContent = `<Picture ${index + 3}>`;
-        tile.append(badge);
+        tile.append(pictureBadge(index + identityPictures + 2));
         return tile;
       }
       const add = button(`Add reference ${index + 1}`, "character-add-icon", "swap-photo-add", () => input.click());
@@ -155,6 +159,16 @@ export function createSwapReferences({ isActive, onChange }) {
         render();
       })();
     },
+    setIdentityPictures(count) {
+      if (identityPictures === count) return;
+      identityPictures = count;
+      grid.querySelectorAll(".swap-picture-number").forEach((badge, index) => {
+        badge.textContent = `<Picture ${index + count + 2}>`;
+      });
+      $("swap-identity-picture-hint").textContent = count > 1
+        ? `<Picture 2>–<Picture ${count + 1}> are reserved for the selected character.`
+        : "<Picture 2> is reserved for the selected character.";
+    },
     isBusy: () => !loaded || opening,
     prepare: () => Promise.all(photos.map(({ blob }) => uploadCharacterPng(blob, "character-swap"))),
   };
@@ -164,6 +178,7 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
   const picker = $("swap-picker-dialog"), editor = $("swap-profile-dialog"), deletion = $("swap-delete-dialog");
   const identityGrid = $("swap-identity-grid");
   const identityDrop = $("swap-identity-drop"), identityPick = $("swap-identity-pick");
+  const identityModes = [...editor.querySelectorAll('[name="swap-identity-mode"]')];
   const input = $("swap-profile-files"), nameInput = $("swap-profile-name-input"), save = $("swap-profile-save");
   let settings, profiles = [], photos = [], editingId = "", editingRevision, libraryError = "", opening = false, pending;
   let request = 0;
@@ -172,7 +187,8 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     prefix: "swap-cover", onChange: renderEditor, onError: (message) => notice("swap-cover-error", message),
   });
   const busy = () => opening || pending || coverEditor.isLoading();
-  const countText = (profile) => `${profile.images.length} identity photos`;
+  const countText = (profile) => `${profile.images.length} identity photos · ${profile.identityMode === "individual" ? "Individual" : "Mosaic"}`;
+  const editorMode = () => identityModes.find(({ checked }) => checked)?.value ?? "mosaic";
 
   function renderSummary() {
     const profile = selected();
@@ -186,7 +202,7 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
       : profiles.length ? "Choose a saved character" : "Create a character with identity photos";
     $("swap-profile-edit").hidden = !profile;
     notice("swap-library-status", libraryError);
-    onStatus();
+    onStatus(profile?.identityMode === "individual" ? profile.images.length : 1);
   }
 
   function select(profile, workspaceSettings = settings) {
@@ -231,6 +247,7 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
       const buttons = identityGrid.querySelectorAll(".swap-photo-remove");
       (buttons[index] || buttons[index - 1] || identityPick).focus();
     }, busy()));
+    if (editorMode() === "individual") tiles.forEach((tile, index) => tile.append(pictureBadge(index + 2)));
     identityGrid.replaceChildren(...tiles);
     identityGrid.hidden = !tiles.length;
     identityPick.hidden = photos.length >= maxIdentityPhotos;
@@ -245,6 +262,7 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     $("swap-profile-delete").disabled = busy();
     $("swap-delete-confirm").disabled = !!pending;
     nameInput.disabled = !!pending;
+    for (const option of identityModes) option.disabled = !!pending;
     coverEditor.setDisabled(!!(opening || pending));
     for (const dialog of [editor, deletion]) {
       for (const control of dialog.querySelectorAll("[data-close]")) control.disabled = !!pending;
@@ -256,6 +274,7 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     photos = [...(profile?.images || [])];
     editingId = profile?.id || "";
     editingRevision = profile?.revision;
+    for (const option of identityModes) option.checked = option.value === (profile?.identityMode ?? "mosaic");
     nameInput.value = profile?.name || "";
     $("swap-profile-title").textContent = profile ? "Edit character" : "Create character";
     save.textContent = profile ? "Save changes" : "Create character";
@@ -295,6 +314,7 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
   }
 
   identityPick.addEventListener("click", () => input.click());
+  for (const option of identityModes) option.addEventListener("change", renderEditor);
   attachFiles(input, identityDrop, addPhotos);
   editor.addEventListener("paste", (event) => {
     const files = [...event.clipboardData.files].filter(isImageFile);
@@ -353,9 +373,10 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     event.preventDefault();
     const name = nameInput.value.trim(), id = editingId, revision = editingRevision, workspaceSettings = settings;
     if (!name || photos.length < 2) return;
+    const identityMode = editorMode();
     void mutate("swap-profile-error", async () => ({
       action: id ? "edit" : "create", id, revision, profile: {
-        name, ...coverEditor.fields(),
+        name, identityMode, ...coverEditor.fields(),
         images: await Promise.all(photos.map(async (photo) => photo.id ? { id: photo.id } : { data: await readDataUrl(photo.blob) })),
       },
     }), () => {
@@ -395,7 +416,10 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
       renderSummary();
     },
     ready: () => Boolean(selected()) && !libraryError,
-    photoIds: () => selected()?.images.map(({ id }) => id) || [],
+    identity() {
+      const profile = selected();
+      return { identityMode: profile?.identityMode ?? "mosaic", identityPhotoIds: profile?.images.map(({ id }) => id) || [] };
+    },
     close() {
       for (const dialog of [deletion, editor, picker]) if (dialog.open) dialog.close();
     },

@@ -118,7 +118,9 @@ let postMedia;
 let videoMedia;
 let prunaMedia;
 let refmodMedia, creatingRefmod = false;
-const terminal = new Set(["saved", "discarded", "canceled", "failed", "missing"]);
+const queueFailures = new Set(["failed", "missing"]);
+const terminal = new Set(["saved", "discarded", "canceled", ...queueFailures]);
+const visibleQueueJob = (entry) => !terminal.has(entry.state?.status) || queueFailures.has(entry.state?.status);
 let bootstrap;
 let autoApprovalSupported = false;
 let bootstrapVersion = 0;
@@ -127,7 +129,9 @@ let retryStartupConnection;
 let settings;
 let savedPresets = {};
 let pendingPresets = Promise.resolve();
-const loraPresets = () => savedPresets[panel] || [];
+const loraPresetScope = () => panel === "character" ? "character-remix" : panel;
+const loraPresets = () => savedPresets[loraPresetScope()] || [];
+const loraStackLimit = () => workspace.task === "character" ? 63 : 64;
 const characterPresets = () => savedPresets.character || [];
 let loraPresetName = workspaceLoraPreset();
 let characterPresetName = read("characterPreset") || "";
@@ -138,13 +142,14 @@ let savedQueue = new Map((Array.isArray(savedJobs) ? savedJobs : [])
   .filter((entry) => entry && typeof entry.id === "string")
   .map((entry) => [entry.id, JSON.stringify(entry)]));
 const jobs = (Array.isArray(savedJobs) ? savedJobs : legacyJob ? [legacyJob] : [])
-  .filter((item) => item && typeof item.id === "string" && /^[\w-]{1,100}$/.test(item.id) && !terminal.has(item.state?.status))
+  .filter((item) => item && typeof item.id === "string" && /^[\w-]{1,100}$/.test(item.id) && visibleQueueJob(item))
   .map((item) => {
     const label = item.panel === "post" && typeof item.label === "string"
       ? item.label.replace(/^(Image · [^·]*)Amateur Photo Finish/, "$1Photo Finish") : item.label;
     return { ...item, label, state: item.state || { status: "queued" }, cancelRequested: item.cancelRequested || item.canceled || false, canceling: false };
   });
-let job = jobs.find((item) => item.id === read("selectedJob")) || jobs[0] || null;
+let job = jobs.find((item) => item.id === read("selectedJob"))
+  || jobs.find((item) => !terminal.has(item.state.status)) || jobs[0] || null;
 let approval = null;
 let jobState = "idle";
 let starting = false;
@@ -310,7 +315,7 @@ function error(message = "", target = "#form-error") {
 }
 function saveSettings() {
   store("settings", settings);
-  if (!["post", "character"].includes(panel)) syncLoraPreset();
+  if (panel !== "post") syncLoraPreset();
   if (!characterTab.hidden) syncCharacterPreset();
   if (get(finishPath())) syncFinishPreset();
 }
@@ -318,7 +323,7 @@ function saveJobs() {
   const next = new Map();
   const add = [], update = [];
   for (const job of jobs) {
-    if (terminal.has(job.state.status)) continue;
+    if (!visibleQueueJob(job)) continue;
     const entry = persistedQueueJob(job, rememberInputs);
     const serialized = JSON.stringify(entry);
     next.set(entry.id, serialized);
@@ -490,18 +495,20 @@ async function reuseSavedSettings(entry, origin) {
 }
 
 function renderQueue() {
-  for (const entry of jobs.filter((item) => terminal.has(item.state.status))) {
+  for (const entry of jobs.filter((item) => !visibleQueueJob(item))) {
     jobs.splice(jobs.indexOf(entry), 1);
     document.getElementById(`queue-${entry.id}`)?.remove();
   }
   $("#queue-empty").hidden = jobs.length > 0;
-  $("#queue-count").textContent = jobs.length;
+  const failures = jobs.filter((entry) => queueFailures.has(entry.state.status)).length;
+  $("#queue-count").textContent = jobs.length - failures;
   const pendingReview = jobs.filter((entry) => entry.state.status === "approval" && !entry.cancelRequested && !reviewPhase(entry)).length;
   const running = jobs.filter((entry) => entry.state.status === "running" && !entry.cancelRequested && !reviewPhase(entry)).length;
   const queued = jobs.filter((entry) => entry.state.status === "queued" && !entry.cancelRequested).length;
   const saving = jobs.filter((entry) => reviewPhase(entry) === "saving").length;
   const workSummary = pendingReview ? `${pendingReview} awaiting approval` : running ? `${running} running` : saving ? `${saving} saving` : queued ? `${queued} queued` : "";
-  const summary = [queueSaveTimer && "Saved", workSummary].filter(Boolean).join(" · ");
+  const attention = failures ? `${failures} ${failures === 1 ? "needs" : "need"} attention` : "";
+  const summary = [queueSaveTimer && "Saved", workSummary, attention].filter(Boolean).join(" · ");
   const queueStatus = $("#queue-summary-state");
   if (queueStatus.textContent !== summary) queueStatus.textContent = summary;
   queueStatus.toggleAttribute("data-saved", !!queueSaveTimer);
@@ -522,7 +529,10 @@ function renderQueue() {
       select.setAttribute("aria-label", select.title);
       select.setAttribute("aria-describedby", state.id);
       select.addEventListener("click", () => selectJob(entry.id));
-      row.querySelector(".queue-cancel").addEventListener("click", () => cancelJob(entry));
+      row.querySelector(".queue-cancel").addEventListener("click", () => {
+        if (queueFailures.has(entry.state.status)) dismissQueueJob(entry);
+        else void cancelJob(entry);
+      });
       $("#queue-list").append(row);
     }
     const status = entry.state.status;
@@ -536,11 +546,14 @@ function renderQueue() {
       queued: position > 0 ? `Queued · ${position}` : "Queued",
       running: progressPercent(entry.state) === null ? "Running" : `Running · ${step}/${steps}`,
       approval: "Needs review", saving: "Saving…", discarding: "Discarding…", canceling: "Canceling…",
+      failed: "Failed", missing: "Unavailable",
     }[display] || "Queued";
     if (badge.textContent !== label) badge.textContent = label;
     if (badge.dataset.state !== display) badge.dataset.state = display;
     const cancel = row.querySelector(".queue-cancel");
-    cancel.setAttribute("aria-label", `Cancel job ${index + 1} · ${title}`);
+    const action = queueFailures.has(status) ? "Dismiss job" : "Cancel job";
+    if (cancel.title !== action) cancel.title = action;
+    cancel.setAttribute("aria-label", `${action} ${index + 1} · ${title}`);
     cancel.disabled = canceling || entry === animatingJob;
   }
   syncSavedImageSelection();
@@ -598,6 +611,17 @@ function selectJob(id) {
   if (selected) selectPreview(selected);
 }
 
+function dismissQueueJob(entry) {
+  const index = jobs.indexOf(entry);
+  jobs.splice(index, 1);
+  document.getElementById(`queue-${entry.id}`).remove();
+  const next = jobs[index] || jobs.at(-1);
+  if (job === entry) selectPreview(next ?? null);
+  else { renderQueue(); saveJobs(); }
+  const target = next ? document.querySelector(`#queue-${next.id} .queue-select`) : generateButton;
+  target?.focus();
+}
+
 function selectPreview(selected) {
   if (selected !== job) {
     const sendMenu = $("#send-preview-options");
@@ -611,8 +635,8 @@ function selectPreview(selected) {
     showPreviewMediaInfo();
   }
   job = selected;
-  if (!selected.fromHistory) renderWorkingField(selected.id);
-  updateStatus(job.state);
+  if (selected && !selected.fromHistory) renderWorkingField(selected.id);
+  updateStatus(job?.state ?? { status: "idle" });
   renderQueue(); saveJobs();
 }
 const normalized = (value) => value.replaceAll("\\", "/").toLowerCase();
@@ -1057,7 +1081,7 @@ function renderForm() {
     $("#seed").required = true;
     $("#seed-title .heading-label").textContent = "Seed";
     for (const element of $$("[data-setting]")) setControl(element, get(element.dataset.setting));
-    syncControls(); return;
+    renderLoras(); syncControls(); return;
   }
   $("#sampling-fields").className = `fields ${editing ? "two" : "three"}`;
   $("#prompt").placeholder = video ? "Describe the scene, movement, dialogue and sound…" : editing ? "Describe what to change…" : hasCharacter ? "Describe the result, or add direction for Character Prompt…" : "Describe the image you want to create…";
@@ -1126,7 +1150,7 @@ function renderForm() {
     void loadImageModels();
   }
   for (const element of $$("[data-setting]")) setControl(element, get(element.dataset.setting));
-  if (!character) renderLoras();
+  renderLoras();
   if (hasCharacter) renderCharacterPresets();
   syncControls();
   if (character) void loadCharacterModels();
@@ -1552,12 +1576,12 @@ function renderLoras() {
     heading.append(toggle, name, remove);
     const weights = document.createElement("div"); weights.className = "lora-weights";
     weights.append(loraChannel("Model strength", lora, "strength"));
-    if (lora.strengthClip !== null) weights.append(loraChannel("CLIP strength", lora, "strengthClip"));
+    if (panel !== "character-swap" && lora.strengthClip !== null) weights.append(loraChannel("CLIP strength", lora, "strengthClip"));
     row.append(heading, weights); list.append(row);
   });
   if (!settings.loras.length) {
     const empty = document.createElement("div"); empty.className = "lora-empty";
-    empty.textContent = "No LoRAs"; list.append(empty);
+    empty.textContent = workspace.task === "character" ? "No additional LoRAs" : "No LoRAs"; list.append(empty);
   }
   countLoras();
   renderLoraPresets();
@@ -1567,7 +1591,7 @@ function countLoras() {
 }
 
 function validLoraStack(loras) {
-  return Array.isArray(loras) && loras.length <= 64 && loras.every((item) => item && typeof item.name === "string"
+  return Array.isArray(loras) && loras.length <= loraStackLimit() && loras.every((item) => item && typeof item.name === "string"
     && typeof item.enabled === "boolean" && Number.isFinite(item.strength) && Math.abs(item.strength) <= 100
     && (item.strengthClip == null || (Number.isFinite(item.strengthClip) && Math.abs(item.strengthClip) <= 100)));
 }
@@ -1938,7 +1962,7 @@ $("#save-preset-form").addEventListener("submit", (event) => {
   const character = presetKind === "character";
   if (!(character ? validCharacterPreset(settings.character) : validLoraStack(settings.loras))) { presetError("#save-preset-error", character ? "Enter valid character settings before saving." : "Enter valid LoRA strengths before saving."); return; }
   const preset = character ? { name, character: characterPresetValues(settings.character) } : { name, loras: structuredClone(settings.loras) };
-  void changePreset(event.currentTarget, "#save-preset-error", { action: "save", scope: character ? "character" : panel, preset }, () => selectSavedPreset(character, name));
+  void changePreset(event.currentTarget, "#save-preset-error", { action: "save", scope: character ? "character" : loraPresetScope(), preset }, () => selectSavedPreset(character, name));
 });
 function openDeletePreset(kind) {
   if ($('#delete-preset-form button[type="submit"]').disabled) return;
@@ -1961,7 +1985,7 @@ $("#delete-preset-form").addEventListener("submit", (event) => {
   }
   const character = presetKind === "character";
   const name = character ? characterPresetName : loraPresetName;
-  void changePreset(event.currentTarget, "#delete-preset-error", { action: "delete", scope: character ? "character" : panel, name }, () => selectSavedPreset(character, ""));
+  void changePreset(event.currentTarget, "#delete-preset-error", { action: "delete", scope: character ? "character" : loraPresetScope(), name }, () => selectSavedPreset(character, ""));
 });
 
 function selectSavedPreset(character, name) {
@@ -1986,7 +2010,7 @@ function renderLoraOptions() {
     const title = document.createElement("strong"); title.textContent = basename(name);
     const folder = document.createElement("small"); folder.textContent = name;
     button.append(title, folder);
-    button.disabled = !replacingLora && settings.loras.length >= 64;
+    button.disabled = !replacingLora && settings.loras.length >= loraStackLimit();
     button.addEventListener("click", () => {
       const index = replacingLora ? settings.loras.indexOf(replacingLora) : settings.loras.length;
       if (replacingLora) replacingLora.name = name;
@@ -2261,6 +2285,7 @@ function updateStatus(state) {
   };
   const identityStage = /^swap_identity_/.test(state.node ?? "") ? "Preparing character references" : "";
   const labels = {
+    idle: "",
     queued: state.position > 0 ? `Queued · position ${state.position}` : "Queued",
     running: state.steps ? `${job?.refmodCreation || identityStage ? "Encoding photos" : "Generating"} · ${state.step} of ${state.steps} steps`
       : identityStage || stageLabels[state.node] || (job?.refmodCreation ? "Preparing RefMod…" : "Preparing image…"),
@@ -2274,7 +2299,7 @@ function updateStatus(state) {
   };
   const canceling = (job?.canceling || job?.cancelRequested) && !terminal.has(jobState);
   const display = canceling ? "canceling" : reviewPhase(job) || jobState;
-  setPreviewStatus(labels[display] || "Preparing…");
+  setPreviewStatus(labels[display] ?? "Preparing…");
   $("#job-status").className = `job-status ${display}`;
   approval = state.approval || null;
   if (approval?.images?.[0]) showImage(approval.images[0].url, approval.images[0].media_type);
@@ -2290,7 +2315,7 @@ function updateStatus(state) {
   const badge = $("#preview-badge");
   const badgeLabel = {
     queued: "QUEUED", running: "GENERATING", approval: "AWAITING APPROVAL", saving: "SAVING", discarding: "DISCARDING",
-    saved: "SAVED", discarded: "DISCARDED", canceled: "CANCELED", canceling: "CANCELING", failed: "ERROR",
+    saved: "SAVED", discarded: "DISCARDED", canceled: "CANCELED", canceling: "CANCELING", failed: "ERROR", missing: "ERROR",
   }[display] || "";
   if (badge.dataset.status !== display) badge.dataset.status = display;
   if (badge.textContent !== badgeLabel) badge.textContent = badgeLabel;
@@ -2356,7 +2381,7 @@ async function poll() {
     const keepPreview = reviewPhase(job) === "saving" || (job?.state.status === "saved" && transferablePreview());
     if (!keepPreview) {
       if (nextApproval && job?.state.status !== "approval") selectJob(nextApproval.id);
-      else if (!job || terminal.has(job.state.status)) {
+      else if (!job || !visibleQueueJob(job) || (terminal.has(job.state.status) && pending.includes(job))) {
         const next = jobs.find((entry) => ["running", "approval"].includes(entry.state.status))
           || jobs.find((entry) => !terminal.has(entry.state.status));
         if (next) selectJob(next.id);
@@ -2427,7 +2452,7 @@ async function generate(event) {
     }
     if (values.panel === "character") Object.assign(values, await characterMedia.prepare(values.photoRemixMP));
     if (values.panel === "character-swap") {
-      values.identityPhotoIds = swapProfiles.photoIds();
+      Object.assign(values, swapProfiles.identity());
       const [source, references] = await Promise.all([swapMedia.prepare(), swapReferences.prepare()]);
       Object.assign(values, source, { references });
     }
@@ -3680,7 +3705,7 @@ swapMedia = createCharacterMedia({ panel: "character-swap", isActive: () => pane
 swapReferences = createSwapReferences({ isActive: () => panelActive("character-swap"), onChange: syncButtons });
 swapProfiles = createSwapProfiles({
   api, isActive: () => panelActive("character-swap"),
-  onStatus: syncButtons,
+  onStatus: (count) => { swapReferences.setIdentityPictures(count); syncButtons(); },
   onSelect: (profile) => {
     store("settings", profile, "character-swap");
     if (panel === "character-swap") syncButtons();

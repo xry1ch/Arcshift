@@ -273,7 +273,7 @@
               <div class="section-heading"><h2 class="heading-with-icon" id="swap-refs-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-reference"/></svg>References</h2><span class="quiet" id="swap-refs-count" aria-live="polite">0 / 4</span></div>
               <input id="swap-reference-files" type="file" accept="image/*,.heic,.heif,.hif" multiple hidden>
               <div class="swap-photo-grid" id="swap-references-grid" role="group" aria-label="Optional references"></div>
-              <p class="input-hint">Add clothing, objects or details and use their picture labels in your prompt. &lt;Picture 2&gt; is reserved for the selected character.</p>
+              <p class="input-hint">Add clothing, objects or details and use their picture labels in your prompt. <span id="swap-identity-picture-hint">&lt;Picture 2&gt; is reserved for the selected character.</span></p>
               <p id="swap-refs-error" class="error-message" role="alert" hidden></p>
             </section>
           </section>
@@ -374,10 +374,10 @@
           </div>
           <div class="inspector-header">
             <h2 id="inspector-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tune"/></svg>Settings</h2>
-            <nav class="inspector-nav" role="tablist" aria-label="Settings sections" data-panel-only="generation edit i2i character pruna video">
+            <nav class="inspector-nav" role="tablist" aria-label="Settings sections" data-panel-only="generation edit i2i character character-swap pruna video">
               <button type="button" id="inspector-tab-input" role="tab" aria-controls="inspector-panel-input" aria-selected="false" tabindex="-1" data-inspector-target="input" data-panel-only="video" hidden>Input</button>
               <button type="button" id="inspector-tab-settings" role="tab" aria-controls="inspector-panel-settings" aria-selected="true" tabindex="0" data-inspector-target="settings">Settings</button>
-              <button type="button" id="inspector-tab-loras" role="tab" aria-controls="inspector-panel-loras" aria-selected="false" tabindex="-1" data-inspector-target="loras" data-panel-only="generation edit i2i pruna video">LoRAs</button>
+              <button type="button" id="inspector-tab-loras" role="tab" aria-controls="inspector-panel-loras" aria-selected="false" tabindex="-1" data-inspector-target="loras" data-panel-only="generation edit i2i character character-swap pruna video">LoRAs</button>
               <button type="button" id="inspector-tab-enhance" role="tab" aria-controls="inspector-panel-enhance" aria-selected="false" tabindex="-1" data-inspector-target="enhance" data-panel-only="generation edit video" hidden><span>Enhance</span></button>
               <button type="button" id="inspector-tab-mask" role="tab" aria-controls="inspector-panel-mask" aria-selected="false" tabindex="-1" data-inspector-target="mask" data-panel-only="edit" hidden>Mask</button>
               <button type="button" id="inspector-tab-character" role="tab" aria-controls="inspector-panel-character" aria-selected="false" tabindex="-1" data-inspector-target="character" hidden>Character</button>
@@ -885,7 +885,7 @@
                 </section>
               </section>
               <section id="inspector-panel-loras" role="tabpanel" aria-labelledby="inspector-tab-loras" data-inspector-panel="loras" hidden>
-                <section class="form-section lora-section" data-panel-only="generation edit i2i pruna video">
+                <section class="form-section lora-section" data-panel-only="generation edit i2i character character-swap pruna video">
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg><span class="heading-label">LoRAs <span class="count-badge" id="lora-count">0</span></span></h2><button class="text-button" type="button" id="add-lora"><span aria-hidden="true">＋</span> Add</button></div>
                   <div class="lora-presets">
                     <label class="sr-only" for="lora-preset">LoRA preset</label>
@@ -1390,6 +1390,21 @@
                 <div class="swap-photo-grid swap-identity-grid" id="swap-identity-grid" hidden></div>
               </div>
             </section>
+            <fieldset id="swap-identity-mode" class="segment-control swap-identity-mode">
+              <legend>Use identity photos as</legend>
+              <div class="segment-options">
+                <label>
+                  <input type="radio" name="swap-identity-mode" value="mosaic" aria-labelledby="swap-identity-mosaic-label" aria-describedby="swap-identity-mosaic-help" checked>
+                  <span id="swap-identity-mosaic-label">Mosaic</span>
+                  <small class="swap-identity-help" id="swap-identity-mosaic-help" role="tooltip">Combines all identity photos into one reference image.</small>
+                </label>
+                <label>
+                  <input type="radio" name="swap-identity-mode" value="individual" aria-labelledby="swap-identity-individual-label" aria-describedby="swap-identity-individual-help">
+                  <span id="swap-identity-individual-label">Individual</span>
+                  <small class="swap-identity-help" id="swap-identity-individual-help" role="tooltip">Sends each identity photo as a separate reference image.</small>
+                </label>
+              </div>
+            </fieldset>
             <p class="error-message" id="swap-profile-error" role="alert" hidden></p>
           </div>
         </div>

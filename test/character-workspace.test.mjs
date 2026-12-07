@@ -19,7 +19,7 @@ const character = { name: "Outdoor portrait", lora: kreaLoras[0], weight: 0.8, c
 
 test("Photo Remix uses a source latent, selected character and optional prompt", () => {
   assert.throws(() => buildCharacterPrompt(profile({ characterLora: character.lora }), catalog, source), /Select a saved character/);
-  const { prompt: blank } = buildCharacterPrompt(profile(), catalog, source, character);
+  const { prompt: blank } = buildCharacterPrompt(profile({ loras: undefined }), catalog, source, character);
   assert.equal(blank["6"].inputs.text, "");
   assert.equal(blank["55"].inputs.lora_1.lora, character.lora);
   assert.deepEqual(blank["2"].inputs.latent_image, ["encode", 0]);
@@ -41,6 +41,18 @@ test("Photo Remix uses a source latent, selected character and optional prompt",
   for (const weight of [0.39, 1.01]) {
     assert.throws(() => buildCharacterPrompt(profile(), catalog, source, { ...character, weight }), /Character LoRA weight/);
   }
+});
+
+test("Photo Remix applies optional LoRAs after the character's LoRA", () => {
+  const name = "KREA/nested/other.safetensors";
+  const extra = { name, enabled: true, strength: 0.6, strengthClip: 0.45 };
+  const disabled = { name: "uninstalled.safetensors", enabled: false, strength: 1 };
+  const { prompt } = buildCharacterPrompt(profile({ loras: [extra, disabled] }), catalog, source, character);
+  assert.deepEqual(prompt["55"].inputs.lora_1, { on: true, lora: character.lora, strength: character.weight, strengthTwo: null });
+  assert.deepEqual(prompt["55"].inputs.lora_2, { on: true, lora: name, strength: 0.6, strengthTwo: 0.45 });
+  assert.deepEqual(prompt["55"].inputs.lora_3, { on: false, lora: disabled.name, strength: 1, strengthTwo: null });
+  assert.throws(() => buildCharacterPrompt(profile({ loras: [{ ...disabled, enabled: true }] }), catalog, source, character), /not available in ComfyUI/);
+  assert.throws(() => buildCharacterPrompt(profile({ loras: Array(64).fill(extra) }), catalog, source, character), /up to 63 additional LoRAs/);
 });
 
 test("Photo Remix caps oversized sources in both Krea modes", () => {
@@ -65,7 +77,7 @@ test("Photo Remix caps oversized sources in both Krea modes", () => {
 });
 
 test("Photo Remix describes only enabled photo details in either Krea mode", () => {
-  const vision = { models: ["photo-vl"], optionNames: ["ip", "port", "max_tokens"], temperatureSupported: true };
+  const vision = { models: ["photo-vl"], optionNames: ["ip", "port", "max_tokens", "seed", "draft_model"], temperatureSupported: true };
   const visionCatalog = { ...catalog, nodes: [...catalog.nodes, VIDEO_ENHANCE_NODE, "StringConcatenate"] };
   const saved = { ...character, triggerWord: "ff_remix", traits: ["Green eyes", "black hair"] };
   for (const useImageInKrea of [false, true]) {
@@ -80,6 +92,7 @@ test("Photo Remix describes only enabled photo details in either Krea mode", () 
     assert.equal(description.model, "photo-vl");
     assert.equal(description.temperature, CHARACTER_DEFAULTS.lm.temperature);
     assert.equal(description.max_tokens, CHARACTER_DEFAULTS.lm.maxTokens);
+    assert.equal(description.seed, undefined, "Random vision requests use LM Studio's native API");
     assert.match(description.prompt, /Saved character traits: Green eyes, black hair/);
     assert.match(description.system_prompt, /Enabled photo details: pose, gesture, gaze and framing; environment \(location, surroundings, time of day, weather and lighting\)/);
     assert.match(description.system_prompt, /Excluded photo details: clothing and accessories; visible non-identifying appearance/);
@@ -94,6 +107,12 @@ test("Photo Remix describes only enabled photo details in either Krea mode", () 
       assert.deepEqual(graph["19:10"].inputs, { width: 320, height: 480, batch_size: 1 });
       assert.ok(Object.values(graph).every(({ class_type }) => class_type !== "VAEEncode"));
     }
+  }
+  for (const lm of [{ randomSeed: false, seed: 42 }, { draftModel: "draft" }]) {
+    const graph = buildCharacterPrompt(profile({ describeImage: true, lm }), visionCatalog, source, saved, vision).prompt;
+    assert.ok(Number.isSafeInteger(graph.character_describe.inputs.seed));
+    if (lm.draftModel) assert.equal(graph.character_describe.inputs.draft_model, lm.draftModel);
+    else assert.equal(graph.character_describe.inputs.seed, lm.seed);
   }
   const direction = "Move the indoor portrait outdoors to a cafe terrace in bright daylight, keeping the blue jacket.";
   for (const describeBackground of [false, true]) {
@@ -255,7 +274,9 @@ test("Photo Remix requires a saved character and a primary image, preserving the
     assert.equal(mock.jobs.size, 1);
     const textOnly = await generate({ ...textSettings, source: sourceName, prompt: "Evening portrait outside" });
     assert.equal(textOnly.status, 200);
-    const textGraph = mock.jobs.get((await textOnly.json()).id).graph;
+    const textJob = await textOnly.json();
+    assert.equal(textJob.lmSeed, undefined);
+    const textGraph = mock.jobs.get(textJob.id).graph;
     assert.deepEqual(textGraph["2"].inputs.latent_image, ["19:10", 0]);
     assert.equal(textGraph["2"].inputs.denoise, 1);
     assert.deepEqual(textGraph["6"].inputs.text, ["character_prompt", 0]);
@@ -263,6 +284,7 @@ test("Photo Remix requires a saved character and a primary image, preserving the
     assert.equal(textGraph.character_describe.inputs.model, "photo-vl");
     assert.match(textGraph.character_describe.inputs.prompt, /Evening portrait outside/);
     assert.equal(textGraph.character_describe.inputs.port, connection.port);
+    assert.equal(textGraph.character_describe.inputs.seed, undefined);
     assert.equal(textGraph.source.inputs.image, sourceName);
     assert.equal(textGraph.encode, undefined);
     const imageWithTraits = await generate({ ...textSettings, source: sourceName, useImageInKrea: true, denoise: 0.7 });

@@ -379,6 +379,19 @@ h1 .heading-icon { width: 22px; height: 22px; }
 .swap-identity-pick small { margin-top: 3px; color: var(--muted); font-size: 11px; }
 .swap-identity-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .swap-identity-grid .swap-photo img { object-fit: contain; }
+.swap-identity-help {
+  position: absolute; z-index: 2; inset-block-end: calc(100% + 8px); inset-inline-start: 0;
+  visibility: hidden; inline-size: min(216px, calc(200% + 4px)); padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: var(--field-radius); background: var(--raised);
+  box-shadow: var(--key-shadow), 0 8px 20px #0005; color: var(--text); font-size: 12px; line-height: 1.5;
+}
+.swap-identity-help::after { content: ""; position: absolute; inset: 100% 0 auto; height: 8px; }
+.swap-identity-mode label:last-child .swap-identity-help { inset-inline: auto 0; }
+.swap-identity-mode label:has(input:focus-visible) .swap-identity-help { visibility: visible; }
+@media (hover: hover) {
+  .swap-identity-mode .segment-options:has(label:hover) label:not(:hover) .swap-identity-help { visibility: hidden; }
+  .swap-identity-mode label:hover .swap-identity-help { visibility: visible; }
+}
 .character-description-toggle {
   flex-direction: row; align-items: center; justify-content: space-between; gap: 12px;
   min-height: 32px; color: var(--text); font-weight: 550; cursor: pointer;
@@ -943,7 +956,7 @@ h3 { font-size: 12px; font-weight: 500; margin: 0; }
 }
 .queue-status:is([data-state=running], [data-state=saving], [data-state=discarding]) { color: #b8c9dd; }
 .queue-status[data-state=approval] { color: #e8bf9c; }
-.queue-status[data-state=canceling] { color: #e6a3ad; }
+.queue-status:is([data-state=canceling], [data-state=failed], [data-state=missing]) { color: #e6a3ad; }
 .queue-status:not([data-state=queued])::before { background: currentColor; }
 .queue-cancel { justify-self: end; background: none; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px; color: var(--muted); }
 .queue-cancel:hover:not(:disabled) { background: #382824; border-color: #624842; color: #e2b8ac; }
@@ -969,7 +982,7 @@ h3 { font-size: 12px; font-weight: 500; margin: 0; }
 .preview-badge { font-size: 10px; color: var(--accent-hover); border: 1px solid #58452e; border-radius: 4px; padding: 4px 8px; background: var(--accent-surface); }
 .preview-badge[data-status=approval] { animation: review-ready .32s ease-out; }
 @keyframes review-ready { from { background: var(--accent); color: var(--accent-ink); } }
-.preview-badge[data-status=failed] { color: #f0b9b0; background: #352724; border-color: #7d5551; }
+.preview-badge:is([data-status=failed], [data-status=missing]) { color: #f0b9b0; background: #352724; border-color: #7d5551; }
 .preview-badge[data-status=canceled] { color: var(--muted); background: var(--raised); border-color: var(--border); }
 .icon-button { background: none; border: 0; padding: 4px; color: var(--muted); font-size: 24px; line-height: 24px; }
 .icon-button:hover { color: var(--text); }
@@ -1057,7 +1070,7 @@ h3 { font-size: 12px; font-weight: 500; margin: 0; }
 .job-status { font-size: 13px; color: var(--muted); margin: 0; text-align: center; line-height: 1.6; }
 .job-status:empty, .preview-badge:empty, #result-note:empty { display: none; }
 .job-status.saved { color: var(--positive); }
-.job-status.failed { color: #efa6ae; }
+.job-status:is(.failed, .missing) { color: #efa6ae; }
 .job-status.approval { color: var(--accent-hover); }
 .progress-track { height: 3px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .progress-track>div { height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .4s; }
@@ -2420,7 +2433,7 @@ input[type=range]:focus-visible {
 .preview-badge { border-color: var(--border); border-radius: 6px; }
 #preview-badge[data-status="saved"] { color: var(--positive); background: #14231c; border-color: #3d5c4b; }
 #preview-badge[data-status="discarded"] { color: #f4a29d; background: #2d1b20; border-color: #704048; }
-.preview-badge[data-status=failed] { background: #271a1d; border-color: #5a363e; }
+.preview-badge:is([data-status=failed], [data-status=missing]) { background: #271a1d; border-color: #5a363e; }
 .deny-button { background: var(--raised); border-color: var(--border); color: var(--text); }
 .deny-button:hover { background: #2a1c20; border-color: #5a363e; color: #f0b2bb; }
 .send-preview-options { box-shadow: inset 0 1px #ffffff12; }

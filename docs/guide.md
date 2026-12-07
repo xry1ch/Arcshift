@@ -99,7 +99,7 @@ Select a saved Krea 2 LoRA character and add a primary image. Turn on **Image Li
 
 ### Character Swap
 
-Create a character with two to six identity photos and an optional avatar. Arcshift builds one reference mosaic when you save the character. Add a pose image or turn on **Image Library** below the prompt to choose one from the shared gallery. Add up to four optional references for clothing, objects or details. The prompt can also request changes on its own. Arcshift loads the Character Swap LoRA for this workflow. If it is missing, open Character Swap and choose **Set up LoRA** to download it. Image Generation and Image Edit with MiniMax H3 Image only need the shared base models.
+Create a character with two to six identity photos and an optional avatar. In the character editor, **Mosaic** combines the photos into one reference. **Individual** sends each photo separately in gallery order. Arcshift saves the choice with the character. Add a pose image or turn on **Image Library** below the prompt to choose one from the shared gallery. Add up to four optional references for clothing, objects or details. Their picture numbers follow the identity references. The prompt can also request changes on its own. Arcshift loads the Character Swap LoRA for this workflow. If it is missing, open Character Swap and choose **Set up LoRA** to download it. Image Generation and Image Edit with MiniMax H3 Image only need the shared base models.
 
 ## Video Generation
 

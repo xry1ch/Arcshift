@@ -19,10 +19,11 @@ const workflowModels = {
   lora: "H3 I\\minimax_h3_image_character_swap_multiple_by_color_fro_v0.1.safetensors",
 };
 
-test("Character Swap uses the template LoRA, MiniMax H3 and one identity mosaic in the existing image queue", async () => {
+test("Character Swap queues a mosaic or individual identity photos with MiniMax H3 and the template LoRA", async () => {
   const parent = await realpath(tmpdir());
   const temporary = await mkdtemp(join(parent, "studio-character-swap-"));
-  const loras = [];
+  const [detailLora, styleLora] = ["H3 I\\detail.safetensors", "H3 I\\style.safetensors"];
+  const loras = [detailLora, styleLora];
   const { upsampler, ...requiredModels } = workflowModels;
   const textEncoders = [requiredModels.textEncoder];
   const mock = createMockComfy({ pruna: {
@@ -93,11 +94,17 @@ test("Character Swap uses the template LoRA, MiniMax H3 and one identity mosaic 
     assert.equal(bootstrap.defaults.prunaMP, "16");
     assert.equal(bootstrap.defaults.upsamplePrompt, false);
     assert.deepEqual(bootstrap.catalog.characterSwapModels, requiredModels);
+    assert.ok(bootstrap.catalog.loras.includes(workflowModels.lora));
+    assert.ok(bootstrap.catalog.loraChoices.includes(detailLora));
+    assert.ok(!bootstrap.catalog.loraChoices.includes(workflowModels.lora));
+    assert.ok(!bootstrap.catalog.loraChoices.includes(rootLora));
     assert.match(bootstrap.catalog.characterSwapUpsamplerError, /upsampler/i);
     assert.equal(bootstrap.connectionError, null);
     for (const incomplete of [
       { characterProfileId: undefined }, { source: undefined }, { references: Array(5).fill(scene.name) },
-      { source: "../pose.png" }, { prunaMP: "6" },
+      { source: "../pose.png" }, { prunaMP: "6" }, { loras: null }, { identityMode: "unknown" },
+      { loras: Array(64).fill({ name: detailLora, enabled: true, strength: 1 }) },
+      { loras: [{ name: "unknown.safetensors", enabled: true, strength: 1 }] },
     ]) assert.equal((await generate({ ...values, ...incomplete })).status, 400);
     assert.equal((await generate({ ...values, source: "workflow-studio-" + "0".repeat(64) + ".png" })).status, 404);
     assert.equal((await generate({ ...values, identityPhotoIds: [...identityPhotoIds].reverse() })).status, 409);
@@ -191,13 +198,45 @@ test("Character Swap uses the template LoRA, MiniMax H3 and one identity mosaic 
     assert.equal(running.status, "running");
     assert.equal(running.panel, "character-swap");
 
-    const withReference = await generate({ ...values, upsamplePrompt: true, prompt: "Use the jacket in <Picture 3>." });
+    const withReference = await generate({ ...values, upsamplePrompt: true, prompt: "Use the jacket in <Picture 3>.", loras: [
+      { name: rootLora.toUpperCase(), enabled: true, strength: 0.5 },
+      { name: detailLora, enabled: true, strength: 0.75 },
+      { name: styleLora, enabled: false, strength: 1 },
+      { name: styleLora, enabled: true, strength: -0.5 },
+    ] });
     assert.equal(withReference.status, 200);
     const expanded = mock.jobs.get(withReference.data.id).graph;
     assert.deepEqual(expanded.pruna_prompt.inputs["images.image3"], ["pruna_vision_3", 0]);
     assert.deepEqual(expanded.pruna_conditioning.inputs["images.image_3"], ["pruna_image_3", 0]);
     assert.deepEqual(expanded.pruna_image_3.inputs, { image: scene.name });
     assert.match(expanded.pruna_prompt.inputs.prompt, /Use the jacket in <Picture 3>\./);
+    assert.deepEqual(expanded.pruna_lora_1, graph.pruna_lora_1);
+    assert.deepEqual(expanded.pruna_lora_2.inputs, { model: ["pruna_lora_1", 0], lora_name: detailLora, strength_model: 0.75 });
+    assert.equal(expanded.pruna_lora_3, undefined);
+    assert.deepEqual(expanded.pruna_lora_4.inputs, { model: ["pruna_lora_2", 0], lora_name: styleLora, strength_model: -0.5 });
+    assert.deepEqual(expanded.pruna_guider.inputs.model, ["pruna_lora_4", 0]);
+    assert.deepEqual(expanded.pruna_sigmas.inputs.model, ["pruna_lora_4", 0]);
+
+    const updated = await json(libraryPath, { action: "edit", id: existing.id, revision: existing.revision,
+      profile: { name: existing.name, identityMode: "individual" } });
+    assert.equal(updated.status, 200);
+    assert.equal((await generate({ ...values, identityMode: "mosaic" })).status, 409);
+    const uploadsBefore = mock.calls.filter(({ path }) => path === "/upload/image").length;
+    const separate = await generate({ ...values, identityMode: "individual", upsamplePrompt: true });
+    assert.equal(separate.status, 200, JSON.stringify(separate.data));
+    assert.equal(mock.calls.filter(({ path }) => path === "/upload/image").length - uploadsBefore, identity.length);
+    const { graph: separateGraph } = mock.jobs.get(separate.data.id);
+    const photoNames = identity.map((photo) => pngAsset(photo, 1).name);
+    for (const [index, filename] of [pose.name, ...photoNames, scene.name].entries()) {
+      const picture = index + 1;
+      const load = "pruna_image_" + picture;
+      assert.deepEqual(separateGraph[load].inputs, { image: filename });
+      assert.deepEqual(separateGraph.pruna_conditioning.inputs["images.image_" + picture], [load, 0]);
+      assert.deepEqual(separateGraph.pruna_prompt.inputs["images.image" + picture], [`pruna_vision_${picture}`, 0]);
+    }
+    assert.match(separateGraph.pruna_prompt.inputs.prompt, /Use <Picture 2>, <Picture 3> only for the person's identity/);
+    assert.match(separateGraph.pruna_prompt.inputs.prompt, /Use <Picture 4> only for the clothing/);
+    assert.ok(photoNames.every((name, index) => mock.uploads.get(name).equals(identity[index])));
   } finally {
     for (const server of [app, mock.server]) { server.close(); server.closeAllConnections(); }
     for (const socket of mock.sockets) socket.destroy();

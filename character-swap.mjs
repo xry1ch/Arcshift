@@ -2,7 +2,8 @@ import { inputAssetReference } from "./images.mjs";
 import { PRUNA_DEFAULTS, PRUNA_MEGAPIXELS, buildPrunaPrompt } from "./pruna.mjs";
 import { InputError, boolean, choice, file, text } from "./workflow.mjs";
 
-export const CHARACTER_SWAP_DEFAULTS = { characterProfileId: "", prompt: "", gridEnabled: false, prunaMP: "16", upsamplePrompt: false, seed: 0, randomSeed: true };
+export const CHARACTER_SWAP_DEFAULTS = { characterProfileId: "", prompt: "", gridEnabled: false, prunaMP: "16", upsamplePrompt: false, seed: 0, randomSeed: true, loras: [] };
+export const CHARACTER_SWAP_IDENTITY_MODES = ["mosaic", "individual"];
 export const CHARACTER_SWAP_MODELS = {
   model: "minimax_h3_image_pruned_w4a8.safetensors",
   textEncoder: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
@@ -59,9 +60,12 @@ export function characterSwapInput(settings) {
     || identityPhotoIds.some((id) => typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id))) {
     throw new InputError("Select the character again to load its identity photos.");
   }
+  const identityMode = settings.identityMode === undefined ? undefined
+    : choice(settings.identityMode, CHARACTER_SWAP_IDENTITY_MODES, "Identity photo mode");
   return {
     characterProfileId: settings.characterProfileId,
     identityPhotoIds,
+    identityMode,
     source: settings.source,
     references,
     prompt: text(settings.prompt ?? CHARACTER_SWAP_DEFAULTS.prompt, "Prompt").trim(),
@@ -69,32 +73,39 @@ export function characterSwapInput(settings) {
     upsamplePrompt: boolean(settings.upsamplePrompt ?? CHARACTER_SWAP_DEFAULTS.upsamplePrompt, "Expand prompt"),
     seed: settings.seed ?? CHARACTER_SWAP_DEFAULTS.seed,
     randomSeed: settings.randomSeed ?? CHARACTER_SWAP_DEFAULTS.randomSeed,
+    loras: settings.loras,
   };
 }
 
-export function buildCharacterSwapPrompt(settings, catalog, source, identity, references) {
+export function buildCharacterSwapPrompt(settings, catalog, source, identityImages, references) {
   const { lora, ...models } = characterSwapModels(catalog);
+  const { loras = CHARACTER_SWAP_DEFAULTS.loras } = settings;
+  if (!Array.isArray(loras) || loras.length > 63) throw new InputError("Character Swap supports up to 63 extra LoRAs.");
+  const extras = loras.filter((entry) => typeof entry?.name !== "string" || !findCharacterSwapModel(lora, [entry.name]));
   const upsampler = settings.upsamplePrompt ? characterSwapUpsampler(catalog) : "";
-  const extraPictures = references.map((_, index) => `<Picture ${index + 3}>`).join(", ");
+  const identityPictures = identityImages.map((_, index) => `<Picture ${index + 2}>`).join(", ");
+  const subject = identityImages.length === 1 ? `the person shown in ${identityPictures}`
+    : `the same person shown across ${identityPictures}`;
+  const extraPictures = references.map((_, index) => `<Picture ${index + identityImages.length + 2}>`).join(", ");
   const hasChanges = Boolean(settings.prompt || extraPictures);
   const exception = hasChanges ? ", except for the specific changes requested below" : "";
   const originalClothes = hasChanges ? "kept from" : "that are visible in";
   const request = [
-    "Edit <Picture 1>. Change the whole person's identity to match the face, hair and build of the person shown in <Picture 2>.",
+    `Edit <Picture 1>. Change the whole person's identity to match the face, hair and build of ${subject}.`,
     `The replacement person wears the exact complete outfit and accessories from <Picture 1>${exception}.`,
     settings.upsamplePrompt && `Describe the clothes and accessories ${originalClothes} <Picture 1> in concrete visual terms in the final description: name each garment, its colors, coverage, fastenings and layers.`,
-    `Use <Picture 2> only for the person's identity. Preserve the pose, camera framing, lighting and surroundings from <Picture 1>${exception}.`,
+    `Use ${identityPictures} only for the person's identity. Preserve the pose, camera framing, lighting and surroundings from <Picture 1>${exception}.`,
     extraPictures && `Use ${extraPictures} only for the clothing, objects or details they are provided to change. Preserve the rest of the outfit from <Picture 1>.`,
     settings.upsamplePrompt && "Write the final edit instruction as one concise paragraph.",
     settings.prompt && `Apply these requested changes first: ${settings.prompt}`,
   ].filter(Boolean).join(" ");
-  const pictures = [identity, ...references];
+  const pictures = [...identityImages, ...references];
   const built = buildPrunaPrompt({
     ...PRUNA_DEFAULTS, ...models, mode: "edit", prunaMP: settings.prunaMP, sampler: "lcm", refmod: "",
     upsamplePrompt: settings.upsamplePrompt, upsampler,
     source: source.name, references: pictures.map(({ name }) => name), prompt: request,
     seed: settings.seed, randomSeed: settings.randomSeed,
-    loras: [{ name: lora, strength: 1, enabled: true }],
+    loras: [{ name: lora, strength: 1, enabled: true }, ...extras],
   }, catalog, [source, ...pictures], { promptImageSize: 768, promptTokenLimit: 512 });
   built.prompt["69"].inputs.filename_prefix = CHARACTER_SWAP_OUTPUT;
   return built;

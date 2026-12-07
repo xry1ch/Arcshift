@@ -75,10 +75,12 @@ export function buildCharacterPrompt(settings, catalog, source, character, visio
   const needsReduction = outputSize.width !== width || outputSize.height !== height;
   const needsAlignment = size.width !== outputSize.width || size.height !== outputSize.height;
   const resize = needsReduction || (useImage && needsAlignment);
+  const { loras: extraLoras = [] } = settings;
+  if (!Array.isArray(extraLoras) || extraLoras.length > 63) throw new InputError("Photo Remix supports up to 63 additional LoRAs.");
   const loras = [{
     name: file(character.lora, catalog.loras, "Character LoRA"), enabled: true,
     strength: characterWeight(character.weight),
-  }];
+  }, ...extraLoras];
   const built = buildPrompt({
     ...settings, ...size, prompt, loras, lmEnabled: false, denoise: useImage ? settings.denoise : 1,
   }, catalog, { allowEmptyPrompt: true });
@@ -99,6 +101,8 @@ export function buildCharacterPrompt(settings, catalog, source, character, visio
       : `No written direction. Use the enabled photo details. Saved character traits: ${traits.join(", ") || "none"}.`;
     const config = { ...CHARACTER_DEFAULTS.lm, ...settings.lm };
     const options = lmNodeOptions(config);
+    // Let LM Studio randomize so the native API can turn off reasoning when supported.
+    if (config.randomSeed && !options.draft_model.trim()) delete options.seed;
     const inputs = { model, image: [needsReduction ? "resize" : "source", 0], prompt: request, system_prompt: system.join("\n") };
     for (const key of vision.optionNames) if (Object.hasOwn(options, key)) inputs[key] = options[key];
     if (vision.temperatureSupported) inputs.temperature = number(config.temperature, "Vision temperature", 0, 1);

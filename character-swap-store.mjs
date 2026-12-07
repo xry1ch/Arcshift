@@ -4,8 +4,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { characterCoverFields } from "./character-profile-store.mjs";
 import { buildCharacterSwapMosaic } from "./character-swap-mosaic.mjs";
+import { CHARACTER_SWAP_IDENTITY_MODES } from "./character-swap.mjs";
 import { MAX_IMAGE_BYTES, PREPARED_ASSET_PREFIX, pngAsset } from "./images.mjs";
-import { InputError, number } from "./workflow.mjs";
+import { InputError, choice, number } from "./workflow.mjs";
 
 const profileIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const photoIdPattern = /^[a-f0-9]{64}$/;
@@ -59,6 +60,7 @@ function swapCoverFields(data) {
 function profileRevision(profile) {
   const fields = [profile.name, ...profile.images.map(({ id }) => id)];
   if (profile.cover) fields.push(profile.cover, profile.coverSource ?? null, profile.coverCrop ?? null);
+  if (profile.identityMode !== "mosaic") fields.push(profile.identityMode);
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
@@ -116,7 +118,9 @@ export function createCharacterSwapStore(directory = fileURLToPath(new URL("./Us
       if (!Array.isArray(data?.profiles) || Object.keys(data).length !== 1) throw new Error("Invalid Character Swap library.");
       const profiles = data.profiles.map((profile) => {
         if (typeof profile?.id !== "string" || !profileIdPattern.test(profile.id)
-          || Object.keys(profile).some((key) => !["id", "name", "images", ...coverKeys].includes(key))) throw new Error("Invalid Character Swap profile.");
+          || Object.keys(profile).some((key) => !["id", "name", "images", "identityMode", ...coverKeys].includes(key))) throw new Error("Invalid Character Swap profile.");
+        const { identityMode = "mosaic" } = profile;
+        choice(identityMode, CHARACTER_SWAP_IDENTITY_MODES, "Identity photo mode");
         verifyPhotoCount(profile.images);
         const images = profile.images.map((image) => {
           if (typeof image?.id !== "string" || !photoIdPattern.test(image.id)
@@ -124,7 +128,7 @@ export function createCharacterSwapStore(directory = fileURLToPath(new URL("./Us
           return { id: image.id, width: number(image.width, "Photo width", 16, maxSide, true), height: number(image.height, "Photo height", 16, maxSide, true) };
         });
         verifyUniquePhotos(images);
-        return { id: profile.id, name: profileName(profile.name), images, ...swapCoverFields(profile) };
+        return { id: profile.id, name: profileName(profile.name), identityMode, images, ...swapCoverFields(profile) };
       });
       if (new Set(profiles.map(({ id }) => id)).size !== profiles.length
         || new Set(profiles.map(({ name }) => name.toLowerCase())).size !== profiles.length) throw new Error("Duplicate Character Swap profile.");
@@ -188,6 +192,8 @@ export function createCharacterSwapStore(directory = fileURLToPath(new URL("./Us
       if (action === "delete") profiles.splice(index, 1);
       else {
         const name = profileName(profile?.name);
+        const { identityMode = previous?.identityMode ?? "mosaic" } = profile;
+        choice(identityMode, CHARACTER_SWAP_IDENTITY_MODES, "Identity photo mode");
         if (profiles.some((item, position) => position !== index && item.name.toLowerCase() === name.toLowerCase())) {
           throw new InputError("A character with this name already exists.", 409);
         }
@@ -205,7 +211,7 @@ export function createCharacterSwapStore(directory = fileURLToPath(new URL("./Us
         });
         verifyUniquePhotos(images);
         const coverData = previous && !coverKeys.some((key) => Object.hasOwn(profile, key)) ? previous : profile;
-        profiles[index] = { id: previous?.id ?? randomUUID(), name, images, ...swapCoverFields(coverData) };
+        profiles[index] = { id: previous?.id ?? randomUUID(), name, identityMode, images, ...swapCoverFields(coverData) };
       }
 
       const created = [];
@@ -263,15 +269,19 @@ export function createCharacterSwapStore(directory = fileURLToPath(new URL("./Us
     });
   }
 
-  function resolveMosaic(profileId, expectedPhotoIds) {
+  function resolveIdentity(profileId, expectedPhotoIds, expectedMode) {
     return serialize(async () => {
       const profile = await find(profileId);
+      if (expectedMode !== undefined && profile.identityMode !== expectedMode) {
+        throw new InputError("The character's identity photo mode changed. Refresh Arcshift before swapping.", 409);
+      }
       if (expectedPhotoIds && (profile.images.length !== expectedPhotoIds.length || profile.images.some(({ id }, index) => id !== expectedPhotoIds[index]))) {
         throw new InputError("The character’s identity photos changed. Refresh Arcshift before swapping.", 409);
       }
+      if (profile.identityMode === "individual") return { profile, photos: await Promise.all(profile.images.map(readPhoto)) };
       return { profile, mosaic: await prepareMosaic(profile) };
     });
   }
 
-  return { async read() { return response(await readProfiles()); }, update, find, image, resolve: resolveMosaic };
+  return { async read() { return response(await readProfiles()); }, update, find, image, resolve: resolveIdentity };
 }
