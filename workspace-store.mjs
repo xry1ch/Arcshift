@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { MAX_IMAGE_BYTES } from "./images.mjs";
 import { MAX_POST_BYTES } from "./post.mjs";
 import { InputError } from "./workflow.mjs";
+import { MAX_QWEN_EDIT_REFERENCES } from "./qwen-image-edit.mjs";
 import { historySettingsWithoutInputs } from "./saved-images.mjs";
 import { persistedQueueJob } from "./public/workspace-state.js";
 
@@ -22,6 +23,7 @@ const stateLimit = 16 * metadataLimit;
 const draftLimits = {
   source: MAX_IMAGE_BYTES, reference: MAX_IMAGE_BYTES, mask: MAX_IMAGE_BYTES, maskTask: 0,
   prunaReferences: 15 * MAX_IMAGE_BYTES,
+  qwenReferences: MAX_QWEN_EDIT_REFERENCES * MAX_IMAGE_BYTES,
   "character-photos": 2 * MAX_IMAGE_BYTES,
   "character-krea2-source": MAX_IMAGE_BYTES,
   "character-swap-source": MAX_IMAGE_BYTES,

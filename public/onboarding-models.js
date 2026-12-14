@@ -102,8 +102,10 @@ export function nodeInstallMessage(result, packs, restartAvailable) {
 }
 
 function modelPath(file) {
-  return (file.location || file.filename).replaceAll("\\", "/");
+  return (file.installed && file.location || file.filename).replaceAll("\\", "/");
 }
+
+const available = (file) => file.installed || file.location;
 
 export function fileRow(file, setSelected) {
   const row = element("li", "setup-model-file");
@@ -155,17 +157,18 @@ export function updateFileRow(view, file, showPath = false) {
   const failed = downloadFailed(file);
   view.row.toggleAttribute("data-downloading", active);
   view.row.toggleAttribute("data-complete", file.progress === 100 && file.installed);
-  const destination = `models/${file.folder}/${relativePath}`;
+  const destination = relativePath.startsWith("@root/") ? "models/" + relativePath.slice(6) : `models/${file.folder}/${relativePath}`;
   if (view.filename.title !== destination) {
     view.filename.textContent = showPath ? destination : relativePath.split("/").at(-1);
     view.filename.title = destination;
   }
-  let state = file.installed ? (file.simulated ? "Simulated" : "Installed") : "Missing";
+  let state = file.installed ? (file.simulated ? "Simulated" : "Installed") : file.location ? "Compatible" : "Missing";
+  view.status.title = !file.installed && file.location ? "Using " + file.location.replace(/^@root\//, "models/") : "";
   if (failed) state = "Download failed";
   if (active) state = Number.isFinite(file.progress) ? `${Math.floor(file.progress)}%` : "Downloading";
   if (file.downloadStatus === "queued") state = "Queued";
   view.status.textContent = state;
-  view.status.toggleAttribute("data-installed", file.installed);
+  view.status.toggleAttribute("data-installed", !!available(file));
   view.progress.hidden = failed || (!active && !Number.isFinite(file.progress));
   if (Number.isFinite(file.progress)) view.progress.value = file.progress;
   else view.progress.removeAttribute("value");
@@ -214,7 +217,7 @@ export function createImageModelSetup({ api, onAdvance, readSelection, saveSelec
   }
 
   function missingFiles() {
-    return packs.flatMap(({ files }) => files.filter(({ id, installed }) => !installed && selected.has(id)));
+    return packs.flatMap(({ files }) => files.filter((file) => !available(file) && selected.has(file.id)));
   }
 
   function message(text, tone = "") {
@@ -250,7 +253,7 @@ export function createImageModelSetup({ api, onAdvance, readSelection, saveSelec
       const availableFiles = pack.files;
       const selectedFiles = availableFiles.filter(({ id }) => selected.has(id));
       const files = selectedFiles.length ? selectedFiles : availableFiles;
-      const ready = files.filter(({ installed }) => installed).length;
+      const ready = files.filter(available).length;
       const partial = files.length < availableFiles.length;
       const missing = (pack.nodePacks || []).filter(({ installed, required }) => required && !installed);
       const checkFailed = missing.some(({ failedChecks }) => failedChecks?.length);
@@ -440,7 +443,7 @@ export function createImageModelSetup({ api, onAdvance, readSelection, saveSelec
     busy = true;
     controls();
     for (const pack of packs) {
-      if (pack.files.some(({ id, installed }) => selected.has(id) && !installed)) views.get(pack.id).details.open = true;
+      if (pack.files.some((file) => selected.has(file.id) && !available(file))) views.get(pack.id).details.open = true;
     }
     const action = simulated ? "Simulating download" : "Downloading selected files";
     message(`${action} · ${totalSize(files)}`, "working");

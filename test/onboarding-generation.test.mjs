@@ -91,6 +91,7 @@ test("Locate finds compatible models in the configured tree and ignores files be
 
   const release = await setupGenerationModels(undefined, { models: [official.sourceFilename] });
   assert.equal(detection(release, official).location, official.sourceFilename);
+  assert.equal(detection(release, krea).installed, false);
 });
 
 test("Image Edit detects official Klein and shares H3 base files while Character Swap detects its own LoRA", async (t) => {
@@ -117,4 +118,45 @@ test("Image Edit detects official Klein and shares H3 base files while Character
   await putFile(join(directory, "loras", basename(installedLora)));
   const alternative = await setupGenerationModels(directory, {}, false, [CHARACTER_SWAP_PACK]);
   assert.equal(detection(alternative, lora).location, basename(installedLora));
+
+  const h3Model = h3.files.find(({ folder }) => folder === "diffusion_models");
+  const variant = "MiniMax/minimax_h3_image_pruned_bf16.safetensors";
+  const [capable, fixedSwap] = await setupGenerationModels(directory, { models: [variant] }, false, [h3, CHARACTER_SWAP_PACK]);
+  assert.equal(detection([capable], h3Model).location, variant);
+  assert.equal(detection([fixedSwap], h3Model).installed, false);
+});
+
+test("Qwen Image Edit setup reuses compatible checkpoints, encoders and VAEs by loader role", async (t) => {
+  const directory = await temporaryModels(t);
+  const qwen = EDIT_PACKS.find(({ id }) => id === "qwen-image-2.1");
+  const [model, encoder, vae] = qwen.files;
+  await putFile(join(directory, "clip", encoder.filename));
+  await putFile(join(directory, "vae", vae.filename));
+  const incompatible = [
+    "qwen_image_2.1_turbo_int8_convrot.safetensors",
+    "Qwen/studio-checkpoint.safetensors",
+    `Qwen/${vae.filename}`,
+    "Qwen/qwen-image-2.1-step90000-Q5_K_M.gguf",
+  ];
+  for (const name of incompatible) await putFile(join(directory, "diffusion_models", ...name.split("/")));
+
+  const [detected] = await setupGenerationModels(directory, { models: incompatible }, true, [qwen]);
+  assert.deepEqual(detected.files.map(({ location }) => location), [null, encoder.filename, vae.filename]);
+
+  const nested = "Qwen/qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors";
+  const [online] = await setupGenerationModels(directory, { models: [...incompatible, nested.replaceAll("/", "\\")] }, false, [qwen]);
+  assert.deepEqual(online.files.map(({ location }) => location), [nested, encoder.filename, vae.filename]);
+  await putFile(join(directory, "diffusion_models", ...nested.split("/")));
+  const [located] = await setupGenerationModels(directory, {}, true, [qwen]);
+  assert.deepEqual(located.files.map(({ location }) => location), [nested, encoder.filename, vae.filename]);
+
+  const bf16 = "qwen_image_2.1_bf16.safetensors";
+  await putFile(join(directory, "diffusion_models", bf16));
+  const [known] = await setupGenerationModels(directory, { models: [nested] }, false, [qwen]);
+  assert.equal(known.files[0].location, bf16);
+  assert.equal(known.files[0].installed, false);
+
+  const [official] = await setupGenerationModels(directory, { models: [nested, model.filename] }, false, [qwen]);
+  assert.equal(official.files[0].location, model.filename);
+  assert.equal(official.files[0].installed, true);
 });

@@ -5,6 +5,7 @@ const modelForPanel = new Map([
   ["i2i", "krea2"],
   ["character", "krea2"],
   ["edit", "klein"],
+  ["qwen", "qwen-image-2.1"],
   ["pruna", "h3-image"],
   ["character-swap", "h3-image"],
   ["video", "h3-video"],

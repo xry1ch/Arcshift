@@ -90,8 +90,9 @@ export function createSettingsModels({ panel, api, onChange }) {
       : selection.some(downloadFailed) ? "Retry download" : "Download selected";
     for (const pack of state.packs) {
       const { card, meta, rows } = state.views.get(pack.id);
-      const ready = pack.files.filter((file) => file.installed).length;
-      meta.textContent = `${ready} of ${pack.files.length} installed`;
+      const ready = pack.files.filter((file) => file.installed || file.location).length;
+      const alternatives = pack.files.some((file) => !file.installed && file.location);
+      meta.textContent = `${ready} of ${pack.files.length} ${alternatives ? "ready" : "installed"}`;
       card.toggleAttribute("data-ready", ready === pack.files.length);
       for (const file of pack.files) {
         const row = rows.get(file.id);

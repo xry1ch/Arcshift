@@ -1,11 +1,15 @@
 import { findCharacterSwapModel } from "./character-swap.mjs";
-import { CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_PACKS } from "./onboarding-model-sources.mjs";
+import {
+  CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_PACKS, isExactModelFile, matchesModelFile, modelPathKey,
+} from "./onboarding-model-sources.mjs";
 
 const krea = { stage: "models", pack: GENERATION_PACKS.find(({ id }) => id === "krea2") };
 const h3Image = { stage: "models", pack: GENERATION_PACKS.find(({ id }) => id === "h3-image") };
+const qwen = { stage: "edit", pack: EDIT_PACKS.find(({ id }) => id === "qwen-image-2.1") };
 const plans = new Map([
   ["generation", krea], ["i2i", krea], ["character", krea],
   ["edit", { stage: "edit", pack: EDIT_PACKS.find(({ id }) => id === "klein") }],
+  ["qwen", qwen],
   ["pruna", h3Image],
   ["character-swap", { stage: "character-swap", pack: CHARACTER_SWAP_PACK, swap: true }],
   ["video", { stage: "video", pack: VIDEO_PACKS[0] }],
@@ -13,31 +17,31 @@ const plans = new Map([
 
 const catalogFields = { model: "models", textEncoder: "textEncoders", vae: "vaes", audioVae: "audioVaes", lora: "loras" };
 const fileSettings = { diffusion_models: "model", text_encoders: "textEncoder", vae: "vae", loras: "lora" };
-const compatibleNames = {
-  krea2: { textEncoder: /^qwen3vl4b/, vae: /^wan21vae/ },
-  klein: { textEncoder: /^qwen38b/, vae: /^flux2vae/ },
-};
-
-const normalized = (name) => name.replaceAll("\\", "/").toLowerCase();
-const basename = (name) => normalized(name).split("/").at(-1);
-const normalizedStem = (name) => basename(name).replace(/[^a-z0-9]/g, "");
+const modelField = ({ folder, setting }) => setting || fileSettings[folder];
+const basename = (name) => modelPathKey(name).split("/").at(-1);
 
 export function workspaceModelPlan(panel) {
   return plans.get(panel);
 }
 
-function choicesFor(field, files, catalog, { pack, swap }, hints) {
-  const names = catalog[catalogFields[field]] || [];
+export function workspaceModelChoices(panel, field, names, families) {
+  const plan = workspaceModelPlan(panel);
+  return choicesFor(field, plan.pack.files.filter((file) => modelField(file) === field), names, plan, families);
+}
+
+function choicesFor(field, files, names, { pack, swap }, families, hint) {
   if (swap) {
     const installed = findCharacterSwapModel(files[0].filename, names);
     return installed ? [installed] : [];
   }
-  const references = files.flatMap((file) => [file.filename, ...(file.aliases || [])]);
-  const preferred = new Set(references.map(basename));
-  const match = compatibleNames[pack.id]?.[field];
-  const selected = typeof hints[field] === "string" ? normalized(hints[field]) : null;
-  const accepted = match ? names.filter((name) => preferred.has(basename(name)) || match.test(normalizedStem(name)) || normalized(name) === selected) : names;
-  return [...accepted.filter((name) => preferred.has(basename(name))), ...accepted.filter((name) => !preferred.has(basename(name)))];
+  const configured = ["krea2", "klein"].includes(pack.id) && ["textEncoder", "vae"].includes(field) && typeof hint === "string"
+    ? modelPathKey(hint) : null;
+  const accepted = names.filter((name) => modelPathKey(name) === configured || files.some((file) => matchesModelFile(pack.id, file, name, families)));
+  const preferred = new Set(files.map((file) => basename(file.filename)));
+  const aliases = new Set(files.flatMap((file) => (file.aliases || []).map(basename)));
+  const rank = (name) => files.some((file) => isExactModelFile(file, name)) ? 0
+    : preferred.has(basename(name)) ? 1 : aliases.has(basename(name)) ? 2 : 3;
+  return accepted.sort((a, b) => rank(a) - rank(b));
 }
 
 export function workspaceModelStatus(panel, catalog, simulatedPack, hints = {}) {
@@ -49,18 +53,18 @@ export function workspaceModelStatus(panel, catalog, simulatedPack, hints = {}) 
 
   const requirements = new Map();
   for (const file of pack.files) {
-    const field = file.setting || fileSettings[file.folder];
+    const field = modelField(file);
     if (!requirements.has(field)) requirements.set(field, []);
     requirements.get(field).push(file);
   }
-  const installed = new Set(simulatedPack?.files.filter((file) => file.installed).map((file) => file.id));
+  const installed = new Set(simulatedPack?.files.filter((file) => file.installed || file.location).map((file) => file.id));
   const modelChoices = {};
   const fileIds = [];
   for (const [field, files] of requirements) {
     if (simulatedPack) {
       if (!files.some((file) => installed.has(file.id))) fileIds.push(...files.map((file) => file.id));
     } else {
-      const choices = choicesFor(field, files, catalog, plan, hints);
+      const choices = choicesFor(field, files, catalog[catalogFields[field]] || [], plan, catalog.families, hints[field]);
       if (!swap) modelChoices[field] = choices;
       if (!choices.length) fileIds.push(...files.map((file) => file.id));
     }

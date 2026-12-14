@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULTS } from "../workflow.mjs";
 import { EDIT_DEFAULTS } from "../klein.mjs";
+import { QWEN_EDIT_CLASSES, QWEN_EDIT_DEFAULTS } from "../qwen-image-edit.mjs";
+import { QWEN_EDIT_MASK_CLASSES } from "../qwen-edit-mask.mjs";
 import { I2I_DEFAULTS } from "../i2i.mjs";
 import { makePng } from "./png.mjs";
 import { POST_DEFAULTS, POST_CLASSES } from "../post.mjs";
@@ -12,6 +14,12 @@ import { VIDEO_DEFAULTS, VIDEO_CLASSES, VIDEO_ENHANCE_NODE } from "../video.mjs"
 import { STUDIO_REFMODS_DIRECTORY } from "../refmod-library.mjs";
 
 export const CATALOG = {
+  inventory: { root: [], families: {
+    "krea 2/nested/other.safetensors": "krea2",
+    "klein 9b/studio-edit.safetensors": "klein",
+    "h3/10eros_max_8stepturbo_v1.0_hybrid-int8_hq.safetensors": "h3-video",
+    [VIDEO_DEFAULTS.model.replaceAll("\\", "/").toLowerCase()]: "h3-video",
+  } },
   audioVaes: [VIDEO_DEFAULTS.audioVae],
   ditModels: [POST_DEFAULTS.post.ditModel], upscaleVaes: [POST_DEFAULTS.post.vaeModel], devices: ["cuda:0"],
   models: [DEFAULTS.model, I2I_DEFAULTS.model, "KREA 2/nested/other.safetensors", EDIT_DEFAULTS.model, "H3/other.safetensors", "KREA 20/other.safetensors", "Other/KREA 2/other.safetensors"],
@@ -27,6 +35,11 @@ export const CATALOG = {
     "LoadImage", "LoadVideo", ...POST_CLASSES, ...VIDEO_CLASSES, "VAEEncode", "ImageScale", "ArcshiftCharacterPrompt", "ReferenceLatent", "ConditioningZeroOut", "CFGGuider", "Flux2Scheduler", "KSamplerSelect", "SamplerCustomAdvanced", "RandomNoise", "EmptyFlux2LatentImage", "SetLatentNoiseMask", "ImageCrop", "CropMask", "ImageToMask", "ImageCompositeMasked", "CheckpointLoaderSimple", "SAM3_Detect", "MaskToImage", "ArcshiftPreviewImage"],
 };
 CATALOG.models.push(VIDEO_DEFAULTS.model);
+CATALOG.models.push(QWEN_EDIT_DEFAULTS.model);
+CATALOG.textEncoders.push(QWEN_EDIT_DEFAULTS.textEncoder);
+CATALOG.vaes.push(QWEN_EDIT_DEFAULTS.vae);
+CATALOG.schedulers.push(QWEN_EDIT_DEFAULTS.scheduler);
+CATALOG.nodes.push(...QWEN_EDIT_CLASSES, ...QWEN_EDIT_MASK_CLASSES);
 
 export async function createImageLibraryFixture() {
   const temporary = await realpath(tmpdir());
@@ -115,6 +128,7 @@ export function createMockComfy({ pruna, previewPng, videoVisionModels = CATALOG
       const type = form.get("type"); uploadTypes.set(name, type);
       return json({ name: image.name, subfolder, type });
     }
+    if (url.pathname === "/arcshift/models") return json(CATALOG.inventory);
     if (url.pathname.startsWith("/object_info/")) {
       const name = decodeURIComponent(url.pathname.slice(13));
       if (nodeErrors.has(name)) return json({}, nodeErrors.get(name));

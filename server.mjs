@@ -12,6 +12,9 @@ import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildPrompt, DEFAULTS, FINISH_FIELDS, FINISH_PRESETS, InputError, boolean, choice, number } from "./workflow.mjs";
 import { buildEditPrompt, buildMaskPrompt, EDIT_DEFAULTS, EDIT_PRESETS } from "./klein.mjs";
+import {
+  buildQwenImageEditPrompt, MAX_QWEN_EDIT_REFERENCES, QWEN_EDIT_CLASSES, QWEN_EDIT_DEFAULTS, QWEN_EDIT_OPTIONAL_CLASSES, QWEN_EDIT_PRESETS,
+} from "./qwen-image-edit.mjs";
 import { MAX_IMAGE_BYTES, canonicalPreparedName, inputAssetReference, readLimited, pngAsset } from "./images.mjs";
 import { MAX_INPUT_BYTES } from "./public/image-input.js";
 import { stopComfy } from "./shutdown.mjs";
@@ -35,8 +38,8 @@ import { setupGenerationModels, setupHardware, setupLoraDirectories } from "./on
 import { createOnboardingDownloads } from "./onboarding-downloads.mjs";
 import { loraChoices, loraFolders, validateLoraFolders } from "./onboarding-lora-folders.mjs";
 import { storageDirectory, storageDisplayPath, storageFolders, storagePrefix, storageTask, validateStorage } from "./onboarding-storage.mjs";
-import { CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_PACKS, isOfficialKleinModel, isOfficialKreaTurboModel } from "./onboarding-model-sources.mjs";
-import { workspaceModelPlan, workspaceModelStatus } from "./workspace-models.mjs";
+import { CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_PACKS, matchesModelFile, modelPathKey } from "./onboarding-model-sources.mjs";
+import { workspaceModelChoices, workspaceModelPlan, workspaceModelStatus } from "./workspace-models.mjs";
 import { installNodePackages, NODE_PACKAGE_SOURCES } from "./onboarding-node-install.mjs";
 import { modelPackPanel, workspaceNodeClasses, workspaceNodeStatus } from "./workspace-nodes.mjs";
 
@@ -91,9 +94,9 @@ const ASSETS = new Map([
 ]);
 const idPattern = /^[\w-]{1,100}$/;
 const draftPrefix = "/api/workspace/drafts/";
-const panels = ["generation", "edit", "i2i", "character", "character-swap", "pruna", "video", "post"];
+const panels = ["generation", "edit", "qwen", "i2i", "character", "character-swap", "pruna", "video", "post"];
 const queueTitles = {
-  generation: "Image Generation", "h3-generation": "Image Generation", edit: "Image Edit", "h3-edit": "Image Edit",
+  generation: "Image Generation", "h3-generation": "Image Generation", edit: "Image Edit", "h3-edit": "Image Edit", "qwen-edit": "Image Edit",
   i2i: "Image 2 Image", character: "Character", "character-swap": "Character Swap", video: "Video Generation", post: "Post Processing",
 };
 const onboardingPreviewReads = new Set([
@@ -109,7 +112,7 @@ const setupStages = ["hardware", ...modelStages, "loras", "storage", "theme"];
 const themes = ["midnight", "light", "retrowave"];
 const startupWorkspaces = ["generation", "last"];
 const imageProfiles = {
-  generation: DEFAULTS, edit: EDIT_DEFAULTS, pruna: PRUNA_DEFAULTS, i2i: I2I_DEFAULTS,
+  generation: DEFAULTS, edit: EDIT_DEFAULTS, qwen: QWEN_EDIT_DEFAULTS, pruna: PRUNA_DEFAULTS, i2i: I2I_DEFAULTS,
   character: CHARACTER_DEFAULTS, "character-swap": CHARACTER_SWAP_DEFAULTS, post: POST_DEFAULTS,
 };
 const basename = (name) => name.split(/[\\/]/).pop().toLowerCase();
@@ -155,11 +158,11 @@ function setupPreferences(state) {
 }
 
 function withSetupModels(defaults, state, panel, mode) {
-  if (!["generation", "i2i", "character", "edit", "pruna", "video"].includes(panel)) return defaults;
+  if (!["generation", "i2i", "character", "edit", "qwen", "pruna", "video"].includes(panel)) return defaults;
   const saved = setupPreferences(state);
   const selected = panel === "pruna"
     ? (mode === "edit" ? saved["h3-edit"] ?? saved["h3-generation"] : saved["h3-generation"] ?? saved["h3-edit"])
-    : saved[["i2i", "character"].includes(panel) ? "generation" : panel];
+    : saved[["i2i", "character"].includes(panel) ? "generation" : panel === "qwen" ? "qwen-edit" : panel];
   if (!selected) return defaults;
   const modelFields = ["model", "textEncoder", "vae", "audioVae"];
   const models = modelFields.filter((key) => typeof defaults[key] === "string" && typeof selected[key] === "string" && selected[key]);
@@ -313,6 +316,23 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     return (await configuredStoragePaths())?.models;
   }
 
+  async function modelLibrary(info) {
+    const inventory = await comfy("/arcshift/models", undefined, { allowMissing: true }).catch(() => null);
+    const families = inventory?.families ?? {};
+    const root = (inventory?.root ?? []).map((name) => "@root/" + name);
+    const packs = [...GENERATION_PACKS, ...EDIT_PACKS, ...VIDEO_PACKS];
+    function options(loader, input, folder) {
+      const standard = nodeOptions(info[loader], input);
+      const loose = root.filter((name) => packs.some((pack) => pack.files.some((file) =>
+        file.folder === folder && matchesModelFile(pack.id, file, name, families))));
+      return [...standard, ...loose];
+    }
+    return {
+      families, models: options("UNETLoader", "unet_name", "diffusion_models"),
+      textEncoders: options("CLIPLoader", "clip_name", "text_encoders"), vaes: options("VAELoader", "vae_name", "vae"),
+    };
+  }
+
   async function installedModels(stage, locate) {
     const modelPacks = modelCatalogPacks[stage];
     if (previewSamples) {
@@ -335,9 +355,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       comfy("/object_info/LoraLoaderModelOnly").catch(() => ({})),
     ]);
     return setupGenerationModels(models, {
-      models: nodeOptions(unet.UNETLoader, "unet_name"),
-      textEncoders: nodeOptions(clip.CLIPLoader, "clip_name"),
-      vaes: nodeOptions(vae.VAELoader, "vae_name"),
+      ...await modelLibrary({ ...unet, ...clip, ...vae }),
       loras: nodeOptions(lora.LoraLoaderModelOnly, "lora_name"),
     }, locate, modelPacks);
   }
@@ -527,14 +545,16 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
 
   async function catalog(panel = "generation", reportDependencies = false) {
     const workflowClasses = panel === "post" ? POST_CLASSES : panel === "video" ? VIDEO_CLASSES : panel === "pruna" ? PRUNA_CLASSES : panel === "character-swap" ? CHARACTER_SWAP_CLASSES
+      : panel === "qwen" ? [...QWEN_EDIT_CLASSES, ...QWEN_EDIT_OPTIONAL_CLASSES]
       : [...CLASSES, ...(panel === "edit" ? EDIT_CLASSES : panel === "i2i" ? I2I_CLASSES : panel === "character" ? CHARACTER_CLASSES : [])];
     const dependencies = workspaceNodeClasses(panel);
     const required = new Set(workspaceNodeClasses(panel, { requiredOnly: true }));
-    const classes = reportDependencies ? [...new Set([...workflowClasses, ...dependencies])] : workflowClasses;
+    const classes = reportDependencies || panel === "qwen" ? [...new Set([...workflowClasses, ...dependencies])] : workflowClasses;
     const responses = await Promise.all(classes.map(async (name) => {
-      try { return await comfy(`/object_info/${encodeURIComponent(name)}`); }
+      if (panel === "qwen" && name === "LoadImage") return {};
+      try { return await comfy(`/object_info/${encodeURIComponent(name)}`, undefined, { allowMissing: panel === "qwen" }); }
       catch (error) {
-        if (!required.has(name) && dependencies.includes(name)) return {};
+        if (!required.has(name) && (panel === "qwen" || dependencies.includes(name))) return {};
         throw new InputError(`Could not read ComfyUI node "${name}": ${error.message}`, error.status || 502);
       }
     }));
@@ -549,10 +569,16 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     if (panel === "post") {
       return { nodes: [...Object.keys(info), "LoadImage", "LoadVideo"], ditModels: options("SeedVR2LoadDiTModel", "model"), upscaleVaes: options("SeedVR2LoadVAEModel", "model"), devices: options("SeedVR2LoadDiTModel", "device") };
     }
-    const vaes = options("VAELoader", "vae_name");
-    const models = options("UNETLoader", "unet_name");
+    const { models, vaes, textEncoders, families } = await modelLibrary(info);
+    const compatible = (field, names) => workspaceModelChoices(panel, field, names, families);
+    if (panel === "qwen") return {
+      families, nodes: [...Object.keys(info), "LoadImage"],
+      models: compatible("model", models), textEncoders: compatible("textEncoder", textEncoders), vaes: compatible("vae", vaes),
+      loras: options("LoraLoader", "lora_name"),
+      samplers: options("KSampler", "sampler_name"), schedulers: options("KSampler", "scheduler"),
+      maskModels: options("CheckpointLoaderSimple", "ckpt_name").filter((name) => /sam3/i.test(name)),
+    };
     if (panel === "character-swap") {
-      const textEncoders = options("CLIPLoader", "clip_name");
       const current = {
         nodes: [...Object.keys(info), "LoadImage"], models, vaes, textEncoders, upsamplers: textEncoders,
         loras: options("LoraLoaderModelOnly", "lora_name"),
@@ -565,31 +591,29 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }
     const { refmods, refmodVae, refmodNodes = [] } = ["pruna", "video"].includes(panel) ? await refmodCatalog(vaes) : {};
     const h3Nodes = [...Object.keys(info), "LoadImage", ...refmodNodes];
-    const imageCheckpoint = (name) => basename(name).startsWith("minimax_h3_image_");
-    const videoModels = models.filter((name) => /^H3[\\/]|minimax.*h3/i.test(name) && !imageCheckpoint(name));
+    const videoModels = ["pruna", "video"].includes(panel) ? workspaceModelChoices("video", "model", models, families) : [];
     if (panel === "pruna") {
       if (!info.MiniMaxH3ImageConditioning) throw new InputError("MiniMax H3 Image requires ComfyUI 0.45.0 or later with MiniMaxH3ImageConditioning.", 502);
       return {
-        nodes: h3Nodes, refmods, refmodVae,
-        models: [...models.filter(imageCheckpoint), ...videoModels],
+        families, nodes: h3Nodes, refmods, refmodVae,
+        models: [...compatible("model", models).filter((name) => !videoModels.includes(name)), ...videoModels],
         loras: options("LoraLoaderModelOnly", "lora_name").filter((name) => basename(name) !== "p-h3-image_lora_bf16.safetensors"),
-        textEncoders: options("CLIPLoader", "clip_name").filter((name) => basename(name).startsWith("qwen3vl_32b_minimax_h3_")),
-        upsamplers: options("CLIPLoader", "clip_name").filter((name) => basename(name).startsWith("p-h3-image_prompt_upsampler")),
-        vaes: vaes.filter((name) => basename(name).startsWith("minimax_h3_image_vae_")),
+        textEncoders: compatible("textEncoder", textEncoders),
+        upsamplers: textEncoders.filter((name) => basename(name).startsWith("p-h3-image_prompt_upsampler")),
+        vaes: compatible("vae", vaes),
       };
     }
     if (panel === "video") return {
-      nodes: h3Nodes, refmods, refmodVae, models: videoModels,
-      textEncoders: options("CLIPLoader", "clip_name").filter((name) => /minimax.*h3|h3.*minimax/i.test(name)),
-      vaes: vaes.filter((name) => /minimax_h3_video/i.test(name)), audioVaes: vaes.filter((name) => /minimax_h3_audio/i.test(name)),
+      families, nodes: h3Nodes, refmods, refmodVae, models: videoModels,
+      textEncoders: compatible("textEncoder", textEncoders),
+      vaes: compatible("vae", vaes), audioVaes: compatible("audioVae", vaes),
       loras: options("LoraLoader", "lora_name"), samplers: options("KSamplerSelect", "sampler_name"), schedulers: options("BasicScheduler", "scheduler"),
     };
+    const compatibleModels = new Set(compatible("model", models));
     return {
       // Core LoadImage lists input files in INPUT_TYPES; uploads may need to create that folder first.
-      nodes: [...Object.keys(info), ...(panel !== "generation" ? ["LoadImage"] : [])],
-      models: models.filter((name) => panel === "edit"
-        ? /^KLEIN 9b[\\/]/i.test(name) || isOfficialKleinModel(name) : /^KREA 2[\\/]/i.test(name) || isOfficialKreaTurboModel(name)),
-      textEncoders: options("CLIPLoader", "clip_name"), vaes,
+      families, nodes: [...Object.keys(info), ...(panel !== "generation" ? ["LoadImage"] : [])],
+      models: models.filter((name) => compatibleModels.has(name)), textEncoders, vaes,
       loras: options("LoraLoader", "lora_name"), samplers: options("KSampler", "sampler_name"),
       schedulers: panel === "edit" ? ["flux2"] : options("KSampler", "scheduler"),
       maskModels: panel === "edit" ? options("CheckpointLoaderSimple", "ckpt_name").filter((name) => /sam3/i.test(name)) : [],
@@ -701,6 +725,13 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         save.class_type = node;
       }
     }
+    for (const node of Object.values(built.prompt)) {
+      const field = { UNETLoader: "unet_name", CLIPLoader: "clip_name", VAELoader: "vae_name" }[node.class_type];
+      if (field && node.inputs[field]?.startsWith("@root/")) {
+        node.class_type = "ArcshiftRoot" + node.class_type;
+        node.inputs[field] = node.inputs[field].slice(6);
+      }
+    }
     const imageJob = built.prompt["47"]?.class_type === "ArcshiftImageApproval";
     const seeds = {
       seed: built.seed,
@@ -726,7 +757,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         scheduleAutoApprovals();
       }
       if (panel) {
-        const workspaceId = panel === "pruna" ? (settings?.mode === "edit" ? "h3-edit" : "h3-generation") : panel;
+        const workspaceId = panel === "pruna" ? (settings?.mode === "edit" ? "h3-edit" : "h3-generation") : panel === "qwen" ? "qwen-edit" : panel;
         const caption = queueLabel ?? settings?.prompt;
         const label = (preferences?.rememberInputs !== false && typeof caption === "string" && caption.trim().replace(/\s+/g, " ").slice(0, 100))
           || fallbackLabel || queueTitles[workspaceId];
@@ -794,6 +825,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   function imageComparison(graph, images, panel) {
     if (images[0]?.media_type !== "image" || !isImageApproval(graph)) return {};
     const klein = graph.sigmas?.class_type === "Flux2Scheduler" && graph.reference_encode?.class_type === "VAEEncode";
+    const qwen = graph.qwen_conditioning?.class_type === "TextEncodeQwenImage21";
     const h3Conditioning = graph.pruna_conditioning;
     const h3Source = h3Conditioning?.inputs?.["images.image_1"];
     const guide = graph.swap_pose_guide;
@@ -803,7 +835,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     const h3 = (h3Conditioning?.class_type === "MiniMaxH3ImageConditioning" || swap && h3Conditioning?.class_type === "PH3ImageConditioning")
       && Array.isArray(h3Source) && (h3Source[0] === "pruna_image_1" || swapGuide) && h3Source[1] === 0;
     const post = panel ? panel === "post" : graph["69"]?.inputs?.filename_prefix === POST_OUTPUT;
-    const source = klein || post ? graph.source : h3 ? graph.pruna_image_1 : null;
+    const source = klein || qwen || post ? graph.source : h3 ? graph.pruna_image_1 : null;
     const reference = inputAssetReference(source?.inputs?.image);
     return source?.class_type === "LoadImage" && reference
       ? { sourceImage: imageUrl({ ...reference, type: "input" }) } : {};
@@ -1113,7 +1145,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const chosen = new Set(files);
         const packs = chosen.size ? await setupModels(stage, true) : [];
         const chosenPacks = packs.filter((pack) => pack.files.some((file) => chosen.has(file.id)));
-        if (chosenPacks.some((pack) => pack.files.some((file) => !file.installed && chosen.has(file.id)))) {
+        if (chosenPacks.some((pack) => pack.files.some((file) => !file.installed && !file.location && chosen.has(file.id)))) {
           throw new InputError("Locate all selected model files before continuing.", 409);
         }
         const requiredClasses = new Set(chosenPacks.flatMap(({ id }) => workspaceNodeClasses(modelPackPanel[id], { requiredOnly: true })));
@@ -1123,11 +1155,11 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         }
         const defaultFields = { diffusion_models: "model", text_encoders: "textEncoder", vae: "vae" };
         const settingField = (file) => file.setting || defaultFields[file.folder];
-        const workspaces = { krea2: "generation", klein: "edit", "h3-image": stage === "models" ? "h3-generation" : "h3-edit", "h3-video": "video" };
+        const workspaces = { krea2: "generation", klein: "edit", "qwen-image-2.1": "qwen-edit", "h3-image": stage === "models" ? "h3-generation" : "h3-edit", "h3-video": "video" };
         const preferences = {};
         if (!previewSamples) {
           for (const pack of chosenPacks) {
-            const installed = pack.files.filter((file) => file.installed && file.location);
+            const installed = pack.files.filter((file) => file.location);
             const fields = new Set(pack.files.map(settingField).filter(Boolean));
             const entries = [...fields].map((field) => {
               const matching = installed.filter((file) => settingField(file) === field);
@@ -1209,16 +1241,21 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           if (choices !== currentCatalog.loras) currentCatalog.loraChoices = choices;
         }
         const nodeDependencies = currentCatalog ? nodeStatus(panel, new Set(currentCatalog.nodes)) : [];
-        const factory = panel === "edit" ? EDIT_DEFAULTS : panel === "i2i" ? I2I_DEFAULTS : panel === "character" ? CHARACTER_DEFAULTS
-          : panel === "character-swap" ? CHARACTER_SWAP_DEFAULTS : panel === "pruna" ? PRUNA_DEFAULTS : panel === "video" ? VIDEO_DEFAULTS : panel === "post" ? POST_DEFAULTS : DEFAULTS;
+        const factory = panel === "video" ? VIDEO_DEFAULTS : imageProfiles[panel];
         const availableDefaults = panel === "video" && !nodeDependencies.some(({ id, installed }) => id === "comfyui-kjnodes" && installed)
           ? { ...factory, lowVram: false } : factory;
-        const defaults = withSetupModels(availableDefaults, progress, panel, url.searchParams.get("mode"));
+        const defaults = { ...withSetupModels(availableDefaults, progress, panel, url.searchParams.get("mode")) };
         const plan = simulatedDownloads && currentCatalog && workspaceModelPlan(panel);
         const simulatedPack = plan ? (await setupModels(plan.stage)).find(({ id }) => id === plan.pack.id) : undefined;
         const modelStatus = workspaceModelStatus(panel, currentCatalog, simulatedPack, {
           textEncoder: url.searchParams.get("textEncoder"), vae: url.searchParams.get("vae"),
         });
+        if (currentCatalog) delete currentCatalog.families;
+        for (const [field, choices] of Object.entries(modelStatus.modelChoices ?? {})) {
+          if (!choices.length || typeof defaults[field] !== "string") continue;
+          defaults[field] = choices.find((name) => modelPathKey(name) === modelPathKey(defaults[field]))
+            ?? choices.find((name) => basename(name) === basename(defaults[field])) ?? choices[0];
+        }
         if (simulatedPack && panel === "character-swap" && modelStatus.modelSetup === null) {
           // Simulated installs update setup state without adding files to the mock ComfyUI catalog.
           delete currentCatalog.characterSwapError;
@@ -1231,7 +1268,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
             : { name: "Post Processing", fileIds: [] };
           modelStatus.modelSetup.nodePacks = missingNodes;
         }
-        let enhancePresets = panel === "edit" ? EDIT_PRESETS : [];
+        let enhancePresets = panel === "edit" ? EDIT_PRESETS : panel === "qwen" ? QWEN_EDIT_PRESETS : [];
         if (legacyEnhancePresetsFile && ["generation", "video"].includes(panel)) {
           try { enhancePresets = JSON.parse(await readFile(legacyEnhancePresetsFile, "utf8"))[panel] ?? []; }
           catch (error) { if (error.code !== "ENOENT") throw new InputError("Could not read the local Enhance presets.", 500); }
@@ -1379,6 +1416,18 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           return;
         }
         const currentCatalog = await catalog(settings.panel || "generation");
+        if (settings.panel === "qwen") {
+          const names = settings.references ?? [];
+          if (!Array.isArray(names) || names.length > MAX_QWEN_EDIT_REFERENCES) {
+            throw new InputError(`Attach up to ${MAX_QWEN_EDIT_REFERENCES} reference images.`);
+          }
+          const source = await postInput(settings.source, "image");
+          const references = [];
+          for (const name of names) references.push(await postInput(name, "image"));
+          const mask = settings.maskEnabled === true ? await postInput(settings.mask, "image") : null;
+          json(await submit(buildQwenImageEditPrompt(settings, currentCatalog, { source, references, mask }), { ...submitOptions, panel: "qwen" }));
+          return;
+        }
         if (settings.panel === "post") {
           json(await submit(buildPostPrompt(settings, currentCatalog, await postInput(settings.source, settings.post?.mediaType)), { ...submitOptions, panel: "post" }));
           return;
@@ -1470,7 +1519,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         Readable.fromWeb(responseImage.body).on("error", () => response.destroy()).pipe(response);
       } else if (request.method === "POST" && url.pathname === "/api/mask") {
         const settings = await body(request);
-        json(await submit(buildMaskPrompt(settings, await catalog("edit"), await imageAsset(settings.source))));
+        const panel = choice(settings.panel ?? "edit", ["edit", "qwen"], "Mask workspace");
+        json(await submit(buildMaskPrompt(settings, await catalog(panel), await imageAsset(settings.source))));
       } else if (request.method === "GET" && url.pathname.startsWith("/api/jobs/")) {
         json(await status(url.pathname.slice("/api/jobs/".length)));
       } else if (request.method === "POST" && url.pathname === "/api/decision") {

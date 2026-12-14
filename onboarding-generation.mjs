@@ -1,7 +1,7 @@
 import { lstat, opendir, readlink, statfs } from "node:fs/promises";
 import { cpus, totalmem } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { GENERATION_PACKS } from "./onboarding-model-sources.mjs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { GENERATION_PACKS, isExactModelFile, isRecommendedFile, matchesModelFile } from "./onboarding-model-sources.mjs";
 
 const modelFolders = {
   diffusion_models: { directories: ["diffusion_models", "unet"], catalog: "models" },
@@ -9,7 +9,6 @@ const modelFolders = {
   vae: { directories: ["vae"], catalog: "vaes" },
   loras: { directories: ["loras"], catalog: "loras" },
 };
-const normalName = (name) => name.replaceAll("\\", "/").toLowerCase();
 const fileInfo = (path) => lstat(path).catch(() => null);
 const bytes = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const label = (value) => typeof value === "string" && value.trim() ? value.trim() : null;
@@ -73,19 +72,8 @@ function modelPath(name) {
   return parts.some((part) => !part || /[. ]$/.test(part)) ? null : parts.join("/");
 }
 
-function matchesFile(file, candidate) {
-  const path = normalName(candidate);
-  const expected = normalName(file.filename);
-  if (path === expected) return true;
-  if (file.folder === "loras") return basename(path) === basename(expected);
-  const prefix = expected.slice(0, expected.lastIndexOf("/") + 1);
-  // Krea's generation catalog expects its checkpoint in its workflow subfolder.
-  return (!prefix || path.startsWith(prefix)) && [expected, ...(file.aliases || []).map(normalName)]
-    .some((name) => basename(name) === basename(path));
-}
-
-async function exactModelPath(directory, file) {
-  const files = [file.filename, ...(file.aliases || [])].map(modelPath).filter((name) => name && matchesFile(file, name));
+async function exactModelPath(directory, packId, file) {
+  const files = [file.filename, ...(file.aliases || [])].map(modelPath).filter((name) => name && matchesModelFile(packId, file, name));
   for (const name of files) {
     for (const folder of modelFolders[file.folder].directories) {
       const path = join(directory, folder, ...name.split("/"));
@@ -142,10 +130,11 @@ export async function setupGenerationModels(modelsDirectory, catalog, locate = f
   const candidates = Object.fromEntries(Object.entries(modelFolders).map(([folder, { catalog: key }]) =>
     [folder, Array.isArray(catalog?.[key]) ? catalog[key].map(modelPath).filter(Boolean) : []]));
   if (directory && locate) {
-    const files = packs.flatMap((pack) => pack.files);
+    const files = packs.flatMap(({ id, files }) => files.map((file) => ({ packId: id, file })));
     await Promise.all(Object.keys(candidates).map(async (type) => {
-      const required = files.filter((file) => file.folder === type);
-      if (required.length) candidates[type].push(...await nearbyModels(directory, type, (name) => required.some((file) => matchesFile(file, name))));
+      const required = files.filter(({ file }) => file.folder === type);
+      if (required.length) candidates[type].push(...await nearbyModels(directory, type,
+        (name) => required.some(({ packId, file }) => matchesModelFile(packId, file, name, catalog?.families))));
     }));
   }
 
@@ -153,10 +142,11 @@ export async function setupGenerationModels(modelsDirectory, catalog, locate = f
     ...pack,
     files: await Promise.all(pack.files.map(async (file) => {
       const available = candidates[file.folder];
-      const exact = available.find((name) => normalName(name) === normalName(file.filename));
-      const location = exact || available.find((name) => matchesFile(file, name))
-        || (directory && await exactModelPath(directory, file)) || null;
-      return { ...file, installed: Boolean(location), location };
+      const exact = available.find((name) => isExactModelFile(file, name));
+      const local = !exact && directory && await exactModelPath(directory, pack.id, file);
+      const location = exact || available.find((name) => isRecommendedFile(file, name))
+        || local || available.find((name) => matchesModelFile(pack.id, file, name, catalog?.families)) || null;
+      return { ...file, installed: Boolean(location && isRecommendedFile(file, location)), location };
     })),
   })));
 }

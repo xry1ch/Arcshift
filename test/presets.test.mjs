@@ -34,19 +34,20 @@ test("preset updates merge safely and survive a Studio restart", async (t) => {
   };
   const lora = (name, strength) => ({ name, loras: [{ name: "KREA/example.safetensors", enabled: true, strength, strengthClip: null }] });
   const saved = lora("Saved", 1), fresh = lora("Fresh", 0.7), legacy = lora("Legacy", 0.5), edit = lora("Edit", 0.3);
-  const remix = lora("Portrait", 0.8), swap = lora("Portrait", 0.4);
+  const qwen = lora("Qwen", 0.5), remix = lora("Portrait", 0.8), swap = lora("Portrait", 0.4);
   const enhance = { name: "Enhance example", id: "custom:enhance example", text: "Describe lighting." };
   const image = { name: "Editorial", id: "custom:editorial", text: "Describe the light and framing." };
   const renamed = { name: "Editorial portrait", id: "custom:editorial portrait", text: "Describe the subject and framing." };
   const finish = { name: "My portrait", finish: { ...FINISH_PRESETS[0].finish, warmth: 7 } };
 
-  assert.deepEqual(await call(), { generation: [], edit: [], i2i: [], pruna: [], video: [], character: [], "character-remix": [], "character-swap": [], enhance: [], "image-enhance": [], finish: [] });
+  assert.deepEqual(await call(), { generation: [], edit: [], qwen: [], i2i: [], pruna: [], video: [], character: [], "character-remix": [], "character-swap": [], enhance: [], "image-enhance": [], finish: [] });
   await call({ action: "save", scope: "generation", preset: saved });
   const importLegacy = { action: "import", presets: { generation: [lora("saved", 99), legacy] } };
   await Promise.all([
     call(importLegacy),
     call({ action: "save", scope: "generation", preset: fresh }),
     call({ action: "save", scope: "edit", preset: edit }),
+    call({ action: "save", scope: "qwen", preset: qwen }),
     call({ action: "save", scope: "character-remix", preset: remix }),
     call({ action: "save", scope: "character-swap", preset: swap }),
     call({ action: "save", scope: "enhance", preset: enhance }),
@@ -57,6 +58,7 @@ test("preset updates merge safely and survive a Studio restart", async (t) => {
   const updated = await call(importLegacy);
   assert.deepEqual(updated.generation.toSorted((a, b) => a.name.localeCompare(b.name)), [fresh, legacy, saved]);
   assert.deepEqual(updated.edit, [edit]);
+  assert.deepEqual(updated.qwen, [qwen]);
   assert.deepEqual(updated.character, []);
   assert.deepEqual(updated["character-remix"], [remix]);
   assert.deepEqual(updated["character-swap"], [swap]);

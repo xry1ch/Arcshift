@@ -45,7 +45,7 @@ export function captureSavedImage(panel, defaults, submitted, built, seeds, reme
     fixSeed(settings.finish, seeds.finishSeed);
   }
   const seed = panel === "post" && !postSeedUsed ? seeds.finishSeed : seeds.seed;
-  const workspaceId = panel === "pruna" ? (submitted.mode === "edit" ? "h3-edit" : "h3-generation") : panel;
+  const workspaceId = panel === "pruna" ? (submitted.mode === "edit" ? "h3-edit" : "h3-generation") : panel === "qwen" ? "qwen-edit" : panel;
   return { workspaceId, panel, seed: seedWasUsed(seed) ? seed : null,
     settings: rememberInputs ? settings : historySettingsWithoutInputs(settings) };
 }
