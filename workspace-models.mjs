@@ -66,7 +66,8 @@ export function workspaceModelStatus(panel, catalog, simulatedPack, hints = {}) 
     } else {
       const choices = choicesFor(field, files, catalog[catalogFields[field]] || [], plan, catalog.families, hints[field]);
       if (!swap) modelChoices[field] = choices;
-      if (!choices.length) fileIds.push(...files.map((file) => file.id));
+      const referenceOnly = panel === "video" && field === "model" && catalog.refModels?.length && catalog.nodes.includes("MiniMaxH3ReferenceToVideo");
+      if (!choices.length && !referenceOnly) fileIds.push(...files.map((file) => file.id));
     }
   }
 

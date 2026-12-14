@@ -76,6 +76,16 @@ In Character Swap, put the selected character above the optional prompt and the 
 
 Require a pose image and a saved character to run Character Swap. Keep the original pose photo in the draft and cap the working copy at 2048 px on the longest side before upload. Always load the Character Swap LoRA at strength 1. Instruct the model to replace the whole person while preserving the original pose, scene and outfit unless requested otherwise. Append any written direction. Show Canvas, an Expand prompt switch and Seed in Settings. Use four visible megapixel segments for 2, 4, 8 and 16 MP, with 16 MP selected by default and the shared animated indicator. Size the output using the aspect ratio of the pose image. Start with Expand prompt off and use the local prompt upsampler when it is on. In the Swap and Photo Remix editors, place Delete on the left and group Cancel and Save on the right.
 
+Use the Standard and Director segments only in Video Generation, next to MiniMax H3. Keep the same prompt, media, model settings and queue across views. Both views support Image, Text and References. Show the optional ending frame under the first frame and keep reference tags beside the media they identify.
+
+Place the Identity only switch under each reference photo. Give each video reference its own Fast, Balanced, Quality and Native segments and a Use soundtrack switch. Explain the reference size beside these controls and keep the output resolution independent.
+
+Put Templates beside Prompt in both video views and beside What happens next? in Continue video. Scope the list and favorites to the active mode. Preview the text and missing references on hover or keyboard focus. Apply only on selection and keep Undo close to the edited field.
+
+In Director, place timing and take controls below the prompt. Put a horizontal timeline below Preview, with approved clip thumbnails, durations, the selected cut, playback, import and render. Keep advanced transition, context and seed controls in the continuation dialog. Keep Standard as the initial view.
+
+Use the shared three-way selector for Fast, Balanced and Quality under Performance. Show the effective settings and clear the selection for custom values. In Director, keep Dialogue beside the prompt and Finish clip on the selected timeline shot. Use sliders with visible values for time, steps and strength. Offer proportional sizes before custom dimensions. Show generation timings on demand.
+
 ## Shapes
 
 Define workspace panels with a hairline border and a slight inset highlight. Recess text fields into the surrounding surface and give keyboard shortcuts the relief of a small key. Use modest rounding for fields. Center the small monochrome Arcshift mark and the line No result yet in the empty monitor. Use the same composition for every workflow and size. Give it a faint glow and a short entrance fade.

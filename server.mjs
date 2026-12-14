@@ -25,10 +25,10 @@ import { createCharacterProfileStore } from "./character-profile-store.mjs";
 import { buildCharacterSwapPrompt, CHARACTER_SWAP_CLASSES, CHARACTER_SWAP_DEFAULTS, CHARACTER_SWAP_MODELS, CHARACTER_SWAP_OUTPUT, CHARACTER_SWAP_UPSAMPLER_CLASSES, characterSwapInput, characterSwapModels, characterSwapUpsampler } from "./character-swap.mjs";
 import { createCharacterSwapStore } from "./character-swap-store.mjs";
 import { createImageLibrary } from "./image-library.mjs";
-import { buildPostPrompt, POST_DEFAULTS, POST_CLASSES, POST_INPUT, POST_OUTPUT, MAX_POST_BYTES, COLOR_FIELDS, LOW_FIELDS, LOW_PRESETS, postAsset } from "./post.mjs";
+import { buildPostPrompt, POST_DEFAULTS, POST_CLASSES, POST_INPUT, AUDIO_INPUT, POST_OUTPUT, MAX_POST_BYTES, COLOR_FIELDS, LOW_FIELDS, LOW_PRESETS, postAsset } from "./post.mjs";
 import { APP_ID, APP_NAME, APP_REPOSITORY, APP_VERSION, SERVER_VERSION } from "./server-version.mjs";
 import { createGitHubReleaseCheck } from "./github-releases.mjs";
-import { VIDEO_DEFAULTS, VIDEO_CLASSES, VIDEO_CONTINUATION_CLASSES, VIDEO_ENHANCE_NODE, buildVideoPrompt, continuationSource } from "./video.mjs";
+import { VIDEO_DEFAULTS, VIDEO_CLASSES, VIDEO_OPTIONAL_CLASSES, DEROPE_CLASSES, VIDEO_ENHANCE_NODE, buildVideoPrompt, buildVideoImport, buildVideoFinish, buildSequencePrompt, continuationSource, videoReferences, trackVideoTime } from "./video.mjs";
 import { PRUNA_DEFAULTS, PRUNA_CLASSES, buildPrunaPrompt, prunaImages, refmodDraft, buildRefmodPrompt, savedRefmod } from "./pruna.mjs";
 import { REFMOD_NODES, STUDIO_REFMODS_DIRECTORY, checkUserRefmodDirectory, deleteLibraryRefmod, refmodIsEnabled, sameRefmodPath } from "./refmod-library.mjs";
 import { createPresetStore } from "./preset-store.mjs";
@@ -84,6 +84,9 @@ const ASSETS = new Map([
   ["/character-swap.js", ["character-swap.js", "text/javascript; charset=utf-8"]],
   ["/post-media.js", ["post-media.js", "text/javascript; charset=utf-8"]],
   ["/video-media.js", ["video-media.js", "text/javascript; charset=utf-8"]],
+  ["/video-templates.js", ["video-templates.js", "text/javascript; charset=utf-8"]],
+  ["/video-templates.json", ["video-templates.json", "application/json; charset=utf-8"]],
+  ["/video-director.js", ["video-director.js", "text/javascript; charset=utf-8"]],
   ["/pruna-media.js", ["pruna-media.js", "text/javascript; charset=utf-8"]],
   ["/video-size.js", ["video-size.js", "text/javascript; charset=utf-8"]],
   ["/mask-tools.js", ["mask-tools.js", "text/javascript; charset=utf-8"]],
@@ -559,7 +562,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       }
     }));
     const info = Object.assign({}, ...responses);
-    const optionalClasses = panel === "video" ? VIDEO_CONTINUATION_CLASSES
+    const optionalClasses = panel === "video" ? VIDEO_OPTIONAL_CLASSES
       : panel === "character-swap" ? CHARACTER_SWAP_UPSAMPLER_CLASSES : [];
     if (optionalClasses.length) {
       const optional = await Promise.all(optionalClasses.map((name) => comfy(`/object_info/${name}`).catch(() => null)));
@@ -571,12 +574,13 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }
     const { models, vaes, textEncoders, families } = await modelLibrary(info);
     const compatible = (field, names) => workspaceModelChoices(panel, field, names, families);
+    const maskModels = options("CheckpointLoaderSimple", "ckpt_name").filter((name) => /sam3/i.test(name));
     if (panel === "qwen") return {
       families, nodes: [...Object.keys(info), "LoadImage"],
       models: compatible("model", models), textEncoders: compatible("textEncoder", textEncoders), vaes: compatible("vae", vaes),
       loras: options("LoraLoader", "lora_name"),
       samplers: options("KSampler", "sampler_name"), schedulers: options("KSampler", "scheduler"),
-      maskModels: options("CheckpointLoaderSimple", "ckpt_name").filter((name) => /sam3/i.test(name)),
+      maskModels,
     };
     if (panel === "character-swap") {
       const current = {
@@ -604,7 +608,16 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       };
     }
     if (panel === "video") return {
-      families, nodes: h3Nodes, refmods, refmodVae, models: videoModels,
+      families, nodes: [...h3Nodes, "LoadVideo", "LoadAudio"], refmods, refmodVae, models: videoModels,
+      maskModels: info.SAM3_Detect && info.CLIPTextEncode ? maskModels : [],
+      referenceQualities: options("ArcshiftH3VideoReference", "quality"),
+      latentUpscalers: options("LatentUpscaleModelLoader", "model_name").filter((name) => /h3/i.test(name)),
+      rife: !!info.ArcshiftH3RifeTiming && options("RIFE VFI", "ckpt_name").includes("rife49.pth"),
+      deropeSchedulers: DEROPE_CLASSES.every((key) => info[key])
+        ? options("H3InjectSchedule", "scheduler").filter((name) => options("BasicScheduler", "scheduler").includes(name)) : [],
+      refModels: [...models.filter((name) => /ref2va/i.test(basename(name)) && (families?.[modelPathKey(name)] === "h3-video"
+        || /h3/i.test(basename(name)) && !/(lora|vae|upsampler)/i.test(basename(name)))),
+        ...videoModels.filter((name) => !/fl2va/i.test(basename(name)))],
       textEncoders: compatible("textEncoder", textEncoders),
       vaes: compatible("vae", vaes), audioVaes: compatible("audioVae", vaes),
       loras: options("LoraLoader", "lora_name"), samplers: options("KSamplerSelect", "sampler_name"), schedulers: options("BasicScheduler", "scheduler"),
@@ -616,7 +629,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       models: models.filter((name) => compatibleModels.has(name)), textEncoders, vaes,
       loras: options("LoraLoader", "lora_name"), samplers: options("KSampler", "sampler_name"),
       schedulers: panel === "edit" ? ["flux2"] : options("KSampler", "scheduler"),
-      maskModels: panel === "edit" ? options("CheckpointLoaderSimple", "ckpt_name").filter((name) => /sam3/i.test(name)) : [],
+      maskModels: panel === "edit" ? maskModels : [],
       visionModels: panel === "i2i" ? options("ArcshiftCharacterPrompt", "model") : [],
     };
   }
@@ -664,7 +677,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   }
 
   async function postInput(name, kind, type = "input") {
-    const reference = inputAssetReference(name, POST_INPUT);
+    const reference = inputAssetReference(name, kind === "audio" ? AUDIO_INPUT : POST_INPUT);
     if (!reference || (reference.subfolder && (type !== "input" || !(await allowedInputFolder(reference.subfolder))))) throw new InputError("Attach a source file first.");
     const response = await fetch(new URL(`/view?${new URLSearchParams({ ...reference, type })}`, upstream), { signal: AbortSignal.timeout(60_000) });
     if (!response.ok) throw new InputError("This source is unavailable. Attach it again.", 404);
@@ -717,7 +730,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       const storage = preferences?.storage?.tabs?.[task];
       await validateStorageDestination("output", storage?.outputFolder);
       save.inputs.filename_prefix = storagePrefix(save.inputs.filename_prefix, storage);
-      if (preferences?.saveOutputMetadata === false) {
+      if (save.class_type === "ArcshiftH3RenderSequence") save.inputs.metadata = preferences?.saveOutputMetadata !== false;
+      else if (preferences?.saveOutputMetadata === false) {
         const node = save.class_type === "SaveVideo" ? "ArcshiftSaveVideoWithoutMetadata" : "ArcshiftSaveImageWithoutMetadata";
         if (!(await comfy(`/object_info/${node}`))[node]) {
           throw new InputError("Restart ComfyUI through the Arcshift launcher to enable saving without metadata.", 409);
@@ -789,9 +803,10 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       if (!data?.prompt_id) return;
       const state = progress.get(data.prompt_id) ?? {};
       const timestamp = Number.isFinite(data.timestamp) ? data.timestamp : Date.now();
+      trackVideoTime(state, type, data, timestamp);
       if (type === "execution_start") { state.generationStarted = timestamp; delete state.generationFinished; }
       // All panels enter manual review at node 47; approval and saving are not generation time.
-      if ((type === "executing" && String(data.node) === "47") || ["execution_error", "execution_interrupted"].includes(type)) state.generationFinished ??= timestamp;
+      if ((type === "executing" && String(data.node) === "47") || ["execution_error", "execution_interrupted", "execution_success"].includes(type)) state.generationFinished ??= timestamp;
       if (type === "executing") { state.node = data.node; state.step = null; state.steps = null; }
       if (type === "progress") { state.step = data.value; state.steps = data.max; }
       if (type === "execution_error") state.error = data.exception_message;
@@ -854,6 +869,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     const timing = {
       generationStarted: progress.get(id)?.generationStarted ?? record?.status?.messages?.find(([type]) => type === "execution_start")?.[1]?.timestamp,
       generationFinished: progress.get(id)?.generationFinished,
+      ...(panel === "video" && { phases: progress.get(id)?.phases }),
     };
     const path = approvalPaths.get(running?.[2]?.["47"]?.class_type);
     let pending;
@@ -878,6 +894,9 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       const masks = record.outputs?.mask_preview?.images;
       if (record.status?.status_str === "success" && masks?.length) return { status: "mask-ready", images: masks.map((image) => ({ ...image, url: imageUrl(image) })) };
       const output = record.outputs?.["69"];
+      if (record.status?.status_str === "success" && record.prompt?.[2]?.["69"]?.class_type === "ArcshiftH3DialoguePreview" && output?.audio?.length) {
+        return { status: "saved", ...timing, images: [{ ...mediaResult(output.audio[0]), media_type: "audio" }] };
+      }
       const images = (output?.images ?? []).map(mediaResult);
       if (record.status?.status_str === "success" && images.length) {
         const savedAt = record.status.messages?.find(([type]) => type === "execution_success")?.[1]?.timestamp;
@@ -893,8 +912,17 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
             console.warn(error.message);
           }
         }
+        const source = continuationSource(record);
+        let clip;
+        if (source) {
+          try {
+            clip = await workspaceStore.archiveClip({ id, source, image: images[0], frames: source.frames - source.trim,
+              available: source.frames, seed: record.prompt[2].h3_noise?.inputs.noise_seed, phases: timing.phases,
+              width: source.profile.width, height: source.profile.height });
+          } catch (error) { console.warn("Could not save this clip to the timeline.", error.message); }
+        }
         return { status: "saved", ...timing, ...swap, images, ...imageComparison(record.prompt?.[2], images, panel),
-          ...(continuationSource(record) && { canContinueVideo: true }),
+          ...(source && { canContinueVideo: true, clip }),
           ...(savedImage && { savedImage }), ...(savedImageUnavailable && { savedImageUnavailable }) };
       }
       const messages = record.status?.messages ?? [];
@@ -904,7 +932,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }
     if (running) {
       void connect().catch(() => {});
-      return { status: "running", ...progress.get(id), ...swap };
+      const { phase, phaseStart, phases, ...current } = progress.get(id) ?? {};
+      return { status: "running", ...current, ...swap };
     }
     if (position >= 0) return { status: "queued", position: position + 1, ...swap };
     return { status: "missing" };
@@ -1245,6 +1274,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const availableDefaults = panel === "video" && !nodeDependencies.some(({ id, installed }) => id === "comfyui-kjnodes" && installed)
           ? { ...factory, lowVram: false } : factory;
         const defaults = { ...withSetupModels(availableDefaults, progress, panel, url.searchParams.get("mode")) };
+        if (panel === "video" && !currentCatalog?.models.length && currentCatalog?.refModels.length) defaults.mode = "ref2va";
         const plan = simulatedDownloads && currentCatalog && workspaceModelPlan(panel);
         const simulatedPack = plan ? (await setupModels(plan.stage)).find(({ id }) => id === plan.pack.id) : undefined;
         const modelStatus = workspaceModelStatus(panel, currentCatalog, simulatedPack, {
@@ -1292,13 +1322,37 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const connection = { host: url.searchParams.get("host") ?? host, port: Number(url.searchParams.get("port") ?? port) };
         const { node, ...options } = await videoEnhanceOptions({ connection, discover: true });
         json(options);
+      } else if (request.method === "POST" && url.pathname === "/api/video/import") {
+        const { source, end, frames, settings } = await body(request);
+        const asset = await postInput(source, "video");
+        const graph = buildVideoImport(settings, await catalog("video"), asset, end, frames);
+        json(await submit(graph, { clientResponse: response, panel: "video", fallbackLabel: "Import clip" }));
+      } else if (request.method === "POST" && url.pathname === "/api/video/sequence") {
+        const { id } = await body(request);
+        if (typeof id !== "string" || !idPattern.test(id)) throw new InputError("Choose a sequence.");
+        const sources = await workspaceStore.videoSequence(id);
+        json(await submit(buildSequencePrompt(sources, await catalog("video")), {
+          clientResponse: response, panel: "video", fallbackLabel: `Render sequence · ${sources.length} clips`,
+        }));
+      } else if (request.method === "POST" && url.pathname === "/api/video/finish") {
+        const { id, ...options } = await body(request);
+        if (typeof id !== "string" || !idPattern.test(id)) throw new InputError("Select an approved clip.");
+        const take = await workspaceStore.videoSource(id);
+        if (!take) throw new InputError("Select an approved clip on the timeline.", 404);
+        const finish = async () => submit(buildVideoFinish(take, options, await catalog("video")), {
+          clientResponse: response, panel: "video", fallbackLabel: "Finish clip",
+        });
+        json(await (take.profile.refmod && options.method !== "rife" ? withRefmod(take.profile.refmod, finish) : finish()));
       } else if (request.method === "POST" && url.pathname === "/api/video/continue") {
-        const { id, prompt, duration, queueLabel } = await body(request);
+        const { id, prompt, duration, queueLabel, contextFrames = 39, transition, seed,
+          unloadTextEncoder = VIDEO_DEFAULTS.unloadTextEncoder, unloadH3 = VIDEO_DEFAULTS.unloadH3 } = await body(request);
         if (typeof id !== "string" || !idPattern.test(id)) throw new InputError("Select an approved video to continue.");
-        const source = continuationSource((await comfy(`/history/${id}`))[id]);
+        const source = await workspaceStore.videoSource(id) ?? continuationSource((await comfy(`/history/${id}`))[id]);
         if (!source) throw new InputError("This video's continuation state is unavailable. Generate and approve a new video with at least 39 frames.", 404);
-        const settings = { ...VIDEO_DEFAULTS, ...source.profile, mode: "t2va", enhanceTextEnabled: false, prompt, duration, randomSeed: true };
-        const generate = async () => submit(buildVideoPrompt(settings, await catalog("video"), null, null, source.checkpoint), {
+        if (contextFrames > source.frames) throw new InputError("Select a shorter context for this clip.");
+        const settings = { ...VIDEO_DEFAULTS, ...source.profile, mode: source.profile.references ? "ref2va" : "t2va",
+          enhanceTextEnabled: false, enhanceRefEnabled: false, prompt, duration, randomSeed: seed == null, seed, unloadTextEncoder, unloadH3 };
+        const generate = async () => submit(buildVideoPrompt(settings, await catalog("video"), null, null, source.checkpoint, { contextFrames, transition }), {
           clientResponse: response, panel: "video", settings, queueLabel, fallbackLabel: "Continue video",
         });
         json(await (typeof settings.refmod === "string" && settings.refmod ? withRefmod(settings.refmod, generate) : generate()));
@@ -1386,12 +1440,18 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
               const asset = settings.mode === "i2va"
                 ? await postInput(settings.source, "image", choice(settings.sourceType ?? "input", ["input", "temp"], "First-frame storage"))
                 : null;
+              const lastFrame = asset && settings.lastFrame
+                ? await postInput(settings.lastFrame, "image", choice(settings.lastFrameType ?? "input", ["input", "temp"], "Last-frame storage")) : null;
+              if (settings.mode === "ref2va") {
+                settings.references = videoReferences(settings.references);
+                for (const { name, kind } of settings.references) await postInput(name, kind);
+              }
               let enhanceReference;
-              if ((settings.mode === "t2va" ? settings.enhanceTextEnabled : settings.enhanceEnabled) === true) {
+              if ((settings.mode === "ref2va" ? settings.enhanceRefEnabled : settings.mode === "t2va" ? settings.enhanceTextEnabled : settings.enhanceEnabled) === true) {
                 const t2va = settings.mode === "t2va";
                 const withReference = t2va && settings.enhanceReference != null;
                 const { node, models, temperatureSupported, connectionOptionsSupported } = await videoEnhanceOptions({
-                  connection: settings.lm, withoutFirstFrame: t2va || settings.enhanceUseFirstFrame === false, withReference,
+                  connection: settings.lm, withoutFirstFrame: settings.mode !== "i2va" || settings.enhanceUseFirstFrame === false, withReference,
                 });
                 if (!models.length) throw new InputError("Start the LM Studio Local Server and make a vision model available.");
                 currentCatalog.videoVisionModels = models;
@@ -1405,7 +1465,9 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
                   enhanceReference = await postInput(name, "image", "temp");
                 }
               }
-              return submit(buildVideoPrompt(settings, currentCatalog, asset, enhanceReference), { clientResponse: response, panel: "video", settings });
+              const dialogue = settings.dialoguePreview === true;
+              return submit(buildVideoPrompt(settings, currentCatalog, asset, enhanceReference, "", { lastFrame, dialogue }),
+                { clientResponse: response, panel: "video", settings, ...(dialogue && { fallbackLabel: "Voice preview" }) });
             }
             const images = [];
             for (const name of prunaImages(settings)) images.push(await postInput(name, "image"));
@@ -1486,12 +1548,13 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const kind = url.searchParams.get("kind");
         const panel = url.searchParams.get("panel");
         const video = panel === "video";
-        if (!["image", "video"].includes(kind)) throw new InputError("Select an image or video input.");
-        if (video && kind !== "image") throw new InputError("Upload a first-frame image.");
+        const reference = video && url.searchParams.get("purpose") === "reference";
+        if (!["image", "video"].includes(kind) && !(reference && kind === "audio")) throw new InputError("Select an image or video input.");
+        if (video && !reference && kind !== "image") throw new InputError("Upload a first-frame image.");
         if (kind === "image" && request.headers["content-type"] !== "image/png") throw new InputError("Upload a PNG image.", 415);
         const enhance = video && url.searchParams.get("purpose") === "enhance";
         const folder = enhance ? "" : await uploadFolder(panel);
-        const type = video && !folder ? "temp" : "input";
+        const type = video && !folder && !reference ? "temp" : "input";
         const limit = kind === "video" ? MAX_POST_BYTES : MAX_IMAGE_BYTES;
         if (Number(request.headers["content-length"]) > limit) throw new InputError("Source file is too large.", 413);
         const bytes = await readLimited(request, limit), asset = postAsset(bytes, kind, request.headers["content-type"]);

@@ -3,6 +3,8 @@ import { createCompletionSound } from "./completion-sound.js";
 import { createI2iMedia } from "./i2i-media.js";
 import { createPostMedia } from "./post-media.js";
 import { createVideoMedia } from "./video-media.js";
+import { setupVideoTemplates } from "./video-templates.js";
+import { createVideoDirector } from "./video-director.js";
 import { createPrunaMedia } from "./pruna-media.js";
 import { createCharacterMedia } from "./character-media.js";
 import { PHOTO_REMIX_MEGAPIXELS } from "./character-size.js";
@@ -118,7 +120,7 @@ let characterMedia;
 let characterProfiles;
 let swapMedia, swapProfiles, swapReferences;
 let postMedia;
-let videoMedia;
+let videoMedia, videoTemplates;
 let prunaMedia, qwenMedia;
 let refmodMedia, creatingRefmod = false;
 const queueFailures = new Set(["failed", "missing"]);
@@ -162,7 +164,7 @@ let sendingPreview = false;
 let lastContinuableVideo = read("lastContinuableVideo", "video");
 let animatingJob;
 let videoModelDiscovery, imageModelDiscovery, characterModelDiscovery;
-const videoEnhanceSetting = (values) => values.mode === "t2va" ? "enhanceTextEnabled" : "enhanceEnabled";
+const videoEnhanceSetting = (values) => values.mode === "ref2va" ? "enhanceRefEnabled" : values.mode === "t2va" ? "enhanceTextEnabled" : "enhanceEnabled";
 const isTemperatureNumber = (element) => element.type === "number" && ["lm.temperature", "enhanceTemperature"].includes(element.dataset.setting);
 let pollTimer;
 let queueSaveTimer;
@@ -1057,6 +1059,7 @@ function renderForm() {
   const post = panel === "post";
   const video = panel === "video";
   const pruna = panel === "pruna";
+  videoDirector.activate(video);
   if (video || isImageEnhanceWorkspace()) {
     $(video ? "#video-enhance-body" : "#lm-body").append($("#enhance-connection"));
     const temperature = $(video ? "#video-enhance-temperature" : "#lm-temperature");
@@ -1219,6 +1222,7 @@ function syncRefmodControls() {
 }
 
 function syncControls() {
+  videoTemplates?.sync();
   const enhanceTab = $("#inspector-tab-enhance");
   const enhancementEnabled = panel === "video" ? settings[videoEnhanceSetting(settings)] === true
     : isImageEnhanceWorkspace() && settings.lmEnabled === true;
@@ -1268,7 +1272,7 @@ function syncControls() {
     toggle.checked = enhance;
     $("#video-enhance-body").hidden = !enhance;
     $("#video-enhance-first-frame").hidden = !i2va;
-    $("#video-enhance-reference").hidden = i2va;
+    $("#video-enhance-reference").hidden = settings.mode !== "t2va";
     $("#video-enhance-first-frame input").disabled = !i2va || !enhance;
     $("#video-enhance-preset").disabled = $("#video-enhance-model").disabled = !enhance;
     const { loading, error: modelError, models = [], temperatureSupported } = currentVideoModelDiscovery() || {};
@@ -1398,6 +1402,7 @@ function syncButtons() {
   const action = openingImage ? "Opening image…"
     : starting ? (isMaskWorkspace() && editMedia?.isBusy() ? "Creating mask…" : "Adding…")
     : queued ? "Added to queue"
+    : panel === "video" && videoDirector.takes() > 1 ? `Queue ${videoDirector.takes()} takes`
     : jobs.some((entry) => !terminal.has(entry.state.status)) ? "Add to queue"
     : panel === "video" ? "Generate video"
     : panel === "post" ? `Process ${settings?.post.mediaType || "image"}`
@@ -2107,6 +2112,9 @@ function buildFinishControls() {
 }
 
 function clearPreviewVideo() {
+  const audio = $("#preview-audio");
+  if (audio.hasAttribute("src")) { audio.pause(); audio.removeAttribute("src"); audio.load(); }
+  $("#dialogue-preview").hidden = true;
   const player = $("#preview-video");
   player.pause();
   if (player.hasAttribute("src")) { player.removeAttribute("src"); player.load(); }
@@ -2118,13 +2126,17 @@ function showImage(url, mediaType = "image") {
   previewUrl = url;
   showPreviewMediaInfo();
   const video = mediaType === "video";
-  if (video) {
+  if (mediaType === "audio") {
+    clearPreviewVideo();
+    $("#dialogue-preview").hidden = false;
+    $("#preview-audio").src = $("#download-dialogue").href = url;
+  } else if (video) {
     const player = $("#preview-video");
     player.pause(); player.hidden = false; player.src = url; player.load();
   } else {
     clearPreviewVideo(); $("#preview-image").src = url;
   }
-  $("#preview-image").hidden = video;
+  $("#preview-image").hidden = video || mediaType === "audio";
   $("#empty-preview").hidden = true;
 }
 
@@ -2271,6 +2283,7 @@ function setPreviewStatus(message) {
 }
 
 function updateStatus(state) {
+  videoDirector.highlight(job?.id, state);
   jobState = state.status;
   if (job && state.sourceImage) job.sourceImage = state.sourceImage;
   const stageLabels = {
@@ -2283,18 +2296,27 @@ function updateStatus(state) {
     scaled_video: "Reassembling video", colors: "Adjusting image", processed: "Processing media",
     h3_model: "Loading MiniMax H3", h3_clip: "Loading text encoder", h3_vae: "Loading video VAE", h3_audio_vae: "Loading audio VAE", h3_enhance: "Enhancing prompt…", h3_conditioning: "Preparing H3 prompt and first frame", h3_refmod_apply: "Applying visual RefMod", h3_sample: "Generating video and audio", h3_decode: "Decoding video", h3_audio: "Decoding audio", h3_loras: "Applying H3 LoRAs",
     h3_load_state: "Loading previous video and audio latents", h3_continue: "Preparing H3 continuation", h3_trim: "Removing repeated frames", h3_save_state: "Saving continuation state",
+    h3_upscale_loader: "Loading H3 latent upscaler", h3_upscale: "Upscaling video latents",
+    h3_encoder_headroom: "Preparing Qwen memory", h3_unload_encoder: "Unloading H3 text encoder",
+    h3_identity_sam: "Loading SAM3", h3_identity_text: "Preparing person detection",
+    h3_unload_model: "Unloading H3 before decoding",
+    h3_derope_map: "Analyzing motion", h3_derope_stretch: "Expanding fast motion", h3_derope_recover: "Restoring clip timing",
+    h3_rife: "Interpolating frames", h3_rife_timing: "Aligning playback", h3_take_timing: "Reading clip timing",
     pruna_model: "Loading image model", pruna_clip: "Loading text encoder", pruna_vae: "Loading image VAE", pruna_prompt: "Expanding prompt", pruna_conditioning: "Preparing image conditioning", pruna_refmod_image: "Reconstructing RefMod reference", pruna_refmod_apply: "Applying visual RefMod", pruna_sample: "Generating image", pruna_decode: "Decoding image",
     refmod_vae: "Loading H3 video VAE", refmod_extract: "Encoding photos", refmod_save: "Saving RefMod",
     source: "Loading source image", reference: "Loading reference image", reference_encode: "Encoding source image", reference_2_encode: "Encoding reference image", crop: "Preparing edit area", composite: "Blending edit area",
   };
   const identityStage = /^swap_identity_/.test(state.node ?? "") ? "Preparing character references" : "";
+  const referenceStage = /^h3_ref_image_\d+_detect$/.test(state.node) ? "Isolating the person with SAM3"
+    : /^h3_ref_video_/.test(state.node) ? "Preparing video reference" : "";
+  const voice = state.images?.[0]?.media_type === "audio";
   const labels = {
     idle: "",
     queued: state.position > 0 ? `Queued · position ${state.position}` : "Queued",
     running: state.steps ? `${job?.refmodCreation || identityStage ? "Encoding photos" : "Generating"} · ${state.step} of ${state.steps} steps`
-      : identityStage || stageLabels[state.node] || (job?.refmodCreation ? "Preparing RefMod…" : "Preparing image…"),
+      : identityStage || referenceStage || stageLabels[state.node] || (job?.refmodCreation ? "Preparing RefMod…" : "Preparing image…"),
     approval: "Awaiting approval",
-    saved: state.refmod ? "RefMod saved" : "Saved",
+    saved: voice ? "Voice preview ready" : state.refmod ? "RefMod saved" : "Saved",
     discarded: "Discarded",
     canceled: "Canceled",
     failed: state.error || "Could not complete the image.",
@@ -2319,7 +2341,7 @@ function updateStatus(state) {
   const badge = $("#preview-badge");
   const badgeLabel = {
     queued: "QUEUED", running: "GENERATING", approval: "AWAITING APPROVAL", saving: "SAVING", discarding: "DISCARDING",
-    saved: "SAVED", discarded: "DISCARDED", canceled: "CANCELED", canceling: "CANCELING", failed: "ERROR", missing: "ERROR",
+    saved: voice ? "PREVIEW" : "SAVED", discarded: "DISCARDED", canceled: "CANCELED", canceling: "CANCELING", failed: "ERROR", missing: "ERROR",
   }[display] || "";
   if (badge.dataset.status !== display) badge.dataset.status = display;
   if (badge.textContent !== badgeLabel) badge.textContent = badgeLabel;
@@ -2356,6 +2378,7 @@ async function poll() {
       for (const key of ["generationStarted", "generationFinished"]) if (Number.isFinite(state[key])) entry[key] ??= state[key];
       entry.state = state;
       if (state.canContinueVideo) {
+        if (state.clip) videoDirector.approve(state.clip);
         lastContinuableVideo = { id: entry.id, filename: state.images[0].filename };
         store("lastContinuableVideo", lastContinuableVideo, "video");
       }
@@ -2447,6 +2470,7 @@ async function generate(event) {
   try {
     const origin = workspace, profile = settings, submittedPost = profile.post;
     const values = structuredClone(profile);
+    const takes = origin.panel === "video" ? videoDirector.takes() : 1;
     values.panel = origin.panel;
     if (autoApprovalSupported && canAutoApprove(origin.task, profile) && read(AUTO_APPROVE_KEY) === true) values.autoApprove = true;
     if (values.panel === "edit") Object.assign(values, await editMedia.prepare(values));
@@ -2476,9 +2500,18 @@ async function generate(event) {
         : values.prompt.trim() || values.sourceLabel || values.gridImage?.split("/").pop() || (values.panel === "character-swap" ? "Character Swap" : queueWorkflows[origin.task][0]);
       values.queueLabel = label.replace(/\s+/g, " ").slice(0, 100);
     }
-    const result = await api("/api/generate", values, values.panel === "character-swap" ? 180_000 : undefined);
-    rememberSubmittedSeeds(origin, profile, submittedPost, values, result);
-    queueJob(result);
+    const label = values.queueLabel || "Video";
+    let baseSeed;
+    for (let i = 0; i < takes; i++) {
+      if (takes > 1) values.queueLabel = `Take ${i + 1}/${takes} · ${label}`;
+      if (i) { values.randomSeed = false; values.seed = baseSeed + i * 1000; }
+      const result = await api("/api/generate", values, values.panel === "character-swap" ? 180_000 : undefined);
+      if (!i) {
+        baseSeed = result.seed;
+        rememberSubmittedSeeds(origin, profile, submittedPost, values, result);
+      }
+      queueJob(result);
+    }
     if (origin === workspace && !shuttingDown) {
       queueFeedbackTimer = setTimeout(() => { queueFeedbackTimer = undefined; syncButtons(); }, 620);
     }
@@ -2492,6 +2525,7 @@ const continuePrompt = $("#continue-video-prompt");
 const continueDuration = $("#continue-video-duration");
 const continueClose = $("#continue-video-close");
 function openContinuation(id, filename) {
+  videoDirector.configure(id, bootstrap?.catalog?.nodes);
   continueDialog.dataset.source = id;
   $("#continue-video-source").textContent = filename;
   continuePrompt.value = "";
@@ -2508,12 +2542,17 @@ $("#continue-video-form").addEventListener("submit", async (event) => {
   if (!prompt) { presetError("#continue-video-error", "Describe what happens next."); continuePrompt.focus(); return; }
   presetError("#continue-video-error");
   continueSubmit.disabled = continueClose.disabled = continuePrompt.disabled = continueDuration.disabled = true;
+  videoTemplates.sync();
   try {
     const queueLabel = rememberInputs ? `Continue · ${prompt.replace(/\s+/g, " ").slice(0, 89)}` : undefined;
-    queueJob(await api("/api/video/continue", { id: continueDialog.dataset.source, prompt, duration: continueDuration.valueAsNumber, queueLabel }));
+    queueJob(await api("/api/video/continue", { id: continueDialog.dataset.source, prompt, duration: continueDuration.valueAsNumber,
+      queueLabel, unloadTextEncoder: settings.unloadTextEncoder, unloadH3: settings.unloadH3, ...videoDirector.continuation() }));
     continueDialog.close();
   } catch (failure) { presetError("#continue-video-error", failure.message); }
-  finally { continueSubmit.disabled = continueClose.disabled = continuePrompt.disabled = continueDuration.disabled = false; }
+  finally {
+    continueSubmit.disabled = continueClose.disabled = continuePrompt.disabled = continueDuration.disabled = false;
+    videoTemplates.sync();
+  }
 });
 
 function syncRefmodForm() {
@@ -2802,6 +2841,7 @@ async function refresh(transition) {
       $("#swap-composition").inert = !settings || panel !== "character-swap";
       postMediaType.inert = !settings || panel !== "post";
       $("#prompt").disabled = !settings || panel === "post";
+      videoTemplates.sync();
       renderModelCover();
       if (booting) {
         renderSavedImages();
@@ -3375,6 +3415,7 @@ async function switchPanel() {
   loraPresetName = workspaceLoraPreset();
   characterPresetName = read("characterPreset") || "";
   $("#generation-form").inert = true; $("#prompt").disabled = true; editInputs.inert = true; postMediaType.inert = true;
+  videoTemplates.sync();
   for (const section of $$(".pruna-edit-inputs")) section.inert = true;
   $("#character-composition").inert = true;
   $("#swap-composition").inert = true;
@@ -3576,7 +3617,7 @@ document.addEventListener("input", (event) => {
   for (const sibling of $$(`[data-setting="${path}"]`)) if (sibling !== element && sibling.type !== "checkbox") setControl(sibling, value);
   if (panel === "video" && path === "mode" && bootstrap) renderEnhancePresets();
   syncControls(); saveSettings();
-  if (panel === "video" && ["mode", "enhanceEnabled", "enhanceTextEnabled"].includes(path)) void loadVisionModels();
+  if (panel === "video" && ["mode", "enhanceEnabled", "enhanceTextEnabled", "enhanceRefEnabled"].includes(path)) void loadVisionModels();
   if (panel === "character" && path === "describeImage") void loadCharacterModels();
   if (path === "lmEnabled") void loadImageModels();
   if (panel === "i2i" && path === "gridEnabled") void i2iMedia.load();
@@ -3675,7 +3716,7 @@ $("#swap-model-refresh").addEventListener("click", async ({ currentTarget: butto
   }
 });
 document.addEventListener("keydown", (event) => {
-  if (!startupCover.hidden || document.querySelector("dialog[open]")) return;
+  if (!startupCover.hidden || document.querySelector("dialog[open], #video-templates:popover-open")) return;
   if (event.key === "Escape" && promptToggle.getAttribute("aria-expanded") === "true" && $("#compose-workspace").contains(event.target)) {
     event.preventDefault(); setPromptExpanded(false);
   }
@@ -3722,9 +3763,23 @@ postMedia = createPostMedia({ getSettings: () => (panel === "post" ? settings : 
   if (panel === "post" && settings) { syncControls(); saveSettings(); }
   else store("settings", profileSettings.get("post"), "post");
 } });
-videoMedia = createVideoMedia({ getSettings: () => panel === "video" ? settings : profileSettings.get("video"), isActive: () => panelActive("video"), onBusyChange: syncButtons, fillSelect, setControl, onChange: () => {
+const videoDirector = createVideoDirector({
+  read, store, preview: selectPreview, sync: syncButtons, currentId: () => job?.id,
+  getSettings: () => structuredClone(settings),
+  getCatalog: () => bootstrap?.catalog,
+  finishClip: async (values) => queueJob(await api("/api/video/finish", { ...values,
+    unloadTextEncoder: settings.unloadTextEncoder, unloadH3: settings.unloadH3 })),
+  importClip: async (values) => queueJob(await api("/api/video/import", values, 120_000)),
+  async renderSequence(id) {
+    try { queueJob(await api("/api/video/sequence", { id })); }
+    catch (failure) { error(failure.message, "#result-error"); }
+  },
+});
+videoMedia = createVideoMedia({ getSettings: () => panel === "video" ? settings : profileSettings.get("video"), isActive: () => panelActive("video"), onBusyChange: syncButtons, fillSelect, setControl,
+  previewVoice: async (values) => queueJob(await api("/api/generate", values)), onChange: () => {
   if (panel === "video") { syncControls(); saveSettings(); }
 } });
+videoTemplates = setupVideoTemplates({ api, read, store, videoMedia, mode: () => panel === "video" && settings?.mode });
 prunaMedia = createPrunaMedia({ isActive: () => workspace.mode === "edit" && !isModelBlocked(), editMedia, onChange: syncButtons });
 qwenMedia = createPrunaMedia({ qwen: true, isActive: () => panelActive("qwen"), editMedia, onChange: syncButtons });
 refmodMedia = createPrunaMedia({ refmod: true, isActive: () => refmodDialog.open && !creatingRefmod, onChange: syncRefmodForm });
