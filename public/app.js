@@ -3,6 +3,7 @@ import { createCompletionSound } from "./completion-sound.js";
 import { createI2iMedia } from "./i2i-media.js";
 import { createPostMedia } from "./post-media.js";
 import { createVideoMedia } from "./video-media.js";
+import { setupVideoTemplates } from "./video-templates.js";
 import { createVideoDirector } from "./video-director.js";
 import { createPrunaMedia } from "./pruna-media.js";
 import { createCharacterMedia } from "./character-media.js";
@@ -119,7 +120,7 @@ let characterMedia;
 let characterProfiles;
 let swapMedia, swapProfiles, swapReferences;
 let postMedia;
-let videoMedia;
+let videoMedia, videoTemplates;
 let prunaMedia, qwenMedia;
 let refmodMedia, creatingRefmod = false;
 const queueFailures = new Set(["failed", "missing"]);
@@ -1221,6 +1222,7 @@ function syncRefmodControls() {
 }
 
 function syncControls() {
+  videoTemplates?.sync();
   const enhanceTab = $("#inspector-tab-enhance");
   const enhancementEnabled = panel === "video" ? settings[videoEnhanceSetting(settings)] === true
     : isImageEnhanceWorkspace() && settings.lmEnabled === true;
@@ -2295,7 +2297,8 @@ function updateStatus(state) {
     h3_model: "Loading MiniMax H3", h3_clip: "Loading text encoder", h3_vae: "Loading video VAE", h3_audio_vae: "Loading audio VAE", h3_enhance: "Enhancing prompt…", h3_conditioning: "Preparing H3 prompt and first frame", h3_refmod_apply: "Applying visual RefMod", h3_sample: "Generating video and audio", h3_decode: "Decoding video", h3_audio: "Decoding audio", h3_loras: "Applying H3 LoRAs",
     h3_load_state: "Loading previous video and audio latents", h3_continue: "Preparing H3 continuation", h3_trim: "Removing repeated frames", h3_save_state: "Saving continuation state",
     h3_upscale_loader: "Loading H3 latent upscaler", h3_upscale: "Upscaling video latents",
-    h3_unload_encoder: "Unloading H3 text encoder",
+    h3_encoder_headroom: "Preparing Qwen memory", h3_unload_encoder: "Unloading H3 text encoder",
+    h3_identity_sam: "Loading SAM3", h3_identity_text: "Preparing person detection",
     h3_unload_model: "Unloading H3 before decoding",
     h3_derope_map: "Analyzing motion", h3_derope_stretch: "Expanding fast motion", h3_derope_recover: "Restoring clip timing",
     h3_rife: "Interpolating frames", h3_rife_timing: "Aligning playback", h3_take_timing: "Reading clip timing",
@@ -2304,12 +2307,14 @@ function updateStatus(state) {
     source: "Loading source image", reference: "Loading reference image", reference_encode: "Encoding source image", reference_2_encode: "Encoding reference image", crop: "Preparing edit area", composite: "Blending edit area",
   };
   const identityStage = /^swap_identity_/.test(state.node ?? "") ? "Preparing character references" : "";
+  const referenceStage = /^h3_ref_image_\d+_detect$/.test(state.node) ? "Isolating the person with SAM3"
+    : /^h3_ref_video_/.test(state.node) ? "Preparing video reference" : "";
   const voice = state.images?.[0]?.media_type === "audio";
   const labels = {
     idle: "",
     queued: state.position > 0 ? `Queued · position ${state.position}` : "Queued",
     running: state.steps ? `${job?.refmodCreation || identityStage ? "Encoding photos" : "Generating"} · ${state.step} of ${state.steps} steps`
-      : identityStage || stageLabels[state.node] || (job?.refmodCreation ? "Preparing RefMod…" : "Preparing image…"),
+      : identityStage || referenceStage || stageLabels[state.node] || (job?.refmodCreation ? "Preparing RefMod…" : "Preparing image…"),
     approval: "Awaiting approval",
     saved: voice ? "Voice preview ready" : state.refmod ? "RefMod saved" : "Saved",
     discarded: "Discarded",
@@ -2537,13 +2542,17 @@ $("#continue-video-form").addEventListener("submit", async (event) => {
   if (!prompt) { presetError("#continue-video-error", "Describe what happens next."); continuePrompt.focus(); return; }
   presetError("#continue-video-error");
   continueSubmit.disabled = continueClose.disabled = continuePrompt.disabled = continueDuration.disabled = true;
+  videoTemplates.sync();
   try {
     const queueLabel = rememberInputs ? `Continue · ${prompt.replace(/\s+/g, " ").slice(0, 89)}` : undefined;
     queueJob(await api("/api/video/continue", { id: continueDialog.dataset.source, prompt, duration: continueDuration.valueAsNumber,
       queueLabel, unloadTextEncoder: settings.unloadTextEncoder, unloadH3: settings.unloadH3, ...videoDirector.continuation() }));
     continueDialog.close();
   } catch (failure) { presetError("#continue-video-error", failure.message); }
-  finally { continueSubmit.disabled = continueClose.disabled = continuePrompt.disabled = continueDuration.disabled = false; }
+  finally {
+    continueSubmit.disabled = continueClose.disabled = continuePrompt.disabled = continueDuration.disabled = false;
+    videoTemplates.sync();
+  }
 });
 
 function syncRefmodForm() {
@@ -2832,6 +2841,7 @@ async function refresh(transition) {
       $("#swap-composition").inert = !settings || panel !== "character-swap";
       postMediaType.inert = !settings || panel !== "post";
       $("#prompt").disabled = !settings || panel === "post";
+      videoTemplates.sync();
       renderModelCover();
       if (booting) {
         renderSavedImages();
@@ -3405,6 +3415,7 @@ async function switchPanel() {
   loraPresetName = workspaceLoraPreset();
   characterPresetName = read("characterPreset") || "";
   $("#generation-form").inert = true; $("#prompt").disabled = true; editInputs.inert = true; postMediaType.inert = true;
+  videoTemplates.sync();
   for (const section of $$(".pruna-edit-inputs")) section.inert = true;
   $("#character-composition").inert = true;
   $("#swap-composition").inert = true;
@@ -3705,7 +3716,7 @@ $("#swap-model-refresh").addEventListener("click", async ({ currentTarget: butto
   }
 });
 document.addEventListener("keydown", (event) => {
-  if (!startupCover.hidden || document.querySelector("dialog[open]")) return;
+  if (!startupCover.hidden || document.querySelector("dialog[open], #video-templates:popover-open")) return;
   if (event.key === "Escape" && promptToggle.getAttribute("aria-expanded") === "true" && $("#compose-workspace").contains(event.target)) {
     event.preventDefault(); setPromptExpanded(false);
   }
@@ -3768,6 +3779,7 @@ videoMedia = createVideoMedia({ getSettings: () => panel === "video" ? settings 
   previewVoice: async (values) => queueJob(await api("/api/generate", values)), onChange: () => {
   if (panel === "video") { syncControls(); saveSettings(); }
 } });
+videoTemplates = setupVideoTemplates({ api, read, store, videoMedia, mode: () => panel === "video" && settings?.mode });
 prunaMedia = createPrunaMedia({ isActive: () => workspace.mode === "edit" && !isModelBlocked(), editMedia, onChange: syncButtons });
 qwenMedia = createPrunaMedia({ qwen: true, isActive: () => panelActive("qwen"), editMedia, onChange: syncButtons });
 refmodMedia = createPrunaMedia({ refmod: true, isActive: () => refmodDialog.open && !creatingRefmod, onChange: syncRefmodForm });

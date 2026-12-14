@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DEFAULTS, InputError, number, choice, file, seed, text, boolean, lmNodeOptions } from "./workflow.mjs";
-import { videoDimensions, videoFrames, extensionFrames, MAX_VIDEO_SECONDS, VIDEO_CONTEXTS, maxExtension, REFERENCE_LIMITS, referenceTags } from "./public/video-size.js";
+import { videoDimensions, videoFrames, extensionFrames, MAX_VIDEO_SECONDS, VIDEO_CONTEXTS, maxExtension, REFERENCE_LIMITS, REFERENCE_QUALITIES, referenceTags, promptReferenceTags } from "./public/video-size.js";
 import { saveVideoInputs } from "./video-output.mjs";
 import { REFMOD_DEFAULTS, applyVisualRefmod } from "./refmod-library.mjs";
 import { inputAssetReference } from "./images.mjs";
@@ -24,6 +24,7 @@ export const VIDEO_CLASSES = ["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoad
 export const VIDEO_CONTINUATION_CLASSES = ["ArcshiftH3LoadAVState", "ArcshiftH3ContinueAV", "ArcshiftH3TrimContinuation", "ArcshiftH3SaveAVState"];
 export const DEROPE_CLASSES = ["H3JerkOracle", "H3TimeSmear", "H3V2VInit", "H3InjectSchedule", "H3ExactRecover", "H3AudioSmear", "VAEEncode", "VAEEncodeAudio"];
 export const VIDEO_OPTIONAL_CLASSES = [...VIDEO_CONTINUATION_CLASSES, "MiniMaxH3ReferenceToVideo", "ArcshiftH3VideoReference", "ArcshiftH3MaskedContext", "ArcshiftH3RenderSequence", "ArcshiftH3ImportClip", "ArcshiftH3UnloadTextEncoder", "ArcshiftH3UnloadModel", "ArcshiftH3SamplingHeadroom",
+  "CheckpointLoaderSimple", "CLIPTextEncode", "SAM3_Detect", "ArcshiftH3Identity", "ArcshiftH3EncoderHeadroom",
   "LatentUpscaleModelLoader", "MiniMaxH3LatentUpscaleWithModel", "ArcshiftH3TakeTiming", "ArcshiftH3DialoguePreview",
   ...DEROPE_CLASSES, "RIFE VFI", "ArcshiftH3RifeTiming"];
 const CONTEXT_FRAMES = 39;
@@ -131,7 +132,15 @@ export function videoReferences(items) {
     if (++counts[kind] > REFERENCE_LIMITS[kind]) throw new InputError(`Too many ${kind} references.`);
     const name = text(item.name, "Reference", 1024);
     if (!inputAssetReference(name, { video: POST_INPUT, audio: AUDIO_INPUT }[kind]) || (kind === "video" && name.endsWith(".png"))) throw new InputError("Attach the reference again.");
-    return { kind, name, ...(kind === "video" && { soundtrack: boolean(item.soundtrack ?? false, "Use soundtrack") }) };
+    // Keep default references byte-compatible with the model_id of saved continuations.
+    const ref = { kind, name };
+    if (kind === "image" && boolean(item.identityOnly ?? false, "Identity only")) ref.identityOnly = true;
+    if (kind === "video") {
+      ref.soundtrack = boolean(item.soundtrack ?? false, "Use soundtrack");
+      const quality = choice(item.quality ?? "native", REFERENCE_QUALITIES, "Reference quality");
+      if (quality !== "native") ref.quality = quality;
+    }
+    return ref;
   });
 }
 
@@ -185,7 +194,7 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
   const prompt = text(settings.prompt, "Prompt");
   if (references) {
     const tags = new Set(referenceTags(references).flat());
-    const missing = prompt.match(/<(?:Picture|Video|Audio) \d+>/g)?.find((tag) => !tags.has(tag));
+    const missing = promptReferenceTags(prompt).find((tag) => !tags.has(tag));
     if (missing) throw new InputError(`No reference is assigned to ${missing}. Check the tags in your prompt.`);
   }
   const enhance = (mode === "ref2va" ? settings.enhanceRefEnabled : mode === "t2va" ? settings.enhanceTextEnabled : settings.enhanceEnabled) === true;
@@ -252,13 +261,29 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
   if (references) {
     conditioning.audio_vae = ["h3_audio_vae", 0];
     conditioning.ref_image_size = choice(settings.refImageSize, ["match", "max"], "Reference size");
+    if (!settings.lowVram && references.some(({ kind }) => kind === "video") && catalog.nodes.includes("ArcshiftH3EncoderHeadroom")) {
+      add("h3_encoder_headroom", "ArcshiftH3EncoderHeadroom", { clip: conditioning.clip, vae: conditioning.vae, audio_vae: conditioning.audio_vae });
+      conditioning.clip = ["h3_encoder_headroom", 0];
+    }
     const index = { image: 0, video: 0, audio: 0 };
-    for (const { kind, name, soundtrack } of references) {
+    if (references.some((ref) => ref.identityOnly)) {
+      if (!catalog.maskModels?.length) throw new InputError("Install SAM3 or turn off Identity only.");
+      const ckpt_name = file(settings.identityModel ?? catalog.maskModels[0], catalog.maskModels, "Identity only SAM3 model");
+      add("h3_identity_sam", "CheckpointLoaderSimple", { ckpt_name });
+      add("h3_identity_text", "CLIPTextEncode", { clip: ["h3_identity_sam", 1], text: "person" });
+    }
+    for (const { kind, name, soundtrack, quality, identityOnly } of references) {
       const i = index[kind]++, id = `h3_ref_${kind}_${i}`;
       if (kind === "video") {
+        if (quality && !catalog.referenceQualities?.includes(quality)) throw new InputError("Restart ComfyUI through Arcshift to change reference quality.");
         add(id + "_load", "LoadVideo", { file: name });
-        add(id, "ArcshiftH3VideoReference", { video: [id + "_load", 0], length, soundtrack });
+        add(id, "ArcshiftH3VideoReference", { video: [id + "_load", 0], length, soundtrack, ...(quality && { quality }) });
         if (soundtrack) conditioning[`ref_video_audios.ref_video_audio_${i}`] = [id, 1];
+      } else if (identityOnly) {
+        const image = [id + "_load", 0], model = ["h3_identity_sam", 0];
+        add(id + "_load", "LoadImage", { image: name });
+        add(id + "_detect", "SAM3_Detect", { model, image, conditioning: ["h3_identity_text", 0], threshold: 0.35, refine_iterations: 2, individual_masks: true });
+        add(id, "ArcshiftH3Identity", { image, masks: [id + "_detect", 0], model, clip: ["h3_identity_sam", 1] });
       } else if (kind === "image") add(id, "LoadImage", { image: name });
       else add(id, "LoadAudio", { audio: name });
       conditioning[`ref_${kind}s.ref_${kind}_${i}`] = [id, 0];
@@ -307,6 +332,7 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
       loras: loras.filter((lora) => lora.on).map((lora) => ({ name: lora.lora, enabled: true, strength: lora.str })),
       ...(refmod && { refmod: refmod.mod_1, refmodStrength: refmod.strength_1 }),
       ...(references && { references, refImageSize: conditioning.ref_image_size }),
+      ...(graph.h3_identity_sam && { identityModel: graph.h3_identity_sam.inputs.ckpt_name }),
     };
     const context = { positive, target_latent: target, context_frames: contextFrames, model_id: JSON.stringify(profile) };
     if (checkpoint) {

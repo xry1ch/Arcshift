@@ -84,6 +84,8 @@ const ASSETS = new Map([
   ["/character-swap.js", ["character-swap.js", "text/javascript; charset=utf-8"]],
   ["/post-media.js", ["post-media.js", "text/javascript; charset=utf-8"]],
   ["/video-media.js", ["video-media.js", "text/javascript; charset=utf-8"]],
+  ["/video-templates.js", ["video-templates.js", "text/javascript; charset=utf-8"]],
+  ["/video-templates.json", ["video-templates.json", "application/json; charset=utf-8"]],
   ["/video-director.js", ["video-director.js", "text/javascript; charset=utf-8"]],
   ["/pruna-media.js", ["pruna-media.js", "text/javascript; charset=utf-8"]],
   ["/video-size.js", ["video-size.js", "text/javascript; charset=utf-8"]],
@@ -572,12 +574,13 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }
     const { models, vaes, textEncoders, families } = await modelLibrary(info);
     const compatible = (field, names) => workspaceModelChoices(panel, field, names, families);
+    const maskModels = options("CheckpointLoaderSimple", "ckpt_name").filter((name) => /sam3/i.test(name));
     if (panel === "qwen") return {
       families, nodes: [...Object.keys(info), "LoadImage"],
       models: compatible("model", models), textEncoders: compatible("textEncoder", textEncoders), vaes: compatible("vae", vaes),
       loras: options("LoraLoader", "lora_name"),
       samplers: options("KSampler", "sampler_name"), schedulers: options("KSampler", "scheduler"),
-      maskModels: options("CheckpointLoaderSimple", "ckpt_name").filter((name) => /sam3/i.test(name)),
+      maskModels,
     };
     if (panel === "character-swap") {
       const current = {
@@ -606,6 +609,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }
     if (panel === "video") return {
       families, nodes: [...h3Nodes, "LoadVideo", "LoadAudio"], refmods, refmodVae, models: videoModels,
+      maskModels: info.SAM3_Detect && info.CLIPTextEncode ? maskModels : [],
+      referenceQualities: options("ArcshiftH3VideoReference", "quality"),
       latentUpscalers: options("LatentUpscaleModelLoader", "model_name").filter((name) => /h3/i.test(name)),
       rife: !!info.ArcshiftH3RifeTiming && options("RIFE VFI", "ckpt_name").includes("rife49.pth"),
       deropeSchedulers: DEROPE_CLASSES.every((key) => info[key])
@@ -624,7 +629,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       models: models.filter((name) => compatibleModels.has(name)), textEncoders, vaes,
       loras: options("LoraLoader", "lora_name"), samplers: options("KSampler", "sampler_name"),
       schedulers: panel === "edit" ? ["flux2"] : options("KSampler", "scheduler"),
-      maskModels: panel === "edit" ? options("CheckpointLoaderSimple", "ckpt_name").filter((name) => /sam3/i.test(name)) : [],
+      maskModels: panel === "edit" ? maskModels : [],
       visionModels: panel === "i2i" ? options("ArcshiftCharacterPrompt", "model") : [],
     };
   }

@@ -1,6 +1,7 @@
 export const MAX_VIDEO_SECONDS = 16;
 export const VIDEO_CONTEXTS = [22, 39, 56, 73, 90];
 export const REFERENCE_LIMITS = { image: 9, video: 3, audio: 3 };
+export const REFERENCE_QUALITIES = ["fast", "balanced", "quality", "native"];
 
 export function maxExtension(context) {
   return Math.floor((videoFrames(MAX_VIDEO_SECONDS) - context) / 24);
@@ -9,6 +10,10 @@ export function maxExtension(context) {
 // Each supported context already contains H3's initial 5 frames.
 export function extensionFrames(seconds, context) {
   return Math.min(videoFrames(MAX_VIDEO_SECONDS), context + 17 * Math.round(seconds * 24 / 17));
+}
+
+export function promptReferenceTags(prompt) {
+  return [...new Set(prompt.match(/<(?:Picture|Video|Audio) \d+>/g))];
 }
 
 export function referenceTags(references) {

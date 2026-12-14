@@ -1,0 +1,37 @@
+{
+  "ref2va": {
+    "Replace person": "Replace the person in <Video 1> with the person from <Picture 1>. Preserve the exact movements, body language, timing and camera motion of <Video 1>. Keep its original background and lighting. Match the new person's shadows and reflections to the scene.",
+    "Replace outfit": "Dress the person in <Video 1> in the outfit from <Picture 1>. Preserve the person's face, hair, body proportions and movement from <Video 1>. Let the fabric fold and sway naturally. Keep the setting, camera and lighting unchanged.",
+    "Replace background": "Move the subject of <Video 1> into the setting shown in <Picture 1>. Preserve the subject's appearance, scale, actions and timing. Match the new environment's light, contact shadows and perspective as the camera moves.",
+    "Motion transfer": "Animate the subject in <Picture 1> using the movements in <Video 1>. Follow the same poses, rhythm, weight shifts and gestures. Keep the appearance, clothing and surroundings from <Picture 1> throughout the shot.",
+    "Camera transfer": "Film the scene from <Picture 1> using the camera path, framing changes, lens movement and pace of <Video 1>. Preserve the subjects and environment of <Picture 1>. Show natural parallax as the camera moves.",
+    "Style transfer": "Render <Video 1> in the visual style of <Picture 1>. Carry its palette, textures, contrast and treatment of light through every frame. Preserve the original action, composition, camera motion and timing of <Video 1>.",
+    "Face identity": "Use <Picture 1> as the facial identity of the main person in <Video 1>. Keep the expressions, gaze, head turns and lip movements of <Video 1>. Preserve its hairstyle, clothing, background and camera work. Keep facial features consistent through changes of angle.",
+    "Recreate scene": "Recreate the scene in <Video 1> with the character from <Picture 1> as the protagonist. Follow the same sequence of events and camera beats. Keep the character's features and wardrobe consistent. Match the atmosphere and sound of the original scene.",
+    "Voice transfer": "Use <Picture 1> for the speaker's appearance and <Audio 1> for the voice, accent and vocal texture. The speaker looks toward the camera, takes a breath and says <d>I'm glad you made it.</d> Match the lips and expression to the words. Keep the room tone quiet.",
+    "Character interaction": "The person from <Picture 1> stands on the left and the person from <Picture 2> stands on the right. They make eye contact, exchange a smile and shake hands. Keep each person's face and clothing distinct. Hold both in a steady medium two-shot with natural ambient sound."
+  },
+  "i2va": {
+    "Natural motion": "Begin with the supplied frame. Bring the scene to life with subtle, physically plausible movement. Keep the composition and light steady. Let the main subject move gently as small details in the surroundings respond to a light breeze. Add soft ambient sound.",
+    "Slow push-in": "Start on the exact opening composition. Slowly move the camera toward the main subject with a smooth, steady dolly. Keep the subject in focus as the background softens. Maintain the original lighting and a continuous bed of ambient sound.",
+    "Camera orbit": "Move the camera in a slow arc to the right around the subject, keeping a constant distance and framing. Reveal depth through foreground and background parallax. Keep the subject's appearance and the direction of light consistent in one continuous shot.",
+    "Subtle expression": "The person breathes naturally, blinks once, then glances toward the camera. A slight smile gradually forms. Keep the face, hair, skin texture and clothing consistent. Hold the original framing and let quiet room tone continue.",
+    "Cinematic reveal": "Open on the supplied frame. Glide sideways past a foreground detail, gently shifting focus onto the main subject. Allow a brief pause as the full scene comes into view. Preserve the existing color palette and let the ambient sound grow clearer.",
+    "Seamless loop": "Keep the camera locked. Introduce a small, rhythmic movement that completes one full cycle. Ease the subject and surrounding details back into their exact opening positions by the final frame. Keep the light and background sound constant."
+  },
+  "t2va": {
+    "Cinematic scene": "At dawn, a cyclist crosses a rain-soaked bridge above a quiet river. Begin with a wide view of the mist, track alongside the bicycle, then settle on the rider's face as the sun breaks through. Wet tires hiss against the pavement and birds call in the distance.",
+    "Dialogue": "In a quiet train carriage, a traveler looks up from a folded letter. Hold a medium close-up as they say <d>We still have time.</d> They pause and turn toward the window. Keep the voice intimate, the lip movement precise and the sound of the wheels low and steady.",
+    "Product commercial": "A glass perfume bottle stands on dark stone. A narrow strip of light travels across its edges as the camera makes a slow half orbit. A drop of water slides down the glass. Finish on a clean, centered hero shot with a soft glass chime.",
+    "Documentary": "Follow a ceramic artist shaping a bowl in a sunlit studio. Start close on wet clay turning beneath their hands, then ease back to reveal the workbench. Use gentle handheld movement and natural window light. Capture the wheel's soft hum and the scrape of clay.",
+    "Action tracking": "Track a runner through a busy outdoor market in a single continuous shot. Match their pace from the side, pass behind a stall and emerge just ahead as they round a corner. Keep footfalls grounded and let crowd noise shift with the camera."
+  },
+  "continuation": {
+    "Natural continuation": "Continue from the last frame in the same uninterrupted shot. Carry the current movement through at the same speed and direction. Maintain the subjects, lighting, framing and background sound as the action develops naturally.",
+    "Change of action": "Let the subject finish the current movement, pause briefly, then turn toward a sound off camera and take a step in that direction. Preserve the subject's appearance, surroundings and screen direction. Let the camera follow naturally.",
+    "Camera transition": "Continue the existing motion smoothly. Ease the camera into a slow pullback to reveal more of the surroundings. Keep the subject in focus and maintain consistent perspective, light and ambient sound.",
+    "Scene transition": "Carry the existing movement into a smooth pan behind a nearby foreground object. As it fills the frame, transition to a new location and reveal the same subject moving in the same direction. Blend the two environments' sounds across the transition.",
+    "Continue dialogue": "Keep the speaker's appearance, voice, position and eye line consistent. After a short natural pause, the speaker says <d>There's one more thing.</d> Match the lip movements to the words and keep the existing background ambience.",
+    "End the shot": "Let the ongoing action resolve at a natural pace. Gradually slow the camera and settle on a clear final composition. Hold the last moment with a little breathing room as the surrounding sounds gently fade."
+  }
+}

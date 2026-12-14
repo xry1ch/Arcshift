@@ -75,6 +75,7 @@ with patch.object(h3_continuation.model_management, "unload_model_and_clones") a
 
 
 apply_headroom = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3SamplingHeadroom"]().apply
+prepare_encoder = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3EncoderHeadroom"]().apply
 gib = 1024**3
 control = Mock()
 model = Mock(load_device=torch.device("cuda:0"))
@@ -84,7 +85,27 @@ with patch.object(h3_continuation, "os", SimpleNamespace(name="nt")), \
         patch.object(h3_continuation.model_management, "get_total_memory") as capacity:
     model.is_dynamic.return_value = False
     assert apply_headroom(model)[0] is model
+    encoder = SimpleNamespace(patcher=model, encode_from_tokens_scheduled=Mock(return_value=conditioning))
+    video_vae, audio_vae = Mock(), Mock()
+    assert prepare_encoder(encoder, video_vae, audio_vae)[0] is encoder
     model.is_dynamic.return_value = True
+    capacity.return_value = 24 * gib
+    control.get_simple_vram_headroom.return_value = gib
+    with patch.object(h3_continuation, "_unload_weights") as release:
+        guarded, = prepare_encoder(encoder, video_vae, audio_vae)
+        assert guarded is not encoder and guarded.patcher is encoder.patcher
+        release.assert_not_called()
+        assert guarded.encode_from_tokens_scheduled(["prompt"], show_pbar=False) is conditioning
+        assert release.call_args_list == [call(video_vae.patcher, "Reference video VAE"), call(audio_vae.patcher, "Reference audio VAE")]
+        encoder.encode_from_tokens_scheduled.assert_called_once_with(["prompt"], show_pbar=False)
+        assert control.set_simple_vram_headroom.call_args_list == [call(5 * gib), call(gib)]
+        control.set_simple_vram_headroom.reset_mock()
+        encoder.encode_from_tokens_scheduled.side_effect = asyncio.CancelledError
+        try:
+            guarded.encode_from_tokens_scheduled([])
+            raise AssertionError("Expected Qwen cancellation")
+        except asyncio.CancelledError:
+            assert control.set_simple_vram_headroom.call_args_list == [call(5 * gib), call(gib)]
     for total, reserve in [(24, 5), (12, 3)]:
         capacity.return_value = total * gib
         patched, = apply_headroom(model)
@@ -292,6 +313,67 @@ async def check(directory):
     frames, sound = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3VideoReference"]().prepare(
         InputImpl.VideoFromFile(tagged_path), 124, True)
     assert len(frames) == 5 and sound["waveform"].shape[-1] == 10000
+
+    # Keep the largest subject, leave the original intact and release only the SAM3 weights.
+    isolate = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3Identity"]().isolate
+    image = torch.ones(1, 100, 120, 3)
+    masks = torch.zeros(2, 100, 120)
+    masks[0, :10, :10] = 1
+    masks[1, 10:90, 40:80] = 1
+    sam, sam_clip = Mock(), Mock()
+    with patch.object(h3_continuation, "_unload_weights") as release:
+        identity, = isolate(image, masks, sam, sam_clip)
+        assert release.call_args_list == [call(sam, "SAM3"), call(sam_clip.patcher, "SAM3 text encoder")]
+        assert identity.shape == (1, 90, 50, 3)
+        assert (identity[:, 0] == 0.5).all() and (identity[:, 45, 25] == 1).all()
+        assert (image == 1).all()
+        try:
+            isolate(image, torch.zeros_like(masks), sam, sam_clip)
+            raise AssertionError("Expected a no-person error")
+        except ValueError as exc:
+            assert "Identity only" in str(exc)
+
+    for level, size in [("fast", (320, 576)), ("balanced", (448, 800)), ("quality", (576, 1024)), ("native", (768, 1344))]:
+        assert h3_continuation._reference_canvas(2160, 3840, level) == size
+        assert h3_continuation._reference_canvas(3840, 2160, level) == size[::-1]
+        assert h3_continuation._reference_canvas(64, 96, level) == (64, 96)
+
+    # A 50 fps portrait reference must not materialize the full source at its native rate.
+    portrait = str(Path(directory) / "portrait.mp4")
+    ramp = torch.linspace(0, 1, 100).view(-1, 1, 1, 1).expand(-1, 96, 64, 3).contiguous()
+    tone = torch.zeros(1, 2, 96000)
+    tone[..., 48000:72000] = torch.sin(torch.arange(24000) * 0.1) * 0.4
+    InputImpl.VideoFromComponents(Types.VideoComponents(
+        images=ramp, frame_rate=Fraction(50),
+        audio={"waveform": tone, "sample_rate": 48000})).save_to(
+        portrait, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+    prepare = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3VideoReference"]().prepare
+    with patch.object(InputImpl.VideoFromFile, "get_components", side_effect=AssertionError("full decode")):
+        reference = InputImpl.VideoFromFile(portrait)
+        frames, sound = prepare(reference, 124, True)
+        assert frames.shape == (39, 96, 64, 3)
+        assert abs(float(frames[24].mean()) - 0.5) < 0.03
+        assert sound["waveform"].shape == (1, 2, 78000)
+        assert sound["waveform"][..., :44000].abs().max() < 0.01
+        assert sound["waveform"][..., 50000:70000].abs().max() > 0.2
+        with patch.dict(h3_continuation.REFERENCE_SIZES, fast=(32, 64)):
+            reduced, reduced_audio = prepare(reference, 124, True, "fast")
+            assert reduced.shape == (39, 64, 32, 3)
+            assert abs(float(reduced[24].mean()) - 0.5) < 0.03
+            assert torch.equal(sound["waveform"], reduced_audio["waveform"])
+        with patch.object(h3_continuation, "_clip_audio", side_effect=AssertionError("unnecessary audio decode")):
+            muted, audio = prepare(reference, 22, False)
+            assert audio is None and torch.equal(muted, frames[:22])
+            with patch.object(h3_continuation, "adapt_canvas", return_value=(32, 64)):
+                smaller, _ = prepare(reference, 22, False)
+                assert smaller.shape == (22, 64, 32, 3)
+                assert abs(float(smaller[12].mean()) - 0.25) < 0.03
+        segment = reference.as_trimmed(start_time=1, duration=0.95)
+        trimmed, sound = prepare(segment, 22, True)
+        assert torch.equal(trimmed[0], frames[24])
+        assert sound["waveform"].shape == (1, 2, 44000)
+        assert sound["waveform"][..., :10000].abs().max() > 0.2
+
     test_clip = str(Path(directory) / "import.mp4")
     InputImpl.VideoFromComponents(Types.VideoComponents(
         images=torch.zeros(60, 32, 64, 3), frame_rate=Fraction(30),

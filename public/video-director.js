@@ -73,6 +73,7 @@ function setupClipImport(getSettings, importClip) {
 }
 
 function setupFinishClip(getCatalog, getClip, finishClip) {
+  const upscalePrompt = "Preserve the subjects’ appearance, movement, camera motion, lighting and background. Enhance fine details and keep textures consistent across frames.";
   const dialog = $("#finish-clip-dialog"), form = $("#finish-clip-form"), fields = form.elements;
   const stack = $("#finish-loras"), error = $("#finish-error");
   const size = $("#finish-size");
@@ -106,6 +107,7 @@ function setupFinishClip(getCatalog, getClip, finishClip) {
     fps.options[0].disabled = onlyRife;
     if (onlyRife && fps.value === "24") fps.value = "48";
     if (!onlyRife) {
+      if (!fields.prompt.value || fields.prompt.value === upscalePrompt) fields.prompt.value = derope ? "" : upscalePrompt;
       if (size.options[0].dataset.original) size.remove(0);
       if (derope) {
         const original = new Option(`Original · ${clip.width} × ${clip.height}`, [clip.width, clip.height].join(","));

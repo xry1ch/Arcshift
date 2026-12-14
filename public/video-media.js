@@ -1,5 +1,5 @@
 import { openImage, isImageFile } from "./image-input.js";
-import { videoDimensions, videoFrames, REFERENCE_LIMITS, referenceTags } from "./video-size.js";
+import { videoDimensions, videoFrames, REFERENCE_LIMITS, REFERENCE_QUALITIES, referenceTags } from "./video-size.js";
 import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -10,6 +10,12 @@ const profiles = {
   Fast: { steps: 8, sparseRatio: 0.9, h3Cache: true },
   Balanced: { steps: 13, sparseRatio: 0.85, h3Cache: true },
   Quality: { steps: 16, sparseRatio: 0.75, h3Cache: false },
+};
+const qualityHints = {
+  fast: "320 px short edge · Motion cues",
+  balanced: "448 px short edge · Motion and scene detail",
+  quality: "576 px short edge · Finer details",
+  native: "768 px short edge · Standard H3 detail",
 };
 
 async function uploadImage(image, label, purpose = "") {
@@ -49,8 +55,17 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     }
     onChange();
   };
-  const canUseReferences = () => catalog?.nodes.includes("MiniMaxH3ReferenceToVideo") && !!config()?.refModel
-    && (catalog.nodes.includes("ArcshiftH3VideoReference") || !references.some(({ kind }) => kind === "video"));
+  const identityHint = () => !catalog?.nodes.includes("ArcshiftH3Identity") ? "Restart ComfyUI through Arcshift to use Identity only."
+    : !catalog.maskModels?.length ? "Install SAM3 for Identity only, then refresh the connection." : "";
+  const supportsQuality = (value) => value === "native" || catalog?.referenceQualities?.includes(value);
+  function referenceProblem() {
+    if (!catalog?.nodes.includes("MiniMaxH3ReferenceToVideo")) return "Update ComfyUI to use REF2VA.";
+    if (!config()?.refModel) return "Add a MiniMax H3 REF2VA model and refresh the connection.";
+    if (references.some((item) => item.kind === "video" && (!catalog.nodes.includes("ArcshiftH3VideoReference") || !supportsQuality(item.quality ?? "native")))) {
+      return "Restart ComfyUI through Arcshift to use these video settings.";
+    }
+    return references.some((item) => item.identityOnly) ? identityHint() : "";
+  }
   function error(message = "", selector = "#video-media-error") { $(selector).textContent = message; $(selector).hidden = !message; }
   const referenceError = (message) => error(message, "#video-enhance-reference-error");
   function replace(next) {
@@ -74,10 +89,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     $("#video-image-body").hidden = value.mode !== "i2va";
     $("#video-reference-body").hidden = value.mode !== "ref2va";
     const refHint = $("#video-ref-hint");
-    refHint.textContent = !catalog?.nodes?.includes("MiniMaxH3ReferenceToVideo") ? "Update ComfyUI to use REF2VA."
-      : !value.refModel ? "Add a MiniMax H3 REF2VA model and refresh the connection."
-      : !canUseReferences() ? "Restart ComfyUI through Arcshift to use video references."
-      : !/ref2va/i.test(value.refModel) ? "Check that this custom model supports REF2VA." : "";
+    refHint.textContent = referenceProblem() || (!/ref2va/i.test(value.refModel) ? "Check that this custom model supports REF2VA." : "");
     refHint.hidden = !refHint.textContent;
     $("#video-text-hint").hidden = value.mode !== "t2va";
     $("#video-base-hint").hidden = !catalog || !!catalog.models.length || value.mode === "ref2va";
@@ -122,6 +134,59 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     if (ending) thumbnail.src = ending.url;
     else thumbnail.removeAttribute("src");
   }
+  function referenceControls(row, item, index) {
+    const photo = item.kind === "image";
+    const key = photo ? "identityOnly" : "soundtrack";
+    const label = document.createElement("label");
+    label.className = "module-heading video-ref-toggle";
+    label.innerHTML = '<span></span><span class="switch"><input type="checkbox"><span></span></span>';
+    label.firstChild.textContent = photo ? "Identity only" : "Use soundtrack";
+    const toggle = label.querySelector("input");
+    toggle.checked = !!item[key];
+    toggle.disabled = photo && !toggle.checked && !!identityHint();
+    toggle.onchange = () => {
+      item[key] = toggle.checked;
+      if (!photo || identityHint()) renderReferences();
+      saveReferences(); refresh();
+    };
+    const hint = document.createElement("p");
+    hint.className = "input-hint";
+    hint.id = "video-ref-info-" + index;
+    if (photo) {
+      toggle.setAttribute("aria-describedby", hint.id);
+      hint.textContent = identityHint() || "Isolate the largest person on a neutral background before generation.";
+      row.append(label, hint);
+      return;
+    }
+    const heading = document.createElement("h3");
+    heading.textContent = "Reference quality";
+    const group = document.createElement("div");
+    group.className = "segment-options";
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-label", heading.textContent + " for " + item.name);
+    group.setAttribute("aria-describedby", hint.id);
+    const describe = () => {
+      hint.textContent = catalog?.referenceQualities?.length
+        ? "Up to " + qualityHints[item.quality ?? "native"] + ". Output size stays the same."
+        : "Restart ComfyUI through Arcshift to change reference quality.";
+    };
+    for (const value of REFERENCE_QUALITIES) {
+      const option = document.createElement("label");
+      const input = document.createElement("input"), caption = document.createElement("span");
+      input.type = "radio"; input.name = "reference-quality-" + index; input.value = value;
+      input.checked = value === (item.quality ?? "native");
+      input.disabled = !supportsQuality(value);
+      caption.textContent = value[0].toUpperCase() + value.slice(1);
+      option.append(input, caption);
+      group.append(option);
+    }
+    group.onchange = ({ target }) => {
+      item.quality = target.value;
+      describe(); saveReferences(); refresh();
+    };
+    describe();
+    row.append(heading, group, hint, label);
+  }
   function renderReferences() {
     const tags = referenceTags(references);
     $("#video-ref-help").hidden = !references.length;
@@ -135,6 +200,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
       const name = document.createElement("small");
       name.textContent = name.title = item.name;
       const tools = document.createElement("div");
+      tools.className = "video-ref-tools";
       for (const tag of tags[index]) {
         const button = document.createElement("button");
         button.type = "button"; button.className = "text-button";
@@ -153,16 +219,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
       };
       tools.append(remove);
       row.append(media, name, tools);
-      if (item.kind === "video") {
-        const label = document.createElement("label");
-        const input = document.createElement("input");
-        input.type = "checkbox"; input.checked = !!item.soundtrack;
-        input.onchange = () => {
-          item.soundtrack = input.checked;
-          renderReferences(); saveReferences();
-        };
-        label.append(input, "Use soundtrack"); row.append(label);
-      }
+      if (item.kind !== "audio") referenceControls(row, item, index);
       return row;
     }));
   }
@@ -243,7 +300,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
       if (item.kind === "audio") voice.add(new Option(`${tags[i][0]} · ${item.name}`, i));
     });
     if (voice.options.length <= REFERENCE_LIMITS.audio) voice.add(new Option("Add a recording…", "new"));
-    voice.disabled = !canUseReferences();
+    voice.disabled = !!referenceProblem();
     if (!voice.disabled) voice.value = [...voice.options].find((item) => item.text === selected)?.value ?? "";
     updateDialogue(); dialogue.showModal();
   };
@@ -419,13 +476,16 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   });
   return {
     refresh, transfer, animationDraft: () => source?.animationDraft,
-    hasSource: () => config()?.mode === "ref2va" ? !!(references.length && canUseReferences())
+    referenceTags: () => referenceTags(references).flat(),
+    hasSource: () => config()?.mode === "ref2va" ? !!references.length && !referenceProblem()
       : !!catalog?.models?.length && (config()?.mode === "t2va" || !!source),
     isBusy: () => busy || mediaBusy || (config()?.mode === "t2va" && referenceBusy),
     disabled: (element) => (element.dataset.setting === "megapixels" && config().scaleMode !== "mp") || (["width", "height"].includes(element.dataset.setting) && config().scaleMode !== "dimensions") || (element.dataset.setting === "seed" && config().randomSeed),
     render(data) {
       const value = config();
+      const changed = catalog !== data.catalog;
       catalog = data.catalog;
+      if (changed && references.length) renderReferences();
       const canUnload = catalog?.nodes.includes("ArcshiftH3UnloadTextEncoder");
       $("#video-unload-encoder").hidden = !canUnload;
       $("#video-unload-hint").textContent = canUnload
@@ -455,9 +515,9 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
       }
       if (snapshot.mode === "ref2va") {
         const items = [];
-        for (const { kind, blob, soundtrack } of structuredClone(references)) {
+        for (const { kind, blob, soundtrack, identityOnly, quality } of structuredClone(references)) {
           const asset = kind === "image" ? await uploadStill({ blob }, kind, "reference") : await uploadVideoAsset(blob, kind, kind, "reference");
-          items.push({ kind, name: asset.name, soundtrack });
+          items.push({ kind, name: asset.name, soundtrack, identityOnly, quality });
         }
         return { references: items };
       }

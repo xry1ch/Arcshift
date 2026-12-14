@@ -52,6 +52,8 @@
     <symbol id="heading-tone" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.5"/><path d="M10 2.5v2m0 11v2M2.5 10h2m11 0h2M4.7 4.7 6.1 6.1m7.8 7.8 1.4 1.4m0-10.6-1.4 1.4m-7.8 7.8-1.4 1.4"/></symbol>
     <symbol id="heading-queue" viewBox="0 0 20 20"><path d="M7 5h10M7 10h10M7 15h10M3 5h.2M3 10h.2M3 15h.2"/></symbol>
     <symbol id="heading-trash" viewBox="0 0 20 20"><path d="M3.5 5.5h13M8 3h4M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5m3-5v5"/></symbol>
+    <symbol id="template-star" viewBox="0 0 20 20"><path d="m10 2 2.5 5.1 5.6.8-4 4 .9 5.6-5-2.7-5 2.7.9-5.6-4-4 5.6-.8Z"/></symbol>
+    <symbol id="template-chevron" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5"/></symbol>
     <symbol id="heading-power" viewBox="0 0 20 20"><path d="M10 2.5v7m-4.3-5a6.5 6.5 0 1 0 8.6 0"/></symbol>
     <symbol id="heading-restart" viewBox="0 0 20 20"><path d="M16.5 8a6.5 6.5 0 1 0 .1 4M16.5 3.5V8H12"/></symbol>
   </svg>
@@ -175,11 +177,13 @@
               <h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-text"/></svg>Prompt</h2>
               <div class="prompt-heading-actions">
                 <span class="quiet" data-panel-only="character character-swap" hidden>Optional</span>
+                <button class="template-trigger" type="button" data-panel-only="video" hidden popovertarget="video-templates" id="prompt-templates">Templates<svg class="heading-icon" aria-hidden="true"><use href="#template-chevron"/></svg></button>
                 <button class="text-button prompt-toggle" id="expand-prompt" type="button" aria-controls="prompt" aria-expanded="false" aria-label="Widen prompt" title="Widen prompt"><svg class="heading-icon" aria-hidden="true"><use href="#prompt-widen-icon"/></svg></button>
               </div>
             </div>
             <label class="sr-only" for="prompt">Prompt</label>
             <textarea id="prompt" form="generation-form" data-setting="prompt" rows="3" spellcheck="false" required></textarea>
+            <div class="template-applied" id="prompt-applied" hidden><span role="status"></span><button type="button" class="text-button">Undo</button></div>
             <div class="director-tools" data-director-only>
               <div id="shot-cue"><input type="range" id="shot-time" min="0" max="16" value="0" step="0.1" aria-label="Cue time in seconds"><output for="shot-time">0 s</output>
                 <button type="button" class="text-button" id="insert-time"><svg class="heading-icon" aria-hidden="true"><use href="#heading-timing"/></svg>Insert cue</button>
@@ -474,7 +478,7 @@
                     <div id="video-ref-error" class="error-message" role="alert" hidden></div>
                     <div id="video-ref-list"></div>
                     <p class="input-hint" id="video-ref-help" hidden>Click a tag to insert it. Check the numbers after removing a reference or changing a soundtrack. Videos use up to the first 15 seconds, limited to the output length.</p>
-                    <label data-director-only>Reference detail<select data-setting="refImageSize"><option value="match">Match canvas</option><option value="max">Maximum · slower</option></select></label>
+                    <label data-director-only>Image detail<select data-setting="refImageSize"><option value="match">Match canvas</option><option value="max">Maximum · slower</option></select></label>
                   </section>
                   <section class="form-section video-continuation">
                     <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-timing"/></svg>Continuation</h2></div>
@@ -1466,7 +1470,7 @@
           <label>Height<input name="height" type="number" step="32" max="4096" required></label>
         </div>
         <div><div class="module-heading"><label for="refine-prompt">Refinement prompt</label><button type="button" id="copy-shot-prompt" class="text-button">Use current prompt</button></div>
-          <textarea id="refine-prompt" name="prompt" rows="3" maxlength="100000" required placeholder="Describe this shot and the details to preserve…"></textarea>
+          <textarea id="refine-prompt" name="prompt" rows="4" maxlength="100000" required placeholder="Describe this shot and the details to preserve…"></textarea>
         </div>
         <div class="fields two">
           <div class="slider-field"><label for="finish-steps">Steps</label><input id="finish-steps" type="range" name="steps" min="1" max="32" value="4"><output for="finish-steps"></output></div>
@@ -1486,11 +1490,41 @@
       <div class="preset-dialog-actions"><button type="button" class="preset-cancel" data-close="finish-clip-dialog">Cancel</button><button type="submit" class="accept-button">Queue finish</button></div>
     </form>
   </dialog>
+  <div popover id="video-templates" role="region" aria-label="Video prompt templates">
+    <div class="template-heading">
+      <strong id="template-mode"></strong>
+      <button type="button" class="text-button" id="template-save">+ Save current</button>
+    </div>
+    <div id="template-list"></div>
+    <form id="template-form" hidden>
+      <label>Template name<input id="template-name" type="text" maxlength="80" autocomplete="off" required></label>
+      <div id="template-remove"></div>
+      <div class="template-actions">
+        <button type="button" id="template-cancel" class="preset-cancel">Cancel</button>
+        <button type="submit" class="accept-button">Save</button>
+      </div>
+    </form>
+    <div id="template-preview">
+      <div class="template-heading"><strong>Preview</strong><span id="template-needs"></span></div>
+      <div id="template-text" tabindex="0"></div>
+    </div>
+  </div>
+  <template id="template-row">
+    <div class="template-row">
+      <button type="button" class="template-favorite"><svg class="heading-icon" aria-hidden="true"><use href="#template-star"/></svg></button>
+      <button type="button" class="template-use"><span></span><small></small></button>
+      <button type="button" class="template-delete"><svg class="heading-icon" aria-hidden="true"><use href="#heading-trash"/></svg></button>
+    </div>
+  </template>
   <dialog id="continue-video-dialog" class="preset-dialog" aria-labelledby="continue-video-title">
     <form id="continue-video-form">
       <h2 id="continue-video-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-video"/></svg>Continue video</h2>
       <p id="continue-video-source" class="input-hint"></p>
-      <label>What happens next?<textarea id="continue-video-prompt" rows="4" maxlength="10000" required autofocus></textarea></label>
+      <div class="continuation-prompt">
+        <div class="module-heading"><label for="continue-video-prompt">What happens next?</label><button class="template-trigger" id="continuation-templates" type="button" popovertarget="video-templates">Templates<svg class="heading-icon" aria-hidden="true"><use href="#template-chevron"/></svg></button></div>
+        <textarea id="continue-video-prompt" rows="4" maxlength="10000" required autofocus></textarea>
+        <div class="template-applied" id="continuation-applied" hidden><span role="status"></span><button type="button" class="text-button">Undo</button></div>
+      </div>
       <div class="slider-field"><label for="continue-video-duration">New footage</label><input id="continue-video-duration" type="range" min="1" max="14" step="1" value="4"><output for="continue-video-duration"></output></div>
       <div id="continuation-options" data-director-only>
         <label>Context<select id="continuation-context"></select></label>

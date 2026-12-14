@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { buildVideoPrompt, buildVideoFinish, buildSequencePrompt, buildVideoImport, trackVideoTime, VIDEO_CONTINUATION_CLASSES, VIDEO_OPTIONAL_CLASSES, VIDEO_DEFAULTS, VIDEO_ENHANCE_NODE, VIDEO_ENHANCE_INSTRUCTIONS } from "../video.mjs";
-import { maxExtension, referenceTags, videoDimensions, videoFrames, VIDEO_CONTEXTS } from "../public/video-size.js";
+import { maxExtension, promptReferenceTags, referenceTags, videoDimensions, videoFrames, VIDEO_CONTEXTS } from "../public/video-size.js";
 import { postAsset } from "../post.mjs";
 import { createApp } from "../server.mjs";
 import { CATALOG, createMockComfy } from "./mock-comfy.mjs";
@@ -12,6 +13,27 @@ import { makePng } from "./png.mjs";
 const imageBytes = makePng(321, 481), asset = postAsset(imageBytes, "image");
 const values = (extra = {}) => ({ ...structuredClone(VIDEO_DEFAULTS), prompt: "A paper boat floats across a quiet pond. Birds sing nearby.", ...extra });
 const director = { ...CATALOG, nodes: [...CATALOG.nodes, ...VIDEO_OPTIONAL_CLASSES, "LoadAudio"] };
+
+test("video templates use the same reference numbering and prompts as the H3 graph", async () => {
+  const catalog = JSON.parse(await readFile(new URL("../public/video-templates.json", import.meta.url), "utf8"));
+  const references = [
+    { kind: "image", name: asset.name }, { kind: "image", name: asset.name },
+    { kind: "video", name: postAsset(Buffer.from("0000ftypisom"), "video").name, soundtrack: true },
+  ];
+  assert.deepEqual(promptReferenceTags(catalog.ref2va["Replace person"]), ["<Video 1>", "<Picture 1>"]);
+  for (const mode of ["i2va", "t2va", "ref2va", "continuation"]) {
+    assert.ok(Object.keys(catalog[mode]).length);
+    for (const [name, prompt] of Object.entries(catalog[mode])) {
+      assert.ok(name.trim() && prompt.trim());
+      const continuation = mode === "continuation";
+      if (mode === "ref2va") assert.ok(promptReferenceTags(prompt).length, name);
+      else assert.deepEqual(promptReferenceTags(prompt), [], name);
+      const settings = values({ mode: continuation ? "t2va" : mode, prompt, references });
+      const graph = buildVideoPrompt(settings, director, asset, null, continuation ? "saved" : "").prompt;
+      assert.equal(graph.h3_conditioning.inputs.prompt, prompt);
+    }
+  }
+});
 
 test("REF2VA pairs video soundtracks by slot and numbers them before standalone audio", () => {
   const sound = postAsset(Buffer.from("RIFF0000WAVEfmt "), "audio");
@@ -39,6 +61,42 @@ test("REF2VA pairs video soundtracks by slot and numbers them before standalone 
     assert.throws(() => buildVideoPrompt({ ...settings, references: invalid }, director), { name: "Error" });
   }
   assert.throws(() => postAsset(imageBytes, "audio"), /WAV/);
+});
+
+test("REF2VA isolates only selected photos and scales only selected video inputs", () => {
+  const image = { kind: "image", name: asset.name };
+  const video = { kind: "video", name: postAsset(Buffer.from("0000ftypisom"), "video").name, soundtrack: true };
+  const settings = values({ mode: "ref2va", references: [image, video], scaleMode: "dimensions", width: 704, height: 1280 });
+  const build = (references, catalog = director) => buildVideoPrompt({ ...settings, references }, catalog).prompt;
+  const original = build([image, video]);
+  const defaults = build([{ ...image, identityOnly: false }, { ...video, quality: "native" }], { ...director, maskModels: [], referenceQualities: [] });
+  assert.equal(defaults.h3_continue.inputs.model_id, original.h3_continue.inputs.model_id);
+  assert.deepEqual(JSON.parse(defaults.h3_continue.inputs.model_id).references, [image, video]);
+  assert.equal(defaults.h3_identity_sam, undefined);
+  assert.equal(defaults.h3_ref_video_0.inputs.quality, undefined);
+
+  const person = { ...image, identityOnly: true };
+  const reduced = { ...video, quality: "balanced" };
+  const references = [person, image, person, reduced, video];
+  const graph = build(references);
+  const profile = JSON.parse(graph.h3_continue.inputs.model_id);
+  assert.deepEqual(profile.references, references);
+  assert.equal(profile.identityModel, director.maskModels[0]);
+  assert.equal(graph.h3_identity_text.inputs.text, "person");
+  assert.equal(graph.h3_ref_image_0_detect.inputs.individual_masks, true);
+  assert.deepEqual(graph.h3_ref_image_0.inputs.masks, ["h3_ref_image_0_detect", 0]);
+  assert.equal(graph.h3_ref_image_1.class_type, "LoadImage");
+  assert.deepEqual(graph.h3_ref_image_2_detect.inputs.model, graph.h3_ref_image_0_detect.inputs.model);
+  assert.deepEqual(graph.h3_conditioning.inputs["ref_images.ref_image_0"], ["h3_ref_image_0", 0]);
+  assert.deepEqual(graph.h3_ref_video_0.inputs, { ...original.h3_ref_video_0.inputs, quality: "balanced" });
+  assert.equal(graph.h3_ref_video_1.inputs.quality, undefined);
+  for (const key of ["width", "height", "length", "ref_video_audios.ref_video_audio_0"]) {
+    assert.deepEqual(graph.h3_conditioning.inputs[key], original.h3_conditioning.inputs[key]);
+  }
+  assert.throws(() => build([person], { ...director, maskModels: [] }), /Install SAM3/);
+  assert.throws(() => build([reduced], { ...director, referenceQualities: [] }), /Restart ComfyUI/);
+  assert.throws(() => build([{ ...image, identityOnly: "yes" }]), /Identity only/);
+  assert.throws(() => build([{ ...video, quality: "unlimited" }]), /Reference quality/);
 });
 
 test("Refinement samples the selected state once with separate controls and retains the original cut", () => {
@@ -135,6 +193,26 @@ test("H3 scopes sampling headroom to compatible graphs with Low VRAM off", () =>
   assert.deepEqual(graph.h3_noise, before.h3_noise);
   const low = buildVideoPrompt({ ...settings, lowVram: true }, director).prompt;
   assert.ok(!low.h3_headroom && low.h3_low_attention && low.h3_low_ff);
+});
+
+test("Qwen headroom wraps only REF2VA video conditioning, keeping the same generation and continuation settings", () => {
+  const video = { kind: "video", name: postAsset(Buffer.from("0000ftypisom"), "video").name, soundtrack: true, quality: "balanced" };
+  const settings = values({ mode: "ref2va", references: [video], lowVram: false, randomSeed: false, seed: 123456789012345 });
+  const older = { ...director, nodes: director.nodes.filter((node) => node !== "ArcshiftH3EncoderHeadroom") };
+  const before = buildVideoPrompt(settings, older).prompt;
+  const graph = buildVideoPrompt(settings, director).prompt;
+  assert.deepEqual(graph.h3_encoder_headroom, { class_type: "ArcshiftH3EncoderHeadroom", inputs: {
+    clip: ["h3_clip", 0], vae: ["h3_vae", 0], audio_vae: ["h3_audio_vae", 0],
+  } });
+  assert.deepEqual(graph.h3_conditioning.inputs, { ...before.h3_conditioning.inputs, clip: ["h3_encoder_headroom", 0] });
+  for (const id of ["h3_noise", "h3_continue", "h3_sample", "h3_headroom", "h3_unload_encoder", "h3_ref_video_0"]) {
+    assert.deepEqual(graph[id], before[id]);
+  }
+  for (const bypass of [before, buildVideoPrompt({ ...settings, lowVram: true }, director).prompt,
+    buildVideoPrompt({ ...settings, references: [{ kind: "image", name: asset.name }] }, director).prompt]) {
+    assert.equal(bypass.h3_encoder_headroom, undefined);
+    assert.deepEqual(bypass.h3_conditioning.inputs.clip, ["h3_clip", 0]);
+  }
 });
 
 test("Video timings measure setup and sampler startup separately and stop before approval", () => {

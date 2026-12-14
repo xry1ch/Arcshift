@@ -11,6 +11,7 @@ import { I2I_DEFAULTS } from "../i2i.mjs";
 import { makePng } from "./png.mjs";
 import { POST_DEFAULTS, POST_CLASSES } from "../post.mjs";
 import { VIDEO_DEFAULTS, VIDEO_CLASSES, VIDEO_ENHANCE_NODE } from "../video.mjs";
+import { REFERENCE_QUALITIES } from "../public/video-size.js";
 import { STUDIO_REFMODS_DIRECTORY } from "../refmod-library.mjs";
 
 export const CATALOG = {
@@ -26,6 +27,7 @@ export const CATALOG = {
   textEncoders: [...new Set([DEFAULTS.textEncoder, EDIT_DEFAULTS.textEncoder, I2I_DEFAULTS.textEncoder, VIDEO_DEFAULTS.textEncoder])], vaes: [...new Set([DEFAULTS.vae, EDIT_DEFAULTS.vae, I2I_DEFAULTS.vae, VIDEO_DEFAULTS.vae, VIDEO_DEFAULTS.audioVae])],
   loras: ["KREA/studio-portrait.safetensors", "KREA/nested/other.safetensors", "H3/other.safetensors", "KREA 2/other.safetensors", "Other/KREA/other.safetensors"],
   maskModels: [EDIT_DEFAULTS.maskModel],
+  referenceQualities: REFERENCE_QUALITIES,
   visionModels: [I2I_DEFAULTS.character.model, "other-vision-model"],
   samplers: ["euler", "heun"], schedulers: ["beta", "normal"],
   nodes: ["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoader", "EmptyLatentImage", "CLIPTextEncode",
@@ -85,6 +87,7 @@ export function createMockComfy({ pruna, previewPng, videoVisionModels = CATALOG
       SeedVR2LoadDiTModel: { model: ["COMBO", { options: CATALOG.ditModels }], device: ["COMBO", { options: CATALOG.devices }] },
       SeedVR2LoadVAEModel: { model: ["COMBO", { options: CATALOG.upscaleVaes }] },
     }[name] || {};
+    if (name === "ArcshiftH3VideoReference") return { [name]: { input: { required, optional: { quality: [CATALOG.referenceQualities] } } } };
     const optional = { image: ["IMAGE"], reference_image: ["IMAGE"] };
     if (videoEnhanceTemperature) optional.temperature = ["FLOAT", { default: 0.7, min: 0, max: 1, step: 0.01 }];
     if (name === VIDEO_ENHANCE_NODE && bundledVideoEnhance) Object.assign(optional, {

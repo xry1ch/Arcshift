@@ -78,6 +78,10 @@ Require a pose image and a saved character to run Character Swap. Keep the origi
 
 Use the Standard and Director segments only in Video Generation, next to MiniMax H3. Keep the same prompt, media, model settings and queue across views. Both views support Image, Text and References. Show the optional ending frame under the first frame and keep reference tags beside the media they identify.
 
+Place the Identity only switch under each reference photo. Give each video reference its own Fast, Balanced, Quality and Native segments and a Use soundtrack switch. Explain the reference size beside these controls and keep the output resolution independent.
+
+Put Templates beside Prompt in both video views and beside What happens next? in Continue video. Scope the list and favorites to the active mode. Preview the text and missing references on hover or keyboard focus. Apply only on selection and keep Undo close to the edited field.
+
 In Director, place timing and take controls below the prompt. Put a horizontal timeline below Preview, with approved clip thumbnails, durations, the selected cut, playback, import and render. Keep advanced transition, context and seed controls in the continuation dialog. Keep Standard as the initial view.
 
 Use the shared three-way selector for Fast, Balanced and Quality under Performance. Show the effective settings and clear the selection for custom values. In Director, keep Dialogue beside the prompt and Finish clip on the selected timeline shot. Use sliders with visible values for time, steps and strength. Offer proportional sizes before custom dimensions. Show generation timings on demand.
