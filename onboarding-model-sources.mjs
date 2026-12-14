@@ -1,6 +1,7 @@
 import { CHARACTER_SWAP_MODELS } from "./character-swap.mjs";
 import { EDIT_DEFAULTS } from "./klein.mjs";
 import { PRUNA_DEFAULTS } from "./pruna.mjs";
+import { QWEN_EDIT_DEFAULTS } from "./qwen-image-edit.mjs";
 import { VIDEO_DEFAULTS } from "./video.mjs";
 import { DEFAULTS } from "./workflow.mjs";
 
@@ -12,7 +13,9 @@ const kreaTurboLocal = "krea2Turbo_fp8_scaled_v10.safetensors";
 const kreaTurboRelease = "krea2_turbo_fp8_scaled.safetensors";
 const kleinRelease = EDIT_DEFAULTS.model;
 const kleinHub = "https://huggingface.co/Comfy-Org/Flux-2-Klein-9B/blob/main/split_files";
+const qwenImageHub = "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/blob/main";
 const characterSwapLora = CHARACTER_SWAP_MODELS.lora.split(/[\\/]/).at(-1);
+export const modelPathKey = (name) => name.replaceAll("\\", "/").toLowerCase();
 const modelFilename = (name) => typeof name === "string" ? name.split(/[\\/]/).at(-1).toLowerCase() : "";
 
 export function isOfficialKreaTurboModel(name) {
@@ -20,8 +23,48 @@ export function isOfficialKreaTurboModel(name) {
   return filename === kreaTurboLocal.toLowerCase() || filename === kreaTurboRelease;
 }
 
-export function isOfficialKleinModel(name) {
-  return modelFilename(name) === kleinRelease;
+export function isExactModelFile(file, candidate) {
+  return modelPathKey(candidate) === modelPathKey(file.filename);
+}
+
+export function isRecommendedFile(file, candidate) {
+  const name = modelFilename(candidate);
+  return name === modelFilename(file.filename) || name === modelFilename(file.sourceFilename);
+}
+
+export function matchesModelFile(packId, file, candidate, families) {
+  const name = modelFilename(candidate);
+  if (!name) return false;
+  if (name === modelFilename(file.filename)) return true;
+  if (packId === "character-swap") return false;
+  if (file.aliases?.some((alias) => modelFilename(alias) === name)) return true;
+  if (!/\.(?:safetensors|sft|ckpt|pt2?|pth|bin|pkl)$/.test(name)) return false;
+
+  const stem = name.replace(/[^a-z0-9]/g, "");
+  if (file.folder === "diffusion_models" && (name.includes("ref2va") || /(?:^|[_-])(vae|lora|upsampler)[_-]|^qwen3vl/.test(name))) return false;
+  if (file.id === "krea2-model" && isOfficialKreaTurboModel(name)) return false;
+  const family = file.folder === "diffusion_models" && families?.[modelPathKey(candidate)];
+  if (family) {
+    if (file.id === "krea2-official") return false;
+    return family === packId || (packId === "h3-image" && family === "h3-video");
+  }
+  const h3Image = name.startsWith("minimax_h3_image_");
+  const h3Video = !h3Image && (name === modelFilename(VIDEO_DEFAULTS.model) || /minimax.*h3/.test(name));
+  switch (file.id) {
+    case "krea2-model": return /^krea2(?!\d)/.test(stem);
+    case "klein-model": return /^(flux2)?klein9b/.test(stem);
+    case "krea2-text-encoder": return stem.startsWith("qwen3vl4b");
+    case "krea2-vae": return stem.startsWith("wan21vae");
+    case "klein-text-encoder": return stem.startsWith("qwen38b");
+    case "klein-vae": return stem.startsWith("flux2vae");
+    case "h3-image-model": return h3Image || h3Video;
+    case "h3-video-model": return h3Video;
+    case "h3-image-text-encoder": return name.startsWith("qwen3vl_32b_minimax_h3_");
+    case "h3-image-vae": return name.startsWith("minimax_h3_image_vae_");
+    case "h3-video-vae": return name.startsWith("minimax_h3_video_vae_");
+    case "h3-video-audio-vae": return name.startsWith("minimax_h3_audio_vae_");
+    default: return false;
+  }
 }
 
 // Byte counts come from the linked files' Git LFS pointers. Dates are their uploads on Hugging Face.
@@ -44,6 +87,11 @@ const h3Image = {
       name: "MiniMax H3 Image (W4A8)",
       filename: PRUNA_DEFAULTS.model,
       folder: "diffusion_models",
+      aliases: [
+        "minimax_h3_image_pruned_bf16.safetensors",
+        "minimax_h3_image_pruned_int8_convrot.safetensors",
+        "minimax_h3_image_pruned_nvfp4.safetensors",
+      ],
       bytes: 12_549_794_530,
       sourceUrl: `${h3Hub}/diffusion_models/${PRUNA_DEFAULTS.model}`,
       sourceDate: "2026-11-10",
@@ -140,7 +188,7 @@ export const EDIT_PACKS = [
         name: "FLUX.2 Klein 9B (FP8)",
         filename: kleinRelease,
         folder: "diffusion_models",
-        aliases: [`KLEIN 9b/${kleinRelease}`],
+        aliases: [`KLEIN 9b/${kleinRelease}`, "flux-2-klein-9b.safetensors"],
         bytes: 9_433_061_528,
         requiresAuthentication: true,
         sourceUrl: `https://huggingface.co/black-forest-labs/FLUX.2-klein-9b-fp8/blob/main/${kleinRelease}`,
@@ -167,6 +215,47 @@ export const EDIT_PACKS = [
     ],
   },
   h3Image,
+  {
+    id: "qwen-image-2.1",
+    name: "Qwen Image 2.1",
+    files: [
+      {
+        id: "qwen-image-2.1-model",
+        name: "Qwen Image 2.1 (INT8 ConvRot)",
+        filename: QWEN_EDIT_DEFAULTS.model,
+        folder: "diffusion_models",
+        aliases: [
+          "qwen_image_2.1_bf16.safetensors",
+          "qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
+          "qwen-image-2.1-step90000-FP8-comfy.safetensors",
+          "qwen-image-2.1-step90000-NVFP4-comfy.safetensors",
+          "chatrlabs_qwen_image21_step90000_bf16.safetensors",
+        ],
+        bytes: 7_256_783_064,
+        sourceUrl: `${qwenImageHub}/diffusion_models/${QWEN_EDIT_DEFAULTS.model}`,
+        sourceDate: "2026-09-19",
+      },
+      {
+        id: "qwen-image-2.1-text-encoder",
+        name: "Qwen3-VL 8B (INT8 ConvRot)",
+        filename: QWEN_EDIT_DEFAULTS.textEncoder,
+        folder: "text_encoders",
+        aliases: ["qwen3vl_8b_bf16.safetensors", "qwen3vl_8b_w4a8.safetensors"],
+        bytes: 9_350_798_360,
+        sourceUrl: `${qwenImageHub}/text_encoders/${QWEN_EDIT_DEFAULTS.textEncoder}`,
+        sourceDate: "2026-09-15",
+      },
+      {
+        id: "qwen-image-2.1-vae",
+        name: "Qwen Image 2.1 VAE (BF16)",
+        filename: QWEN_EDIT_DEFAULTS.vae,
+        folder: "vae",
+        bytes: 675_509_688,
+        sourceUrl: `${qwenImageHub}/vae/${QWEN_EDIT_DEFAULTS.vae}`,
+        sourceDate: "2026-09-18",
+      },
+    ],
+  },
 ];
 
 export const VIDEO_PACKS = [

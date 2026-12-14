@@ -34,6 +34,12 @@ _LM_STUDIO_ALIASES = {
 NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
 
+try:
+    from .model_library import NODE_CLASS_MAPPINGS as model_loaders
+    NODE_CLASS_MAPPINGS.update(model_loaders)
+except ImportError as error:
+    logging.warning("Arcshift model discovery unavailable: %s", error)
+
 
 def _register_missing(module_name, classes):
     aliases = {name: canonical for canonical in classes for name in (

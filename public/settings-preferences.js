@@ -2,7 +2,7 @@ const themes = [
   ["midnight", "Midnight"], ["light", "Light"], ["retrowave", "Retrowave"],
 ];
 const models = [
-  ["krea2", "Krea 2"], ["klein", "Klein 9B"], ["h3-image", "MiniMax H3 Image"], ["h3-video", "MiniMax H3 Video"],
+  ["krea2", "Krea 2"], ["klein", "Klein 9B"], ["h3-image", "MiniMax H3 Image"], ["qwen-image-2.1", "Qwen Image 2.1"], ["h3-video", "MiniMax H3 Video"],
 ];
 const workspaces = [
   ["generation", "Image Generation"], ["edit", "Image Edit"], ["i2i", "Image 2 Image"],

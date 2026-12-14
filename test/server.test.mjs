@@ -11,6 +11,7 @@ import { APP_VERSION } from "../server-version.mjs";
 import { DEFAULTS } from "../workflow.mjs";
 import { createMockComfy, CATALOG } from "./mock-comfy.mjs";
 import { EDIT_DEFAULTS } from "../klein.mjs";
+import { QWEN_EDIT_DEFAULTS } from "../qwen-image-edit.mjs";
 import { VIDEO_DEFAULTS } from "../video.mjs";
 import { POST_DEFAULTS } from "../post.mjs";
 import { GENERATION_PACKS, VIDEO_PACKS } from "../onboarding-model-sources.mjs";
@@ -501,7 +502,7 @@ test("the onboarding preview simulates setup without touching the normal service
 
   const editPath = "/api/setup/image-models?stage=edit";
   const edit = await get(editPath);
-  assert.deepEqual(edit.packs.map(({ id }) => id), ["klein", "h3-image"]);
+  assert.deepEqual(edit.packs.map(({ id }) => id), ["klein", "h3-image", "qwen-image-2.1"]);
   assert.equal(file(edit.packs, "klein-model").filename, officialKlein);
   assert.deepEqual(edit.packs[1].files.map(({ id }) => id), h3ImageFileIds);
   assert.ok(edit.packs[1].files.every(({ installed }) => installed));
@@ -632,9 +633,22 @@ test("the live onboarding preview uses ComfyUI and disk data with simulated down
   assert.equal(file(await get(endpoint + "?stage=edit"), missing.id).installed, true);
   assert.equal((await post("/api/setup/finish", { files: [missing.id] })).status, 200);
   await assert.rejects(stat(downloadedPath), { code: "ENOENT" });
-  for (const stage of ["edit", "video"]) {
-    assert.equal((await post("/api/setup/finish", { stage, files: [] })).status, 200);
+  const originalModels = CATALOG.models;
+  const editEndpoint = endpoint + "?stage=edit";
+  const qwenId = "qwen-image-2.1-model";
+  try {
+    CATALOG.models = [...originalModels.filter((name) => name !== QWEN_EDIT_DEFAULTS.model), "qwen_image_2.1_bf16.safetensors"];
+    const compatible = file(await get(editEndpoint), qwenId);
+    assert.equal(compatible.location, "qwen_image_2.1_bf16.safetensors");
+    assert.equal(compatible.installed, false);
+    assert.equal((await post("/api/setup/finish", { stage: "edit", files: [qwenId] })).status, 200);
+    const download = await post(editEndpoint, { files: [qwenId] });
+    assert.equal(download.status, 200);
+    assert.ok(Number.isFinite(file(await download.json(), qwenId).progress));
+  } finally {
+    CATALOG.models = originalModels;
   }
+  assert.equal((await post("/api/setup/finish", { stage: "video", files: [] })).status, 200);
   const loraFolders = { global: false, folders: { krea2: "KREA/nested" } };
   assert.equal((await post("/api/setup/finish", { stage: "loras", loraFolders })).status, 200);
   const saveStorage = (storage) => post("/api/setup/finish", { stage: "storage", storage });
@@ -970,6 +984,94 @@ test("propaga validación de ComfyUI y bloquea acceso externo y referencias de a
     assert.equal((await call(`/api/image?${query}`)).status, 400);
   }
   assert.throws(() => createApp({ comfyUrl: "http://external.example" }), /local HTTP/);
+});
+
+test("a loose Qwen finetune unlocks editing and leaves the recommended download selectable", async (t) => {
+  const { model, textEncoder, vae } = QWEN_EDIT_DEFAULTS;
+  const inventory = CATALOG.inventory;
+  const originals = [CATALOG.models, CATALOG.textEncoders, CATALOG.vaes];
+  t.after(() => {
+    CATALOG.inventory = inventory;
+    [CATALOG.models, CATALOG.textEncoders, CATALOG.vaes] = originals;
+  });
+  CATALOG.models = CATALOG.models.filter((name) => name !== model);
+  CATALOG.textEncoders = CATALOG.textEncoders.filter((name) => name !== textEncoder);
+  CATALOG.vaes = CATALOG.vaes.filter((name) => name !== vae);
+  CATALOG.inventory = {
+    root: ["Portrait.safetensors", "Other.safetensors", textEncoder, vae],
+    families: { "@root/portrait.safetensors": "qwen-image-2.1", "@root/other.safetensors": "klein" },
+  };
+  const { data: setup } = await call("/api/setup/image-models?stage=edit");
+  const files = setup.packs.find((pack) => pack.id === "qwen-image-2.1").files;
+  assert.deepEqual(files.map((file) => file.installed), [false, true, true]);
+  assert.equal(files[0].location, "@root/Portrait.safetensors");
+  const { data } = await call("/api/bootstrap?panel=qwen");
+  assert.equal(data.modelSetup, null);
+  assert.deepEqual(data.catalog.models, [files[0].location]);
+  const upload = await fetch(origin + "/api/post-upload?kind=image&panel=edit", {
+    method: "POST", headers: { "Content-Type": "image/png" }, body: makePng(64, 64),
+  });
+  const edit = await call("/api/generate", { ...data.defaults, panel: "qwen", prompt: "Change sky", source: (await upload.json()).name });
+  assert.equal(edit.status, 200, JSON.stringify(edit.data));
+  const job = mock.jobs.get(edit.data.id);
+  assert.equal(job.graph["19:1"].class_type, "ArcshiftRootUNETLoader");
+  assert.equal(job.graph["19:1"].inputs.unet_name, "Portrait.safetensors");
+  assert.equal(job.graph["19:13"].class_type, "ArcshiftRootCLIPLoader");
+  assert.equal(job.graph["19:4"].class_type, "ArcshiftRootVAELoader");
+  job.status = "saved";
+  mock.startNext();
+});
+
+test("Qwen Image Edit bootstraps, submits ordered references and compares the source", async () => {
+  const { data: bootstrap } = await call("/api/bootstrap?panel=qwen");
+  assert.equal(bootstrap.connectionError, null);
+  assert.equal(bootstrap.modelSetup, null);
+  assert.deepEqual(bootstrap.catalog.models, [QWEN_EDIT_DEFAULTS.model]);
+  assert.equal(bootstrap.defaults.processingMP, 1);
+  assert.ok(bootstrap.catalog.samplers.includes("heun"));
+  assert.ok(bootstrap.catalog.schedulers.includes("normal"));
+  assert.ok(bootstrap.catalog.loras.length);
+  assert.ok(bootstrap.presets.length);
+  const upload = async (width, height) => {
+    const response = await fetch(origin + "/api/post-upload?kind=image&panel=edit", {
+      method: "POST", headers: { "Content-Type": "image/png" }, body: makePng(width, height),
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).name;
+  };
+  const [source, first, second] = await Promise.all([upload(641, 481), upload(256, 256), upload(256, 384)]);
+  mock.setNodeError("Flux2Scheduler", 500);
+  try {
+    const selection = await call("/api/mask", { panel: "qwen", source: second, target: "jacket", model: EDIT_DEFAULTS.maskModel });
+    assert.equal(selection.status, 200, JSON.stringify(selection.data));
+    mock.jobs.get(selection.data.id).status = "saved";
+    mock.startNext();
+  } finally {
+    mock.setNodeError("Flux2Scheduler", null);
+  }
+  const settings = {
+    ...bootstrap.defaults, panel: "qwen", source, references: [first, second],
+    prompt: "Use <image2> and <image3> to edit <image1>.", negative: "blur",
+    sampler: "heun", scheduler: "normal", cfg: 2,
+  };
+  const edit = await call("/api/generate", settings);
+  assert.equal(edit.status, 200, JSON.stringify(edit.data));
+  assert.equal(edit.data.workspaceId, "qwen-edit");
+  const job = mock.jobs.get(edit.data.id);
+  assert.equal(job.graph.source.inputs.image, source);
+  const conditioning = job.graph.qwen_conditioning.inputs;
+  assert.equal(conditioning.negative_prompt, "blur");
+  assert.equal(job.graph["2"].inputs.sampler_name, "heun");
+  assert.equal(job.graph["2"].inputs.scheduler, "normal");
+  assert.equal(job.graph["2"].inputs.cfg, 2);
+  assert.equal(job.graph[conditioning["images.image_2"][0]].inputs.image, first);
+  assert.equal(job.graph[conditioning["images.image_3"][0]].inputs.image, second);
+  assert.equal(job.extra.framefield_saved_image.workspaceId, "qwen-edit");
+  job.status = "approval";
+  const { data: review } = await call(`/api/jobs/${edit.data.id}`);
+  assert.equal(review.sourceImage, `/api/image?filename=${source}&subfolder=&type=input`);
+  assert.equal((await call("/api/decision", { id: edit.data.id, requestId: review.approval.request_id, decision: "accept" })).status, 200);
+  assert.equal((await call("/api/generate", { ...settings, references: Array(10).fill(first) })).status, 400);
 });
 
 test("edit uploads, optional reference, SAM selection and masked approval share the native queue", async () => {

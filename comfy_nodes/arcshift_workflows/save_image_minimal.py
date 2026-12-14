@@ -166,7 +166,10 @@ class _MetadataReader:
         resolved = self.scalar(value, consumer_id)
         if isinstance(resolved, str):
             return resolved
-        inputs = self.node(node_id).get("inputs", {})
+        node = self.node(node_id)
+        inputs = node.get("inputs", {})
+        if node.get("class_type") == "TextEncodeQwenImage21":
+            return self.scalar(inputs.get("prompt"), node_id)
         texts = []
         for name, source in inputs.items():
             if name in ("text", "text_g", "text_l", "positive", "positive_prompt", "conditioning") or name.startswith("conditioning_"):
@@ -211,6 +214,7 @@ class _MetadataReader:
         return values
 
     def from_image(self, node_id):
+        source_file = None
         for source_id, node in self.upstream(
             node_id, skip=("model", "clip", "vae", "positive", "negative")
         ):
@@ -220,11 +224,11 @@ class _MetadataReader:
                 and ("positive" in inputs or "positive_prompt" in inputs)
             ):
                 return self.generation(source_id)
-            if self.read_files and node.get("class_type") in ("LoadImage", "LoadImageOutput"):
+            if source_file is None and self.read_files and node.get("class_type") in ("LoadImage", "LoadImageOutput"):
                 image = self.scalar(inputs.get("image"), source_id)
                 if isinstance(image, str):
-                    return _metadata_from_file(folder_paths.get_annotated_filepath(image))
-        return {}
+                    source_file = image
+        return _metadata_from_file(folder_paths.get_annotated_filepath(source_file)) if source_file is not None else {}
 
 
 def _metadata_from_file(path):

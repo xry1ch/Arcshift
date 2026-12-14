@@ -163,7 +163,7 @@
             </div>
             <p class="input-hint swap-profile-status" id="swap-library-status" role="status" hidden></p>
           </section>
-          <section class="form-section prompt-section" data-panel-only="generation edit i2i character character-swap pruna video">
+          <section class="form-section prompt-section" data-panel-only="generation edit qwen i2i character character-swap pruna video">
             <div class="section-heading">
               <h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-text"/></svg>Prompt</h2>
               <div class="prompt-heading-actions">
@@ -321,7 +321,30 @@
               </summary>
               <div class="reference-body">
                 <p class="input-hint">Use &lt;Picture 2&gt; onward in your prompt.</p>
-                <div id="pruna-reference-slots" class="pruna-reference-grid"></div>
+                <div id="pruna-reference-slots" class="pruna-reference-grid edit-reference-grid"></div>
+              </div>
+            </details>
+          </section>
+          <section class="pruna-edit-inputs" id="qwen-edit-inputs" data-panel-only="qwen" aria-labelledby="qwen-source-title" hidden>
+            <div class="section-heading">
+              <h2 class="heading-with-icon" id="qwen-source-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Image to edit</h2>
+              <div class="character-source-actions">
+                <code class="quiet pruna-picture-label">&lt;image1&gt;</code>
+                <button id="qwen-source-paste" class="character-media-button" type="button" aria-label="Paste source image" title="Paste source image (Ctrl+V)"><svg class="heading-icon" aria-hidden="true"><use href="#character-paste-icon"/></svg>Paste</button>
+              </div>
+            </div>
+            <div id="qwen-source-slot"></div>
+            <div class="processing-row"><label for="qwen-processing-size">Processing size</label><select id="qwen-processing-size" form="generation-form" data-setting="processingMP"><option value="4">4 MP</option><option value="2">2 MP</option><option value="1">1 MP</option><option value="0.5">0.5 MP</option></select></div>
+            <p id="qwen-image-error" class="error-message" role="alert" hidden></p>
+            <details class="reference-input pruna-edit-references" open>
+              <summary>
+                <span class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-reference"/></svg>Reference images</span>
+                <span id="qwen-reference-count" class="quiet" aria-live="polite"></span>
+                <svg class="heading-icon chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+              </summary>
+              <div class="reference-body">
+                <p class="input-hint">Use &lt;image2&gt; onward in your prompt to refer to these images.</p>
+                <div id="qwen-reference-slots" class="pruna-reference-grid edit-reference-grid"></div>
               </div>
             </details>
           </section>
@@ -358,7 +381,7 @@
               </svg>
               <span id="generate-label">Generate image</span>
             </button>
-            <div class="compose-meta" data-panel-only="generation edit i2i character character-swap pruna video">
+            <div class="compose-meta" data-panel-only="generation edit qwen i2i character character-swap pruna video">
               <span class="quiet" id="prompt-count">0 characters</span><kbd id="generate-shortcut-hint">Ctrl + Enter</kbd>
             </div>
           </div>
@@ -374,15 +397,15 @@
           </div>
           <div class="inspector-header">
             <h2 id="inspector-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tune"/></svg>Settings</h2>
-            <nav class="inspector-nav" role="tablist" aria-label="Settings sections" data-panel-only="generation edit i2i character character-swap pruna video">
+            <nav class="inspector-nav" role="tablist" aria-label="Settings sections" data-panel-only="generation edit qwen i2i character character-swap pruna video">
               <button type="button" id="inspector-tab-input" role="tab" aria-controls="inspector-panel-input" aria-selected="false" tabindex="-1" data-inspector-target="input" data-panel-only="video" hidden>Input</button>
               <button type="button" id="inspector-tab-settings" role="tab" aria-controls="inspector-panel-settings" aria-selected="true" tabindex="0" data-inspector-target="settings">Settings</button>
-              <button type="button" id="inspector-tab-loras" role="tab" aria-controls="inspector-panel-loras" aria-selected="false" tabindex="-1" data-inspector-target="loras" data-panel-only="generation edit i2i character character-swap pruna video">LoRAs</button>
-              <button type="button" id="inspector-tab-enhance" role="tab" aria-controls="inspector-panel-enhance" aria-selected="false" tabindex="-1" data-inspector-target="enhance" data-panel-only="generation edit video" hidden><span>Enhance</span></button>
-              <button type="button" id="inspector-tab-mask" role="tab" aria-controls="inspector-panel-mask" aria-selected="false" tabindex="-1" data-inspector-target="mask" data-panel-only="edit" hidden>Mask</button>
+              <button type="button" id="inspector-tab-loras" role="tab" aria-controls="inspector-panel-loras" aria-selected="false" tabindex="-1" data-inspector-target="loras" data-panel-only="generation edit qwen i2i character character-swap pruna video">LoRAs</button>
+              <button type="button" id="inspector-tab-enhance" role="tab" aria-controls="inspector-panel-enhance" aria-selected="false" tabindex="-1" data-inspector-target="enhance" data-panel-only="generation edit qwen video" hidden><span>Enhance</span></button>
+              <button type="button" id="inspector-tab-mask" role="tab" aria-controls="inspector-panel-mask" aria-selected="false" tabindex="-1" data-inspector-target="mask" data-panel-only="edit qwen" hidden>Mask</button>
               <button type="button" id="inspector-tab-character" role="tab" aria-controls="inspector-panel-character" aria-selected="false" tabindex="-1" data-inspector-target="character" hidden>Character</button>
               <button type="button" id="inspector-tab-refmod" role="tab" aria-controls="inspector-panel-refmod" aria-selected="false" tabindex="-1" data-inspector-target="refmod" data-panel-only="pruna video" hidden>RefMod</button>
-              <button type="button" id="inspector-tab-advanced" role="tab" aria-controls="inspector-panel-advanced" aria-selected="false" tabindex="-1" data-inspector-target="advanced" data-panel-only="generation edit i2i character pruna video">Advanced</button>
+              <button type="button" id="inspector-tab-advanced" role="tab" aria-controls="inspector-panel-advanced" aria-selected="false" tabindex="-1" data-inspector-target="advanced" data-panel-only="generation edit qwen i2i character pruna video">Advanced</button>
             </nav>
           </div>
           <div class="inspector-content">
@@ -655,7 +678,7 @@
                     </button>
                   </div>
                 </section>
-                <section class="form-section settings-section" data-panel-only="generation edit i2i character video">
+                <section class="form-section settings-section" data-panel-only="generation edit qwen i2i character video">
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-sampling"/></svg>Sampling</h2></div>
                   <div class="fields three" id="sampling-fields">
                     <div class="slider-field steps-field">
@@ -664,7 +687,7 @@
                       <input id="steps" data-setting="steps" type="number" min="1" max="10000" step="1" aria-label="Steps value" required>
                     </div>
                     <label>Sampler<select data-setting="sampler" aria-label="Sampler" id="sampler"></select></label>
-                    <label data-panel-only="generation i2i character video">Scheduler<select data-setting="scheduler" aria-label="Scheduler" id="scheduler"></select></label>
+                    <label data-panel-only="generation qwen i2i character video">Scheduler<select data-setting="scheduler" aria-label="Scheduler" id="scheduler"></select></label>
                   </div>
                   <div class="slider-field" id="character-denoise-field" data-panel-only="character" hidden>
                     <label for="character-denoise">Denoise</label>
@@ -733,17 +756,17 @@
                     <div class="video-switches"><div class="module-heading"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>Low VRAM</h3><label class="switch"><input data-setting="lowVram" type="checkbox" aria-label="Low VRAM"><span></span></label></div><div class="module-heading"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>H3 cache</h3><label class="switch"><input data-setting="h3Cache" type="checkbox" aria-label="H3 cache"><span></span></label></div></div>
                   </div>
                 </section>
-                <section class="form-section settings-section" data-panel-only="generation edit i2i character character-swap pruna video">
+                <section class="form-section settings-section" data-panel-only="generation edit qwen i2i character character-swap pruna video">
                   <div class="section-heading"><h2 id="seed-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#seed-dice-icon"/></svg><span class="heading-label">Seed</span></h2></div>
                   <div class="seed-row settings-seed"><label class="seed-field"><span class="sr-only">Seed</span><input data-setting="seed" id="seed" type="number" min="0" max="9007199254740991" step="1" aria-labelledby="seed-title" required></label><label class="seed-switch" title="Randomize seed"><svg aria-hidden="true"><use href="#seed-dice-icon"/></svg><span class="switch"><input type="checkbox" role="switch" aria-label="Randomize seed" data-setting="randomSeed"><span></span></span></label></div>
                 </section>
-                <section class="form-section settings-section" data-panel-only="generation edit i2i">
+                <section class="form-section settings-section" data-panel-only="generation edit qwen i2i">
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-finish"/></svg>Photo Finish</h2><label class="switch"><input type="checkbox" data-setting="finishEnabled" aria-label="Enable Photo Finish"><span></span></label></div>
                   <div class="finish-editor" id="finish-body" data-finish-settings="finish" hidden></div>
                 </section>
               </section>
               <section id="inspector-panel-enhance" role="tabpanel" aria-labelledby="inspector-tab-enhance" data-inspector-panel="enhance" hidden>
-                <section class="form-section" data-panel-only="generation edit" data-settings-disclosure>
+                <section class="form-section" data-panel-only="generation edit qwen" data-settings-disclosure>
                   <div class="module-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-enhance"/></svg>Enhance image prompt</h2><label class="switch"><input type="checkbox" data-setting="lmEnabled" aria-label="Enhance image prompt"><span></span></label></div>
                   <p class="input-hint">Use LM Studio to refine the prompt before generating.</p>
                   <div class="enhance-body" id="lm-body" hidden>
@@ -811,7 +834,7 @@
                 </section>
               </section>
               <section id="inspector-panel-mask" role="tabpanel" aria-labelledby="inspector-tab-mask" data-inspector-panel="mask" hidden>
-                <section class="form-section mask-section" data-panel-only="edit" data-settings-disclosure hidden>
+                <section class="form-section mask-section" data-panel-only="edit qwen" data-settings-disclosure hidden>
                   <div class="module-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-mask"/></svg>Mask</h2><label class="switch"><input type="checkbox" data-setting="maskEnabled" aria-label="Enable mask"><span></span></label></div>
                   <div id="mask-body" class="mask-body" hidden>
                     <div class="mask-settings-group">
@@ -824,6 +847,7 @@
                       <svg class="heading-icon" aria-hidden="true"><use href="#heading-expand"/></svg>
                     </button>
                     <div class="mask-task"><span id="mask-status" role="status" class="quiet"></span><button id="mask-cancel" type="button" class="queue-cancel" hidden>Cancel</button></div>
+                    <p id="mask-error" class="error-message" role="alert" hidden></p>
                     <details class="subdetails mask-settings-group mask-edges" open><summary><span class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tune"/></svg>Mask edges</span><span class="mask-edge-chevron" aria-hidden="true"></span></summary><div class="subdetails-content">
                       <div class="slider-field"><label for="mask-margin">Margin</label><input id="mask-margin" type="range" data-setting="maskMargin" min="0" max="64" step="1"><input aria-label="Margin value" type="number" data-setting="maskMargin" min="0" max="64" step="1"></div>
                       <div class="slider-field"><label for="mask-feather">Feather</label><input id="mask-feather" type="range" data-setting="maskFeather" min="0" max="64" step="1"><input aria-label="Feather value" type="number" data-setting="maskFeather" min="0" max="64" step="1"></div>
@@ -885,7 +909,7 @@
                 </section>
               </section>
               <section id="inspector-panel-loras" role="tabpanel" aria-labelledby="inspector-tab-loras" data-inspector-panel="loras" hidden>
-                <section class="form-section lora-section" data-panel-only="generation edit i2i character character-swap pruna video">
+                <section class="form-section lora-section" data-panel-only="generation edit qwen i2i character character-swap pruna video">
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg><span class="heading-label">LoRAs <span class="count-badge" id="lora-count">0</span></span></h2><button class="text-button" type="button" id="add-lora"><span aria-hidden="true">＋</span> Add</button></div>
                   <div class="lora-presets">
                     <label class="sr-only" for="lora-preset">LoRA preset</label>
@@ -918,7 +942,7 @@
                     <button id="pruna-reset" class="workspace-jump advanced-reset-button" type="button"><svg class="heading-icon" aria-hidden="true"><use href="#heading-restart"/></svg>Reset MiniMax H3 Image settings</button>
                   </footer>
                 </div>
-                <div class="advanced-settings" id="advanced" data-panel-only="generation edit i2i character">
+                <div class="advanced-settings" id="advanced" data-panel-only="generation edit qwen i2i character">
                   <section class="form-section advanced-group">
                     <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-model"/></svg>Models</h2></div>
                     <div class="advanced-fields">
@@ -930,12 +954,20 @@
                   <section class="form-section advanced-group">
                     <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tune"/></svg>Conditioning</h2></div>
                     <div class="advanced-fields">
-                      <label data-panel-only="generation i2i character">Negative prompt<textarea data-setting="negative" rows="2" spellcheck="false"></textarea></label>
+                      <label data-panel-only="generation qwen i2i character">Negative prompt<textarea data-setting="negative" rows="2" spellcheck="false"></textarea></label>
+                      <p class="input-hint" data-panel-only="qwen" hidden>Negative prompts take effect when CFG differs from 1.</p>
                       <label>CFG<input data-setting="cfg" type="number" min="0" max="100" step="0.1"></label>
                       <div class="slider-field" data-panel-only="generation"><label for="denoise">Denoise</label><input id="denoise" data-setting="denoise" type="range" min="0" max="1" step="0.01"><input aria-label="Denoise value" data-setting="denoise" type="number" min="0" max="1" step="0.01"></div>
                     </div>
                   </section>
-                  <section class="form-section advanced-group" data-panel-only="edit" hidden>
+                  <section class="form-section advanced-group" data-panel-only="qwen" hidden>
+                    <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>KV cache</h2></div>
+                    <div class="advanced-fields">
+                      <label>Cache device<select aria-label="Cache device" data-setting="cacheDevice"><option value="auto">Auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option><option value="off">Off</option></select></label>
+                      <label>Cache precision<select aria-label="Cache precision" data-setting="cacheDtype"><option value="default">Default</option><option value="int8">INT8</option><option value="int4">INT4</option></select></label>
+                    </div>
+                  </section>
+                  <section class="form-section advanced-group" data-panel-only="edit qwen" hidden>
                     <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-mask"/></svg>Mask</h2></div>
                     <div class="advanced-fields"><label>Automatic mask model<select id="mask-model" data-setting="maskModel"></select></label></div>
                   </section>
@@ -1201,6 +1233,7 @@
                 <label>Krea 2<input type="text" data-lora-folder="krea2" list="setup-lora-suggestions" placeholder="All folders" maxlength="512" spellcheck="false" autocomplete="off"></label>
                 <label>Klein 9B<input type="text" data-lora-folder="klein" list="setup-lora-suggestions" placeholder="All folders" maxlength="512" spellcheck="false" autocomplete="off"></label>
                 <label>MiniMax H3 Image<input type="text" data-lora-folder="h3-image" list="setup-lora-suggestions" placeholder="All folders" maxlength="512" spellcheck="false" autocomplete="off"></label>
+                <label>Qwen Image 2.1<input type="text" data-lora-folder="qwen-image-2.1" list="setup-lora-suggestions" placeholder="All folders" maxlength="512" spellcheck="false" autocomplete="off"></label>
                 <label>MiniMax H3 Video<input type="text" data-lora-folder="h3-video" list="setup-lora-suggestions" placeholder="All folders" maxlength="512" spellcheck="false" autocomplete="off"></label>
               </div>
               <datalist id="setup-lora-suggestions"></datalist>

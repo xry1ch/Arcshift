@@ -71,6 +71,7 @@ const WORKSPACES = [
   { id: "h3-generation", task: "generation", panel: "pruna", hash: "#image-generation-h3", workflow: "h3-image", name: "MiniMax H3 Image", mode: "t2i" },
   { id: "edit", task: "edit", panel: "edit", hash: "#image-edit", workflow: "klein", name: "Klein 9B" },
   { id: "h3-edit", task: "edit", panel: "pruna", hash: "#image-edit-h3", workflow: "h3-image", name: "MiniMax H3 Image", mode: "edit" },
+  { id: "qwen-edit", task: "edit", panel: "qwen", hash: "#image-edit-qwen", workflow: "qwen-image-2.1", name: "Qwen Image 2.1" },
   { id: "i2i", task: "i2i", panel: "i2i", hash: "#image-2-image", name: "Krea 2" },
   { id: "character", task: "character", panel: "character", hash: "#character", name: "Krea 2" },
   { id: "character-swap", task: "character", panel: "character-swap", hash: "#character-swap", name: "MiniMax H3 Image" },
@@ -106,6 +107,8 @@ function rememberWorkspace(current) {
 }
 let workspace = workspaceForRoute();
 let panel = workspace.panel;
+const isMaskWorkspace = () => panel === "edit" || panel === "qwen";
+const isImageEnhanceWorkspace = () => panel === "generation" || isMaskWorkspace();
 let inheritedPrompt;
 let rememberInputs = true;
 const profileSettings = new Map();
@@ -116,7 +119,7 @@ let characterProfiles;
 let swapMedia, swapProfiles, swapReferences;
 let postMedia;
 let videoMedia;
-let prunaMedia;
+let prunaMedia, qwenMedia;
 let refmodMedia, creatingRefmod = false;
 const queueFailures = new Set(["failed", "missing"]);
 const terminal = new Set(["saved", "discarded", "canceled", ...queueFailures]);
@@ -1048,16 +1051,14 @@ function renderRefmods() {
 }
 
 function renderForm() {
-  const editing = panel === "edit";
+  const editing = isMaskWorkspace();
   const i2i = panel === "i2i";
   const character = panel === "character";
   const post = panel === "post";
   const video = panel === "video";
   const pruna = panel === "pruna";
-  if (video || editing || panel === "generation") {
+  if (video || isImageEnhanceWorkspace()) {
     $(video ? "#video-enhance-body" : "#lm-body").append($("#enhance-connection"));
-  }
-  if (video || editing || panel === "generation") {
     const temperature = $(video ? "#video-enhance-temperature" : "#lm-temperature");
     const path = temperature.dataset.setting;
     setControl(temperature, get(path));
@@ -1083,10 +1084,10 @@ function renderForm() {
     for (const element of $$("[data-setting]")) setControl(element, get(element.dataset.setting));
     renderLoras(); syncControls(); return;
   }
-  $("#sampling-fields").className = `fields ${editing ? "two" : "three"}`;
+  $("#sampling-fields").className = `fields ${panel === "edit" ? "two" : "three"}`;
   $("#prompt").placeholder = video ? "Describe the scene, movement, dialogue and sound…" : editing ? "Describe what to change…" : hasCharacter ? "Describe the result, or add direction for Character Prompt…" : "Describe the image you want to create…";
   $("#seed-title .heading-label").textContent = video ? "Noise seed" : "Seed";
-  $("#seed").required = pruna;
+  $("#seed").required = pruna || panel === "qwen";
   if (video || pruna) renderRefmods();
   if (video) {
     videoMedia.render(bootstrap);
@@ -1117,7 +1118,7 @@ function renderForm() {
     settings.model = catalog.models.find((name) => normalized(name) === normalized(bootstrap.defaults.model)) || catalog.models[0];
     saveSettings();
   }
-  if (editing && catalog?.maskModels.length && !catalog.maskModels.some((name) => normalized(name) === normalized(settings.maskModel))) {
+  if (editing && catalog?.maskModels?.length && !catalog.maskModels.some((name) => normalized(name) === normalized(settings.maskModel))) {
     settings.maskModel = catalog.maskModels.find((name) => basename(name) === basename(bootstrap.defaults.maskModel)) || catalog.maskModels[0];
     saveSettings();
   }
@@ -1144,7 +1145,7 @@ function renderForm() {
       replacement.append(input); row.append(toggle, replacement); $("#character-sections").append(row);
     }
   }
-  if (!character && !i2i) {
+  if (isImageEnhanceWorkspace()) {
     renderEnhancePresets();
     renderImageModels();
     void loadImageModels();
@@ -1220,7 +1221,7 @@ function syncRefmodControls() {
 function syncControls() {
   const enhanceTab = $("#inspector-tab-enhance");
   const enhancementEnabled = panel === "video" ? settings[videoEnhanceSetting(settings)] === true
-    : ["generation", "edit"].includes(panel) && settings.lmEnabled === true;
+    : isImageEnhanceWorkspace() && settings.lmEnabled === true;
   enhanceTab.toggleAttribute("data-enabled", enhancementEnabled);
   enhanceTab.setAttribute("aria-description", enhancementEnabled ? "Prompt enhancement on" : "Prompt enhancement off");
 
@@ -1294,7 +1295,7 @@ function syncControls() {
     postMedia.refresh(); syncButtons(); return;
   }
   $("#lm-body").hidden = !settings.lmEnabled;
-  if (panel === "generation" || panel === "edit") {
+  if (isImageEnhanceWorkspace()) {
     $(".enhance-connection-fields").disabled = !settings.lmEnabled;
     $("#enhance-connection-note").hidden = true;
     syncEnhancePresetActions();
@@ -1324,6 +1325,8 @@ function syncControls() {
       || (element.closest("#character-use-image-options") && !describeImage)
       || (path === "visionModel" && !currentCharacterModels()?.models.length)
       || (path === "denoise" && characterTextOnly)
+      || (path === "negative" && panel === "qwen" && settings.cfg === 1)
+      || (path === "cacheDtype" && settings.cacheDevice === "off")
       || (path === "seed" && settings.randomSeed)
       || (path === "lm.seed" && settings.lm.randomSeed)
       || (path === "finish.seed" && settings.finish.randomSeed);
@@ -1376,6 +1379,7 @@ function syncButtons() {
   const missingActiveNode = renderOptionalNodeNotice();
   generateButton.disabled = !bootstrap?.catalog || isModelBlocked() || missingActiveNode || starting
     || (panel === "edit" && (!editMedia?.hasSource() || editMedia?.isBusy()))
+    || (panel === "qwen" && !qwenMedia?.ready())
     || (panel === "i2i" && (!i2iMedia?.hasSource() || i2iMedia?.isBusy()))
     || (panel === "character" && !characterReady())
     || (panel === "character-swap" && (!bootstrap?.catalog?.characterSwapModels || !swapMedia?.hasSource()
@@ -1386,19 +1390,19 @@ function syncButtons() {
     || (panel === "pruna" && (prunaMissing().length > 0 || (prunaEdit && !prunaMedia.ready())));
   $("#save-lora-preset").disabled = !settings;
   $("#save-character-preset").disabled = characterTab.hidden || !settings?.characterEnabled;
-  const openingImage = panel === "edit" && editMedia?.isLoading();
+  const openingImage = isMaskWorkspace() && editMedia?.isLoading();
   const working = !!(openingImage || starting) && !shuttingDown;
   const queued = queueFeedbackTimer !== undefined && !working && !shuttingDown;
   generateButton.toggleAttribute("data-working", working);
   generateButton.toggleAttribute("data-queued", queued);
   const action = openingImage ? "Opening image…"
-    : starting ? (panel === "edit" && editMedia?.isBusy() ? "Creating mask…" : "Adding…")
+    : starting ? (isMaskWorkspace() && editMedia?.isBusy() ? "Creating mask…" : "Adding…")
     : queued ? "Added to queue"
     : jobs.some((entry) => !terminal.has(entry.state.status)) ? "Add to queue"
     : panel === "video" ? "Generate video"
     : panel === "post" ? `Process ${settings?.post.mediaType || "image"}`
     : panel === "character-swap" ? "Swap character"
-    : panel === "edit" || prunaEdit ? "Edit image" : "Generate image";
+    : workspace.task === "edit" ? "Edit image" : "Generate image";
   if (generateLabel.textContent !== action) {
     generateLabel.textContent = action;
     playGlassCue(generateLabel, [{ opacity: .4, translate: "0 5px" }, {}], 220);
@@ -1687,7 +1691,7 @@ function renderImageModels() {
 }
 
 async function loadImageModels() {
-  if (!bootstrap || !settings?.lmEnabled || !["generation", "edit"].includes(panel)) return;
+  if (!bootstrap || !settings?.lmEnabled || !isImageEnhanceWorkspace()) return;
   const key = imageModelKey(settings.lm);
   if (imageModelDiscovery?.loading && imageModelDiscovery.key === key) return;
   const discovery = { key, loading: true };
@@ -1697,7 +1701,7 @@ async function loadImageModels() {
   catch (failure) { discovery.error = failure.message; }
   finally {
     discovery.loading = false;
-    if (imageModelDiscovery === discovery && bootstrap && ["generation", "edit"].includes(panel)) renderImageModels();
+    if (imageModelDiscovery === discovery && bootstrap && isImageEnhanceWorkspace()) renderImageModels();
   }
 }
 
@@ -2462,6 +2466,7 @@ async function generate(event) {
       if (enhance) values.enhanceSystemPrompt = videoPresets().find((item) => item.id === values.enhancePreset)?.text;
       Object.assign(values, await videoMedia.prepare(values, enhance));
     }
+    if (values.panel === "qwen") Object.assign(values, await qwenMedia.prepare(values));
     if (values.panel === "pruna" && values.mode === "edit") {
       const [source, ...references] = await prunaMedia.prepare();
       Object.assign(values, { source, references });
@@ -2655,7 +2660,7 @@ async function sendPreview(destination) {
     else await postMedia.transfer(file);
     if (job === sourceJob && location.hash === sourceRoute) {
       if (workspace !== target) location.hash = target.hash;
-      else if (destination === "edit") $(target.panel === "pruna" ? ".pruna-edit-inputs" : ".edit-inputs").scrollTop = 0;
+      else if (destination === "edit") $(`:is(.edit-inputs, .pruna-edit-inputs)[data-panel-only="${target.panel}"]`).scrollTop = 0;
     }
   } catch (failure) {
     if (job === sourceJob) error(failure.message, "#result-error");
@@ -2729,7 +2734,7 @@ async function refresh(transition) {
   try {
     const query = new URLSearchParams({ panel: requestedPanel });
     if (requestedWorkspace.mode) query.set("mode", requestedWorkspace.mode);
-    if (["generation", "edit", "i2i", "character"].includes(requestedPanel)) {
+    if (["generation", "edit", "qwen", "i2i", "character"].includes(requestedPanel)) {
       const saved = settings || read("settings", requestedWorkspace.id);
       for (const name of ["textEncoder", "vae"]) {
         if (typeof saved?.[name] === "string" && saved[name]) query.set(name, saved[name]);
@@ -2761,7 +2766,8 @@ async function refresh(transition) {
       applyAnimationDraft();
     }
     if (requestedWorkspace.task === "edit") {
-      await (requestedPanel === "pruna" ? prunaMedia : editMedia).load();
+      const media = { edit: editMedia, pruna: prunaMedia, qwen: qwenMedia }[requestedPanel];
+      await media.load();
       if (!current()) return;
     }
     if (requestedPanel === "character") {
@@ -2791,7 +2797,7 @@ async function refresh(transition) {
     if (current()) {
       connection.disabled = false; $("#generation-form").inert = !settings;
       editInputs.inert = !settings || panel !== "edit";
-      $(".pruna-edit-inputs").inert = !settings || workspace.mode !== "edit";
+      for (const section of $$(".pruna-edit-inputs")) section.inert = !settings || section.hidden;
       $("#character-composition").inert = !settings || panel !== "character";
       $("#swap-composition").inert = !settings || panel !== "character-swap";
       postMediaType.inert = !settings || panel !== "post";
@@ -3369,7 +3375,7 @@ async function switchPanel() {
   loraPresetName = workspaceLoraPreset();
   characterPresetName = read("characterPreset") || "";
   $("#generation-form").inert = true; $("#prompt").disabled = true; editInputs.inert = true; postMediaType.inert = true;
-  $(".pruna-edit-inputs").inert = true;
+  for (const section of $$(".pruna-edit-inputs")) section.inert = true;
   $("#character-composition").inert = true;
   $("#swap-composition").inert = true;
   setPromptExpanded(false);
@@ -3575,7 +3581,7 @@ document.addEventListener("input", (event) => {
   if (path === "lmEnabled") void loadImageModels();
   if (panel === "i2i" && path === "gridEnabled") void i2iMedia.load();
   if (workspace.task === "character" && path === "gridEnabled") syncCharacterLibrary();
-  if (panel === "edit" && ["processingMP", "maskEnabled", "maskAuto", "maskTarget", "maskMargin", "maskFeather", "maskModel"].includes(path)) editMedia.refresh();
+  if (isMaskWorkspace() && ["processingMP", "maskEnabled", "maskAuto", "maskTarget", "maskMargin", "maskFeather", "maskModel"].includes(path)) editMedia.refresh();
 });
 document.addEventListener("change", (event) => {
   const element = event.target;
@@ -3682,8 +3688,9 @@ $("#preview-image").addEventListener("error", () => { if (previewUrl) setPreview
 $("#preview-video").addEventListener("error", () => { if (!$("#preview-video").hidden) setPreviewStatus("Could not play the video. Check that ComfyUI is running and your browser supports its codec."); });
 
 const panelActive = (name) => panel === name && !isModelBlocked();
-editMedia = createEditMedia({ api, getSettings: () => panel === "edit" ? settings : profileSettings.get("edit"), getCatalog: () => panel === "edit" ? bootstrap?.catalog : null, isEdit: () => panelActive("edit"), onBusyChange: syncButtons,
-  onSourceChange: (source) => prunaMedia?.setSharedSource(source) });
+editMedia = createEditMedia({ api, getSettings: () => isMaskWorkspace() ? settings : profileSettings.get("edit"), getCatalog: () => isMaskWorkspace() ? bootstrap?.catalog : null, isEdit: () => panelActive("edit"),
+  isMaskWorkspace: () => isMaskWorkspace() && !isModelBlocked(), isQwen: () => panelActive("qwen"), onBusyChange: syncButtons,
+  onSourceChange: (source) => { prunaMedia?.setSharedSource(source); qwenMedia?.setSharedSource(source); } });
 i2iMedia = createI2iMedia({ api, getSettings: () => panel === "i2i" ? settings : profileSettings.get("i2i"), isActive: () => panelActive("i2i"), onBusyChange: syncButtons,
   onChange: () => store("settings", panel === "i2i" ? settings : profileSettings.get("i2i"), "i2i"),
   getSharedLibraryTarget: () => {
@@ -3719,6 +3726,7 @@ videoMedia = createVideoMedia({ getSettings: () => panel === "video" ? settings 
   if (panel === "video") { syncControls(); saveSettings(); }
 } });
 prunaMedia = createPrunaMedia({ isActive: () => workspace.mode === "edit" && !isModelBlocked(), editMedia, onChange: syncButtons });
+qwenMedia = createPrunaMedia({ qwen: true, isActive: () => panelActive("qwen"), editMedia, onChange: syncButtons });
 refmodMedia = createPrunaMedia({ refmod: true, isActive: () => refmodDialog.open && !creatingRefmod, onChange: syncRefmodForm });
 setupGlassPointer();
 setupSettingsDisclosures();

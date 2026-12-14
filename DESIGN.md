@@ -46,7 +46,7 @@ Use Inter for headings and controls when installed, with system UI fallbacks. Us
 
 ## Layout
 
-Keep Image Generation, Image Edit, Image 2 Image, Character, Video Generation and Post Processing in the glass top bar. Place the workflow beside each title with a graphite glass finish and a layers icon. Use a native selector with a check beside the active option where several workflows are available. Offer Krea 2 and MiniMax H3 Image in Image Generation, and Klein 9B and MiniMax H3 Image in Image Edit. The top-level tab sets the H3 Image mode. Use fixed labels for Krea 2 in Image 2 Image, MiniMax H3 in Video Generation and Image & Video in Post Processing.
+Keep Image Generation, Image Edit, Image 2 Image, Character, Video Generation and Post Processing in the glass top bar. Place the workflow beside each title with a graphite glass finish and a layers icon. Use a native selector with a check beside the active option where several workflows are available. Offer Krea 2 and MiniMax H3 Image in Image Generation. Offer Klein 9B, MiniMax H3 Image and Qwen Image 2.1 in Image Edit. The top-level tab sets the H3 Image mode. Use fixed labels for Krea 2 in Image 2 Image, MiniMax H3 in Video Generation and Image & Video in Post Processing.
 
 Put global Settings between the ComfyUI status and power options. Use an icon-labelled section rail, a scrollable active panel, and fixed save actions. Ease the dialog and its backdrop in and out. Slide the selection indicator along the rail and fade in the new panel with a short shift in the direction of navigation. Preview themes while choosing and commit changes on save. Keep model downloads alongside their source and progress.
 
@@ -58,7 +58,7 @@ On desktop, put the primary input first, then Settings, Preview and Queue. Promp
 
 In Advanced, put Models first. Show the base model, text encoder and applicable image, video or audio VAEs directly. Group the remaining controls by purpose and give reset its own visible action.
 
-In Image Edit, place the shared source image and each workflow's references below a compact, resizable prompt. Put Paste beside the source heading. Use a bordered reference disclosure with a recognizable icon and an attachment status or count. Give H3 references their picture numbers and place Empty image reference under Canvas in the H3 Image Generation settings. Keep the prompt and primary action visible while the image controls scroll independently.
+In Image Edit, place the shared source image and each workflow's references below a compact, resizable prompt. Put Paste beside the source heading. Use a bordered reference disclosure with a recognizable icon and an attachment status or count. Give H3 references their picture numbers and label Qwen images with their prompt tags, from `<image1>` for the source. Place Empty image reference under Canvas in the H3 Image Generation settings. Keep the prompt and primary action visible while the image controls scroll independently.
 
 In Image 2 Image, show Image Library or the direct source attachment below the prompt in the left column. Start with Image Library off. Group the folder selector with Paste image, Open folder and Refresh above the library. Use a stepped density slider and show the selected source with a check on its thumbnail. Keep filenames in one line.
 

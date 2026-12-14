@@ -2,6 +2,11 @@ export function maskSignature(settings, sourceId) {
   return JSON.stringify([sourceId, settings.maskTarget?.trim() || "", settings.maskModel || ""]);
 }
 
+export function boundedImageSize(width, height, maxLongEdge, maxShortEdge) {
+  const scale = Math.min(1, maxLongEdge / Math.max(width, height), maxShortEdge / Math.min(width, height));
+  return { width: Math.max(16, Math.floor(width * scale)), height: Math.max(16, Math.floor(height * scale)) };
+}
+
 export function processingSize(width, height, megapixels, alignment = 16, maxSide = Infinity) {
   if (width < 16 || height < 16 || width > 16384 || height > 16384) throw new Error("Use an image between 16 and 16384 pixels per side.");
   const areaScale = megapixels ? Math.sqrt(megapixels * 1_000_000 / (width * height)) : 1;

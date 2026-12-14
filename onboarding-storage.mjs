@@ -33,6 +33,7 @@ export function validateStorage(value) {
 
 export function storageTask(panel, mode) {
   if (panel === "pruna") return mode === "edit" ? "edit" : "generation";
+  if (panel === "qwen") return "edit";
   if (panel === "character-swap") return "character";
   return tasks.includes(panel) ? panel : "";
 }

@@ -1,4 +1,6 @@
 import { clipboardImage, isImageFile, openImage } from "./image-input.js";
+import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
+import { boundedImageSize } from "./mask-tools.js";
 
 const MAX_REFERENCES = 15;
 
@@ -21,10 +23,8 @@ async function upload(image, maxLongEdge, maxShortEdge, refmod) {
   const { bitmap } = await openImage(image.blob);
   let blob;
   try {
-    const longEdge = Math.max(bitmap.width, bitmap.height);
-    const shortEdge = Math.min(bitmap.width, bitmap.height);
-    const scale = Math.min(1, maxLongEdge / longEdge, maxShortEdge / shortEdge);
-    blob = await encodePng(bitmap, Math.max(16, Math.floor(bitmap.width * scale)), Math.max(16, Math.floor(bitmap.height * scale)));
+    const { width, height } = boundedImageSize(bitmap.width, bitmap.height, maxLongEdge, maxShortEdge);
+    blob = await encodePng(bitmap, width, height);
   } finally { bitmap.close(); }
   const response = await fetch(refmod ? "/api/post-upload?kind=image" : "/api/post-upload?kind=image&panel=edit", { method: "POST", headers: { "Content-Type": "image/png" }, body: blob, signal: AbortSignal.timeout(120_000) });
   const result = await response.json();
@@ -32,18 +32,24 @@ async function upload(image, maxLongEdge, maxShortEdge, refmod) {
   return result.name;
 }
 
-export function createPrunaMedia({ isActive, onChange, editMedia, refmod = false }) {
-  const sourceSlot = refmod ? null : document.querySelector("#pruna-source-slot");
-  const sourcePaste = sourceSlot && document.querySelector("#pruna-source-paste");
-  const referenceSlots = document.querySelector(refmod ? "#refmod-photo-slots" : "#pruna-reference-slots");
+export function createPrunaMedia({ isActive, onChange, editMedia, refmod = false, qwen = false }) {
+  const prefix = qwen ? "qwen" : "pruna";
+  const draftKey = `${prefix}References`;
+  const sourceSlot = refmod ? null : document.querySelector(`#${prefix}-source-slot`);
+  const sourcePaste = sourceSlot && document.querySelector(`#${prefix}-source-paste`);
+  const referenceSlots = document.querySelector(refmod ? "#refmod-photo-slots" : `#${prefix}-reference-slots`);
   const template = document.querySelector("#pruna-image-slot-template");
-  const count = document.querySelector(refmod ? "#refmod-photo-count" : "#pruna-reference-count");
-  const notice = document.querySelector(refmod ? "#refmod-photo-error" : "#pruna-image-error");
+  const count = document.querySelector(refmod ? "#refmod-photo-count" : `#${prefix}-reference-count`);
+  const notice = document.querySelector(refmod ? "#refmod-photo-error" : `#${prefix}-image-error`);
   const firstReference = sourceSlot ? 1 : 0;
-  const maxReferences = refmod ? 16 : MAX_REFERENCES;
+  const maxReferences = refmod ? 16 : qwen ? 9 : MAX_REFERENCES;
   const images = sourceSlot ? [null] : [];
   let opening = null, loadPromise, loaded = refmod;
-  const labelFor = (index) => index < firstReference ? "image to edit" : `${refmod ? "Photo" : "Picture"} ${index + 1}`;
+  const labelFor = (index) => {
+    if (index < firstReference) return "image to edit";
+    if (qwen) return `<image${index + 1}>`;
+    return `${refmod ? "Photo" : "Picture"} ${index + 1}`;
+  };
 
   function error(message = "") {
     notice.textContent = message;
@@ -88,7 +94,7 @@ export function createPrunaMedia({ isActive, onChange, editMedia, refmod = false
         images.splice(index, 1, ...previews);
         if (editMedia) {
           const references = images.slice(firstReference).map(({ name, blob, thumbnail }) => ({ name, blob, thumbnail }));
-          try { await editMedia.savePrunaReferences(references); }
+          try { await writeDraftAsset(draftKey, references); }
           catch { error("Arcshift storage is unavailable. The references will remain available for this session."); }
         }
       }
@@ -146,7 +152,7 @@ export function createPrunaMedia({ isActive, onChange, editMedia, refmod = false
     load() {
       return loadPromise ||= (async () => {
         try {
-          const [, saved] = await Promise.all([editMedia.load(), editMedia.loadPrunaReferences()]);
+          const [, saved] = await Promise.all([editMedia.load(), readDraftAsset(draftKey)]);
           if (Array.isArray(saved)) {
             for (const image of saved.slice(0, maxReferences)) {
               if (image?.blob instanceof Blob && image.thumbnail instanceof Blob) images.push({ ...image, url: URL.createObjectURL(image.thumbnail) });
@@ -157,13 +163,15 @@ export function createPrunaMedia({ isActive, onChange, editMedia, refmod = false
       })();
     },
     setSharedSource(source) { images[0] = source; render(); onChange(); },
-    ready: () => loaded && !!images[0] && opening === null && !editMedia?.isSourceLoading(),
-    async prepare() {
+    ready: () => loaded && !!images[0] && opening === null && !editMedia?.isSourceLoading() && (!qwen || !editMedia.isBusy()),
+    async prepare(settings) {
       if (!images[0]) throw new Error(refmod ? "Add at least one photo." : "Attach an image to edit.");
+      const inputs = qwen ? images.slice(1) : images.slice();
+      const source = qwen ? await editMedia.prepareQwen(settings) : null;
       const [maxLongEdge, maxShortEdge] = refmod ? [1024, 1024] : [1920, 1080];
       const uploaded = [];
-      for (const image of images.slice()) uploaded.push(await upload(image, maxLongEdge, maxShortEdge, refmod));
-      return uploaded;
+      for (const image of inputs) uploaded.push(await upload(image, maxLongEdge, maxShortEdge, refmod));
+      return qwen ? { ...source, references: uploaded } : uploaded;
     },
     clear() {
       for (const image of images.splice(firstReference)) URL.revokeObjectURL(image.url);

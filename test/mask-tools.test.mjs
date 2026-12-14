@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { processingSize, growAlpha, maskRegion, maskSignature } from "../public/mask-tools.js";
+import { boundedImageSize, processingSize, growAlpha, maskRegion, maskSignature } from "../public/mask-tools.js";
+import { compositeQwenEditMask, QWEN_EDIT_MASK_CLASSES } from "../qwen-edit-mask.mjs";
 
 test("mask reuse follows the source, description and SAM model while keeping manual edge adjustments", () => {
   const settings = { maskTarget: "dress", maskModel: "sam3", maskMargin: 8, maskFeather: 8, processingMP: 2 };
@@ -39,4 +40,23 @@ test("mask regions contain every selected pixel and context without leaving the 
   assert.deepEqual(maskRegion(alpha, 640, 960), { x: 256, y: 368, width: 80, height: 80 });
   alpha[0] = 255; alpha[alpha.length - 1] = 255;
   assert.deepEqual(maskRegion(alpha, 640, 960), { x: 0, y: 0, width: 640, height: 960 });
+});
+
+test("Qwen masking retains odd source dimensions and composites with the source alpha", () => {
+  const graph = {};
+  const add = (id, class_type, inputs) => {
+    graph[id] = { class_type, inputs };
+    return [id, 0];
+  };
+  const source = boundedImageSize(853, 1067, 3072, 2048);
+  assert.deepEqual(source, { width: 853, height: 1067 });
+  assert.deepEqual(boundedImageSize(4000, 4000, 3072, 2048), { width: 2048, height: 2048 });
+  const catalog = { nodes: QWEN_EDIT_MASK_CLASSES };
+  const mask = { name: `arcshift-${"1".repeat(64)}.png`, ...source };
+  assert.throws(() => compositeQwenEditMask(add, catalog, { ...mask, width: 864 }, source, ["source", 0], ["finish", 0]), /match the source/);
+  assert.deepEqual(compositeQwenEditMask(add, catalog, mask, source, ["source", 0], ["finish", 0]), ["composite", 0]);
+  assert.deepEqual(graph.qwen_source_alpha.inputs, { image: ["source", 0], alpha: ["source", 1] });
+  assert.deepEqual(graph.composite.inputs, {
+    destination: ["qwen_source_alpha", 0], source: ["finish", 0], mask: ["mask", 0], x: 0, y: 0, resize_source: true,
+  });
 });

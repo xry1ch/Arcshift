@@ -39,7 +39,7 @@ Arcshift opens at `http://127.0.0.1:3001` by default. On later launches, it star
 | Workspace | What you can do | Models |
 | --- | --- | --- |
 | **Image Generation** | Generate from a prompt and tune canvas size, sampling, seed and LoRAs. | Krea 2, MiniMax H3 Image |
-| **Image Edit** | Edit with reference images or restrict the edit to a mask in Klein. | FLUX.2 Klein 9B, MiniMax H3 Image |
+| **Image Edit** | Edit with reference images or restrict the edit to a mask in Klein. | FLUX.2 Klein 9B, MiniMax H3 Image, Qwen Image 2.1 |
 | **Image 2 Image** | Make variations from an existing image. Denoise controls how far they stray from the source. | Krea 2 |
 | **Character** | Remix a saved LoRA character or place a saved identity into a new pose. | Krea 2 (Photo Remix), MiniMax H3 Image (Character Swap) |
 | **Video Generation** | Generate video with audio from a text prompt or a first frame. | MiniMax H3 Video |

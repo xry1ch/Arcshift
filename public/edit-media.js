@@ -1,4 +1,4 @@
-import { processingSize, growAlpha, maskRegion, maskSignature } from "./mask-tools.js";
+import { boundedImageSize, processingSize, growAlpha, maskRegion, maskSignature } from "./mask-tools.js";
 import { clipboardImage, openImage, isImageFile } from "./image-input.js";
 import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
 
@@ -6,7 +6,7 @@ const $ = (selector) => document.querySelector(selector);
 const canvas = (width, height) => Object.assign(document.createElement("canvas"), { width, height });
 const png = (image) => new Promise((resolve, reject) => image.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Could not prepare the image.")), "image/png"));
 
-export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyChange, onSourceChange = () => {} }) {
+export function createEditMedia({ api, getSettings, getCatalog, isEdit, isMaskWorkspace = isEdit, isQwen = () => false, onBusyChange, onSourceChange = () => {} }) {
   const images = { source: null, reference: null };
   const inputVersions = { source: 0, reference: 0 }, loading = new Set();
   let mask = null, pendingSelection = null, draft = null, base = null, tint = null, effectiveCache = null;
@@ -20,12 +20,14 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
   let thumbnailSource, thumbnailSelection;
   const values = () => getSettings() || { processingMP: 2, maskMargin: 8, maskFeather: 8 };
   const usableMask = (settings, source = images.source) => mask && (!settings.maskAuto || maskKey === maskSignature(settings, source?.id)) ? mask : null;
-  function error(message = "") { $("#media-error").textContent = message; $("#media-error").hidden = !message; }
-  async function persist(key, value) {
-    try { await writeDraftAsset(key, value); } catch { error("Arcshift storage is unavailable. These images will remain available for this session."); }
+  function error(message = "", maskError = false) {
+    const notice = (maskError && $("#mask-error")) || $("#media-error");
+    notice.textContent = message; notice.hidden = !message;
   }
-  function working(image, megapixels) {
-    const size = processingSize(image.bitmap.width, image.bitmap.height, megapixels);
+  async function persist(key, value) {
+    try { await writeDraftAsset(key, value); } catch { error("Arcshift storage is unavailable. These images will remain available for this session.", key.startsWith("mask")); }
+  }
+  function workingCanvas(image, size) {
     const key = `${size.width},${size.height}`;
     if (image.canvasKey !== key) {
       image.canvas = canvas(size.width, size.height); image.canvasKey = key;
@@ -34,8 +36,15 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
     }
     return image.canvas;
   }
-  async function upload(image, isMask = false) {
-    const response = await fetch(isMask ? "/api/upload" : "/api/upload?panel=edit", { method: "POST", headers: { "Content-Type": "image/png" }, body: await png(image), signal: AbortSignal.timeout(90_000) });
+  function working(image, megapixels) {
+    return workingCanvas(image, processingSize(image.bitmap.width, image.bitmap.height, megapixels));
+  }
+  function qwenWorking(image) {
+    return workingCanvas(image, boundedImageSize(image.bitmap.width, image.bitmap.height, 3072, 2048));
+  }
+  async function upload(image, { mask = false, qwen = false } = {}) {
+    const endpoint = qwen ? "/api/post-upload?kind=image&panel=edit" : mask ? "/api/upload" : "/api/upload?panel=edit";
+    const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "image/png" }, body: await png(image), signal: AbortSignal.timeout(90_000) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not upload the image.");
     return result;
@@ -112,7 +121,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
         $("#processing-dimensions").textContent = `${images.source.bitmap.width} × ${images.source.bitmap.height} → ${size.width} × ${size.height}`;
       } catch (failure) { $("#processing-dimensions").textContent = failure.message; }
     }
-    if (pendingSelection && isEdit() && !document.querySelector("dialog[open]")) {
+    if (pendingSelection && isMaskWorkspace() && !document.querySelector("dialog[open]")) {
       const selection = pendingSelection; pendingSelection = null; openMask(selection.canvas, selection.key);
     }
     onBusyChange();
@@ -140,6 +149,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
       if (kind === "source") {
         await cancelTask();
         if (version !== inputVersions[kind]) return;
+        error("", true);
         mask = null; maskKey = null; pendingSelection = null; effectiveCache = null;
         if (dialog.open) dialog.close();
       }
@@ -187,7 +197,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
         const savedTask = await readDraftAsset("maskTask");
         if (!stopped && savedTask?.id && savedTask.source === images.source?.id) {
           task = savedTask; busy = true; $("#mask-cancel").hidden = false;
-          finishSelection(savedTask, ++taskVersion).catch((failure) => error(failure.message));
+          finishSelection(savedTask, ++taskVersion).catch((failure) => error(failure.message, true));
         } else if (savedTask) await persist("maskTask", null);
       } catch (failure) { error("Could not restore saved images. Upload them again."); }
       loaded = true; onSourceChange(images.source); refresh();
@@ -236,7 +246,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
   function openMask(selection = usableMask(values()), key = maskSignature(values(), images.source?.id)) {
     try {
       if (!images.source) throw new Error("Add a source image first.");
-      base = working(images.source, values().processingMP);
+      base = isQwen() ? qwenWorking(images.source) : working(images.source, values().processingMP);
       draft = canvas(base.width, base.height); tint = canvas(base.width, base.height);
       draftKey = key;
       if (selection) draft.getContext("2d").drawImage(selection, 0, 0, base.width, base.height);
@@ -244,7 +254,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
       dialog.style.setProperty("--mask-aspect", base.width / base.height);
       $("#mask-editor-dimensions").textContent = `${base.width} × ${base.height} px`;
       dialog.showModal(); fit(); draw(); display.focus();
-    } catch (failure) { error(failure.message); }
+    } catch (failure) { error(failure.message, true); }
   }
   function point(event) {
     const r = display.getBoundingClientRect();
@@ -311,15 +321,15 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
     refresh();
   });
   $("#mask-edit").addEventListener("click", async () => {
-    error();
+    error("", true);
     try {
       const selected = pendingSelection; pendingSelection = null;
       if (selected) openMask(selected.canvas, selected.key);
       else if (values().maskAuto && !usableMask(values())) await createMask({ ...values() }, images.source, true);
       else openMask();
-    } catch (failure) { error(failure.message); }
+    } catch (failure) { error(failure.message, true); }
   });
-  $("#mask-cancel").addEventListener("click", () => cancelTask().catch((failure) => error(failure.message)));
+  $("#mask-cancel").addEventListener("click", () => cancelTask().catch((failure) => error(failure.message, true)));
   async function saveMask(selection, key, sourceId = images.source?.id) {
     if (!images.source || images.source.id !== sourceId) throw new Error("Mask selection was canceled.");
     mask = selection; maskKey = key; effectiveCache = null;
@@ -371,18 +381,21 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
       }
     }
   }
-  async function createMask(snapshot, source, review) {
+  async function createMask(snapshot, source, review, qwen = isQwen()) {
     if (!source) throw new Error("Add a source image first.");
     if (busy) throw new Error("A mask is already being prepared.");
     if (!snapshot.maskTarget?.trim()) throw new Error("Describe what to select.");
     const catalog = getCatalog();
     if (!catalog?.maskModels?.length || !catalog.nodes.includes("SAM3_Detect")) throw new Error("Automatic masking requires a SAM3 model. Choose one in Advanced, or turn Auto mask off to paint a mask.");
     const version = ++taskVersion;
-    busy = true; error(); refresh(); $("#mask-status").textContent = "Preparing selection…";
+    busy = true; error("", true); refresh(); $("#mask-status").textContent = "Preparing selection…";
     try {
-      const image = working(source, snapshot.processingMP), asset = await upload(image);
+      const input = qwen ? { bitmap: qwenWorking(source) } : source;
+      const image = working(input, snapshot.processingMP), asset = await upload(image);
       if (version !== taskVersion) throw new Error("Mask selection was canceled.");
-      const submitted = await api("/api/mask", { source: asset.name, target: snapshot.maskTarget, model: snapshot.maskModel });
+      const submitted = await api("/api/mask", {
+        source: asset.name, target: snapshot.maskTarget, model: snapshot.maskModel, ...(qwen && { panel: "qwen" }),
+      });
       if (version !== taskVersion) { await api("/api/cancel", { id: submitted.id }); throw new Error("Mask selection was canceled."); }
       task = { ...submitted, source: source.id, width: image.width, height: image.height, review, key: maskSignature(snapshot, source.id) };
       await persist("maskTask", task);
@@ -392,6 +405,16 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
       if (version === taskVersion) { task = null; busy = false; $("#mask-status").textContent = ""; refresh(); }
       throw failure;
     }
+  }
+  async function prepareMask(settings, original, source, qwen = false) {
+    if (!settings.maskEnabled) return { image: null, region: null };
+    let selection = usableMask(settings, original);
+    if (settings.maskAuto && !selection) selection = await createMask(settings, original, false, qwen);
+    const selected = selection && effective(selection, source.width, source.height, settings);
+    if (!selected?.region) throw new Error("Select or paint an area to edit first.");
+    const image = canvas(source.width, source.height), ctx = image.getContext("2d");
+    ctx.fillStyle = "black"; ctx.fillRect(0, 0, image.width, image.height); ctx.drawImage(selected.canvas, 0, 0);
+    return { image, region: selected.region };
   }
   $("#source-paste").addEventListener("click", () => { if (isEdit()) void setImage("source", clipboardImage); });
   for (const kind of ["source", "reference"]) {
@@ -411,24 +434,25 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, onBusyCh
   return {
     load, refresh, hasSource: () => !!images.source, isLoading: () => !!loading.size, isBusy: () => busy || !!pendingSelection || !!loading.size,
     setSource, isSourceLoading: () => loading.has("source"),
-    loadPrunaReferences: () => readDraftAsset("prunaReferences"),
-    savePrunaReferences: (images) => writeDraftAsset("prunaReferences", images),
     async transfer(file, options) {
       if (!(file instanceof Blob) || !isImageFile(file)) throw new Error("Image Edit accepts an image.");
       if (!await setSource(file, options)) throw new Error("The Image Edit source changed during the transfer.");
     },
     async stop() { stopped = true; taskVersion++; task = null; busy = false; pendingSelection = null; await persist("maskTask", null); },
+    async prepareQwen(settings) {
+      const original = images.source;
+      if (!original) throw new Error("Add a source image first.");
+      const source = qwenWorking(original);
+      const { image } = await prepareMask(settings, original, source, true);
+      const [asset, mask] = await Promise.all([upload(source, { qwen: true }), image && upload(image, { qwen: true })]);
+      return { source: asset.name, mask: mask?.name || null };
+    },
     async prepare(settings) {
       if (!images.source) throw new Error("Add a source image first.");
       const original = images.source, source = working(original, settings.processingMP), reference = images.reference ? working(images.reference, 1) : null;
-      let selection = settings.maskEnabled ? usableMask(settings, original) : null;
-      if (settings.maskEnabled && settings.maskAuto && !selection) selection = await createMask(settings, original, false);
-      const selected = selection ? effective(selection, source.width, source.height, settings) : null;
-      if (settings.maskEnabled && !selected?.region) throw new Error("Select or paint an area to edit first.");
-      let maskImage = null;
-      if (selected) { maskImage = canvas(source.width, source.height); const ctx = maskImage.getContext("2d"); ctx.fillStyle = "black"; ctx.fillRect(0, 0, maskImage.width, maskImage.height); ctx.drawImage(selected.canvas, 0, 0); }
-      const [a, b, c] = await Promise.all([upload(source), reference ? upload(reference) : null, maskImage ? upload(maskImage, true) : null]);
-      return { source: a.name, reference: b?.name || null, mask: c?.name || null, region: selected?.region || null };
+      const { image, region } = await prepareMask(settings, original, source);
+      const [a, b, c] = await Promise.all([upload(source), reference && upload(reference), image && upload(image, { mask: true })]);
+      return { source: a.name, reference: b?.name || null, mask: c?.name || null, region };
     },
   };
 }
