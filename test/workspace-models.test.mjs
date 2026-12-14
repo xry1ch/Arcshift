@@ -149,6 +149,9 @@ test("video requires its audio VAE and setup status stays separate from connecti
   const readyVideo = workspaceModelStatus("video", { ...video, audioVaes: [audioVae] });
   assert.equal(readyVideo.modelSetup, null);
   assert.deepEqual(readyVideo.modelChoices.model, [alternateVideo]);
+  const referenceOnly = { ...video, nodes: [...loaders, "MiniMaxH3ReferenceToVideo"], audioVaes: [audioVae], models: [], refModels: [video.models[0]] };
+  assert.equal(workspaceModelStatus("video", referenceOnly).modelSetup, null);
+  assert.deepEqual(workspaceModelStatus("video", { ...referenceOnly, nodes: loaders }).modelSetup.fileIds, ["h3-video-model"]);
   assert.deepEqual(readyVideo.modelChoices.vae, [alternateVae]);
   const plan = workspaceModelPlan("generation");
   const pack = {

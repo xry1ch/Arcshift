@@ -108,6 +108,13 @@
           <select id="workflow-select" aria-label="Workflow"></select>
           <span id="workflow-fixed" hidden></span>
         </div>
+        <fieldset class="segment-control" id="video-view" data-panel-only="video" hidden>
+          <legend class="sr-only">Video workspace view</legend>
+          <div class="segment-options">
+            <label><input type="radio" name="video-view" value="standard" checked><span>Standard</span></label>
+            <label><input type="radio" name="video-view" value="director"><span>Director</span></label>
+          </div>
+        </fieldset>
         <ul class="character-services" id="character-services" data-panel-only="character character-swap" aria-label="Character services" hidden>
           <li><a class="character-service" href="#character" aria-current="true">
             <svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>
@@ -173,6 +180,13 @@
             </div>
             <label class="sr-only" for="prompt">Prompt</label>
             <textarea id="prompt" form="generation-form" data-setting="prompt" rows="3" spellcheck="false" required></textarea>
+            <div class="director-tools" data-director-only>
+              <div id="shot-cue"><input type="range" id="shot-time" min="0" max="16" value="0" step="0.1" aria-label="Cue time in seconds"><output for="shot-time">0 s</output>
+                <button type="button" class="text-button" id="insert-time"><svg class="heading-icon" aria-hidden="true"><use href="#heading-timing"/></svg>Insert cue</button>
+              </div>
+              <button type="button" class="text-button" id="open-dialogue" aria-haspopup="dialog">Dialogue</button>
+              <label class="takes">Takes<select id="video-takes" title="Queue variations with seeds 1,000 apart"><option>1</option><option>2</option><option>3</option></select></label>
+            </div>
           </section>
           <aside class="i2i-library character-composition" data-panel-only="i2i" aria-label="Image 2 Image source" hidden>
             <div class="character-source-slot">
@@ -423,15 +437,20 @@
                       <div class="segment-options">
                         <label title="Image to video with audio">
                           <input type="radio" name="video-mode" value="i2va" data-setting="mode" form="generation-form" checked>
-                          <span class="video-mode-label"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Image to video</span>
+                          <span class="video-mode-label">Image</span>
                         </label>
                         <label title="Text to video with audio">
                           <input type="radio" name="video-mode" value="t2va" data-setting="mode" form="generation-form">
-                          <span class="video-mode-label"><svg class="heading-icon" aria-hidden="true"><use href="#heading-text"/></svg>Text to video</span>
+                          <span class="video-mode-label">Text</span>
+                        </label>
+                        <label title="References to video with audio (REF2VA)">
+                          <input type="radio" name="video-mode" value="ref2va" data-setting="mode" form="generation-form">
+                          <span class="video-mode-label">References</span>
                         </label>
                       </div>
                     </fieldset>
                     <p id="video-text-hint" class="input-hint" hidden>Describe the scene, motion and sound in Prompt.</p>
+                    <p id="video-base-hint" class="input-hint" hidden>Choose References or install a MiniMax H3 video model for text and image input.</p>
                   </section>
                   <section class="form-section" id="video-image-body">
                     <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>First frame</h2><button id="video-remove" class="text-button" type="button" hidden>Remove</button></div>
@@ -441,7 +460,21 @@
                       <span class="video-drop-content" id="video-image-placeholder"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><use href="#heading-image"/></svg><span><strong>Attach image</strong><small id="video-image-help">Drop, paste or browse</small></span></span>
                     </button>
                     <p id="video-source-name" class="input-hint" role="status"></p>
+                    <div class="section-heading last-frame-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Last frame <small class="quiet">Optional</small></h2><button id="last-frame-remove" type="button" class="text-button" hidden>Remove</button></div>
+                    <input type="file" id="last-frame-file" accept="image/*,.heic,.heif,.hif" hidden>
+                    <button id="last-frame-pick" class="image-input" type="button" aria-label="Choose last frame"><span>Attach ending image</span><img alt="Last frame" hidden></button>
                     <div id="video-media-error" class="error-message" role="alert" hidden></div>
+                  </section>
+                  <section class="form-section" id="video-reference-body" hidden>
+                    <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>References</h2><span class="quiet">REF2VA</span></div>
+                    <label>Reference model<select id="video-ref-model" data-setting="refModel"></select></label>
+                    <p class="input-hint" id="video-ref-hint"></p>
+                    <input type="file" id="video-ref-files" multiple accept="image/*,.heic,.heif,.hif,.mp4,.mov,.webm,.mkv,.avi,.mp3,.flac,.wav" hidden>
+                    <button type="button" class="image-input" id="video-ref-pick"><span class="video-drop-content"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg><span><strong>Add references</strong><small>9 images, 3 videos and 3 audio files</small></span></span></button>
+                    <div id="video-ref-error" class="error-message" role="alert" hidden></div>
+                    <div id="video-ref-list"></div>
+                    <p class="input-hint" id="video-ref-help" hidden>Click a tag to insert it. Check the numbers after removing a reference or changing a soundtrack. Videos use up to the first 15 seconds, limited to the output length.</p>
+                    <label data-director-only>Reference detail<select data-setting="refImageSize"><option value="match">Match canvas</option><option value="max">Maximum · slower</option></select></label>
                   </section>
                   <section class="form-section video-continuation">
                     <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-timing"/></svg>Continuation</h2></div>
@@ -752,8 +785,18 @@
                 <section class="form-section settings-section" data-panel-only="video" hidden>
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-performance"/></svg>Performance</h2></div>
                   <div class="video-controls">
+                    <div class="segment-options" id="video-profiles" role="radiogroup" aria-label="Video performance profile">
+                      <label><input type="radio" name="video-profile" value="Fast"><span>Fast</span></label>
+                      <label><input type="radio" name="video-profile" value="Balanced"><span>Balanced</span></label>
+                      <label><input type="radio" name="video-profile" value="Quality"><span>Quality</span></label>
+                    </div>
+                    <p class="input-hint" id="video-profile-info"></p>
                     <div class="slider-field"><label for="video-sparse">Sparse ratio</label><input id="video-sparse" data-setting="sparseRatio" type="range" min="0" max="0.95" step="0.05"><input aria-label="Sparse ratio value" data-setting="sparseRatio" type="number" min="0" max="0.95" step="0.05"></div>
                     <div class="video-switches"><div class="module-heading"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>Low VRAM</h3><label class="switch"><input data-setting="lowVram" type="checkbox" aria-label="Low VRAM"><span></span></label></div><div class="module-heading"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>H3 cache</h3><label class="switch"><input data-setting="h3Cache" type="checkbox" aria-label="H3 cache"><span></span></label></div></div>
+                    <div class="module-heading" id="video-unload-encoder"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>Unload text encoder</h3><label class="switch"><input data-setting="unloadTextEncoder" type="checkbox" aria-label="Unload text encoder" aria-describedby="video-unload-hint"><span></span></label></div>
+                    <p class="input-hint" id="video-unload-hint"></p>
+                    <div class="module-heading" id="video-unload-h3"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>Unload H3 model</h3><label class="switch"><input data-setting="unloadH3" type="checkbox" aria-label="Unload H3 model" aria-describedby="video-unload-h3-hint"><span></span></label></div>
+                    <p class="input-hint" id="video-unload-h3-hint"></p>
                   </div>
                 </section>
                 <section class="form-section settings-section" data-panel-only="generation edit qwen i2i character character-swap pruna video">
@@ -979,7 +1022,7 @@
                   <section class="form-section advanced-group">
                     <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-model"/></svg>Models</h2></div>
                     <div class="advanced-fields">
-                      <label>H3 model<select id="video-model" data-setting="model"></select></label>
+                      <label>Image and text model<select id="video-model" data-setting="model"></select></label>
                       <label>Text encoder<select id="video-text-encoder" data-setting="textEncoder"></select></label>
                       <label>Video VAE<select id="video-vae" data-setting="vae"></select></label>
                       <label>Audio VAE<select id="video-audio-vae" data-setting="audioVae"></select></label>
@@ -1024,6 +1067,10 @@
               <span class="comparison-handle" aria-hidden="true"></span>
             </div>
             <video id="preview-video" aria-label="Processed video preview" controls playsinline preload="auto" hidden></video>
+            <div id="dialogue-preview" hidden>
+              <audio id="preview-audio" controls aria-label="Dialogue preview"></audio>
+              <a class="text-button" id="download-dialogue" download="dialogue.flac">Download FLAC</a>
+            </div>
             <div class="working-overlay" id="working-overlay" aria-hidden="true" hidden>
               <span class="working-field"></span>
               <div class="working-card"><span class="spinner" id="working-spinner" hidden></span><span id="working-label"></span></div>
@@ -1047,6 +1094,20 @@
             </div>
             <div class="result-footer"><span id="result-note"></span><button type="button" class="text-button" id="continue-video" hidden>Continue video</button><button type="button" class="text-button" id="cancel" hidden>Cancel generation</button></div>
           </div>
+          <section id="video-timeline" aria-label="Timeline" data-director-only>
+            <div class="timeline-toolbar">
+              <h2 class="heading-with-icon"><svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h16M6 3v4m-4 3h7v6H2zm10 0h6v6h-6z"/></svg>Timeline</h2>
+              <select id="sequence-select" aria-label="Sequence" hidden></select>
+              <output id="sequence-duration"></output>
+              <button type="button" class="text-button" id="import-clip" aria-label="Import video clip" title="Start a sequence from a video file"><svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m-4 4 4-4 4 4M3 12v4h14v-4"/></svg>Import</button>
+              <button type="button" id="sequence-play" class="text-button" hidden>Play all</button>
+              <button type="button" id="finish-clip" class="text-button" aria-haspopup="dialog" title="Finish the selected clip" hidden>Finish clip</button>
+              <button type="button" id="sequence-render" class="text-button" title="Save this sequence as one MP4 from the original H3 states" hidden>Render MP4</button>
+            </div>
+            <div id="sequence-clips"></div>
+            <details id="video-timings" class="input-hint" hidden><summary></summary><p></p></details>
+            <p class="input-hint" id="sequence-empty">Approve a video to start a sequence. Continue any clip to try a different ending.</p>
+          </section>
         </section>
 
         <section id="workspace-model-cover" class="workspace-model-cover" aria-labelledby="workspace-model-cover-title" hidden>
@@ -1346,13 +1407,98 @@
     </div>
   </dialog>
 
+  <dialog id="import-clip-dialog" class="preset-dialog" aria-labelledby="import-clip-title">
+    <form id="import-clip-form">
+      <h2 class="heading-with-icon" id="import-clip-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-video"/></svg>Import a clip</h2>
+      <label>Video file · up to 256 MB<input type="file" id="import-clip-file" accept=".mp4,.mov,.webm,.mkv,.avi" required></label>
+      <video id="import-clip-preview" controls playsinline preload="metadata" hidden></video>
+      <label>Length<select id="import-clip-length" required></select></label>
+      <div class="slider-field"><label for="import-clip-end">End time</label><input id="import-clip-end" type="range" min="0" step="any"><output for="import-clip-end"></output></div>
+      <button id="import-clip-cut" type="button" class="text-button">End at playhead</button>
+      <p class="input-hint" id="import-clip-summary"></p>
+      <div id="import-clip-error" class="error-message" role="alert" hidden></div>
+      <div class="preset-dialog-actions"><button type="button" class="preset-cancel" data-close="import-clip-dialog">Cancel</button><button type="submit" class="accept-button" disabled>Prepare clip</button></div>
+    </form>
+  </dialog>
+  <dialog id="dialogue-dialog" class="preset-dialog director-dialog" aria-labelledby="dialogue-title">
+    <form id="dialogue-form">
+      <h2 id="dialogue-title">Dialogue Gen Tool</h2>
+      <label>Spoken line<textarea name="line" rows="3" maxlength="4000" required autofocus placeholder="Write the exact words to speak…"></textarea></label>
+      <div class="fields two">
+        <label>Language<input name="language" type="text" maxlength="100" placeholder="Auto" list="dialogue-languages"></label>
+        <datalist id="dialogue-languages"><option>English</option><option>Spanish</option><option>French</option><option>German</option><option>Italian</option><option>Portuguese</option><option>Chinese</option><option>Japanese</option></datalist>
+        <label>Speaker<input name="speaker" type="text" maxlength="250" placeholder="The woman in frame"></label>
+      </div>
+      <label>Delivery<input name="tone" type="text" maxlength="500" list="dialogue-tones" placeholder="Pick a delivery or describe it…"></label>
+      <datalist id="dialogue-tones"><option>Soft whisper</option><option>Calm and conversational</option><option>Playful, with a smile</option><option>Breathless, then a soft laugh</option><option>Slow, deliberate, dramatic pauses</option><option>Excited and energetic</option></datalist>
+      <label>Action and setting<input name="scene" type="text" maxlength="500" placeholder="She slows to a walk in the park"></label>
+      <label>Ambience and effects<input name="ambience" type="text" maxlength="500" placeholder="Footsteps on gravel, distant birds"></label>
+      <label>Voice reference<select name="voice"></select></label>
+      <label id="dialogue-upload" hidden>Audio file<input name="recording" type="file" accept=".wav,.mp3,.flac"></label>
+      <p class="input-hint" id="voice-help"></p>
+      <details><summary>Prompt preview</summary><p id="dialogue-text"></p></details>
+      <div id="dialogue-error" class="error-message" role="alert" hidden></div>
+      <div class="preset-dialog-actions"><button type="button" class="preset-cancel" data-close="dialogue-dialog">Cancel</button><button type="submit" value="preview" id="generate-dialogue">Preview voice</button><button type="submit" value="insert" class="accept-button">Insert in prompt</button></div>
+    </form>
+  </dialog>
+  <dialog id="finish-clip-dialog" class="preset-dialog director-dialog" aria-labelledby="finish-clip-title">
+    <form id="finish-clip-form">
+      <h2 id="finish-clip-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-video"/></svg>Finish clip</h2>
+      <p class="input-hint" id="finish-source"></p>
+      <div class="fields two">
+        <label>Finishing pass<select name="method">
+          <option value="upscale">Latent Upscaler</option>
+          <option value="derope">Derope · motion recovery</option>
+          <option value="rife">RIFE only</option>
+        </select></label>
+        <label>Frame rate<select name="fps">
+          <option value="24">Original · 24 fps</option>
+          <option value="48">RIFE · 48 fps</option>
+          <option value="60">RIFE · 60 fps</option>
+        </select></label>
+      </div>
+      <p class="input-hint" id="finish-hint"></p>
+      <fieldset id="finish-upscale">
+        <label id="finish-model">H3 upscale model<select name="upscaler" required></select></label>
+        <label>Output size<select id="finish-size"></select></label>
+        <div class="fields two" id="finish-custom" hidden>
+          <label>Width<input name="width" type="number" step="32" max="4096" required></label>
+          <label>Height<input name="height" type="number" step="32" max="4096" required></label>
+        </div>
+        <div><div class="module-heading"><label for="refine-prompt">Refinement prompt</label><button type="button" id="copy-shot-prompt" class="text-button">Use current prompt</button></div>
+          <textarea id="refine-prompt" name="prompt" rows="3" maxlength="100000" required placeholder="Describe this shot and the details to preserve…"></textarea>
+        </div>
+        <div class="fields two">
+          <div class="slider-field"><label for="finish-steps">Steps</label><input id="finish-steps" type="range" name="steps" min="1" max="32" value="4"><output for="finish-steps"></output></div>
+          <div class="slider-field"><label for="finish-denoise">Denoise</label><input id="finish-denoise" type="range" name="denoise" min="0.01" max="1" step="0.01" value="0.42"><output for="finish-denoise"></output></div>
+          <label>Sampler<select name="sampler" required></select></label>
+          <label>Scheduler<select name="scheduler" required></select></label>
+          <label>Noise seed<input type="number" name="seed" placeholder="Random" min="0" max="9007199254740991"></label>
+          <div class="module-heading"><h3>Keep audio</h3><label class="switch"><input name="keepAudio" type="checkbox" aria-label="Keep original audio" checked><span></span></label></div>
+        </div>
+        <details><summary>Refinement LoRAs</summary>
+          <div id="finish-loras"></div>
+          <button type="button" id="finish-add-lora" class="text-button">+ Add LoRA</button>
+        </details>
+      </fieldset>
+      <p class="input-hint">Creates a separate MP4 for review. The original clip and timeline stay intact.</p>
+      <div id="finish-error" class="error-message" role="alert" hidden></div>
+      <div class="preset-dialog-actions"><button type="button" class="preset-cancel" data-close="finish-clip-dialog">Cancel</button><button type="submit" class="accept-button">Queue finish</button></div>
+    </form>
+  </dialog>
   <dialog id="continue-video-dialog" class="preset-dialog" aria-labelledby="continue-video-title">
     <form id="continue-video-form">
       <h2 id="continue-video-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-video"/></svg>Continue video</h2>
       <p id="continue-video-source" class="input-hint"></p>
       <label>What happens next?<textarea id="continue-video-prompt" rows="4" maxlength="10000" required autofocus></textarea></label>
-      <label>New footage (seconds)<input id="continue-video-duration" type="number" min="1" max="14" step="1" value="4" required></label>
-      <p class="input-hint">Uses 39 frames of saved audiovisual latents and keeps the original RefMod if used. You can leave First frame empty. The next clip contains only new footage.</p>
+      <div class="slider-field"><label for="continue-video-duration">New footage</label><input id="continue-video-duration" type="range" min="1" max="14" step="1" value="4"><output for="continue-video-duration"></output></div>
+      <div id="continuation-options" data-director-only>
+        <label>Context<select id="continuation-context"></select></label>
+        <label>Transition<select id="continuation-transition"><option value="native">Native guides</option><option value="lock">Lock context</option><option value="blend">Blend tail</option></select></label>
+        <label>Noise seed<input type="number" placeholder="Random" min="0" max="9007199254740991" id="continuation-seed"></label>
+      </div>
+      <p class="input-hint" id="continuation-method"></p>
+      <p class="input-hint" id="continuation-timing"></p>
       <div id="continue-video-error" class="error-message" role="alert" hidden></div>
       <div class="preset-dialog-actions"><button id="continue-video-submit" type="submit" class="accept-button">Generate continuation</button><button id="continue-video-close" type="button" class="preset-cancel" data-close="continue-video-dialog">Cancel</button></div>
     </form>

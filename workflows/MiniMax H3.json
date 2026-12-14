@@ -14,6 +14,8 @@
     "randomSeed": false,
     "sparseRatio": 0.85,
     "lowVram": true,
+    "unloadTextEncoder": true,
+    "unloadH3": true,
     "h3Cache": true,
     "model": "H3\\h3ErosMax_beta6_int8.safetensors",
     "textEncoder": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",

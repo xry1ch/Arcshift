@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { buildVideoPrompt, VIDEO_DEFAULTS, VIDEO_ENHANCE_NODE, VIDEO_ENHANCE_INSTRUCTIONS } from "../video.mjs";
-import { videoDimensions, videoFrames } from "../public/video-size.js";
+import { buildVideoPrompt, buildVideoFinish, buildSequencePrompt, buildVideoImport, trackVideoTime, VIDEO_CONTINUATION_CLASSES, VIDEO_OPTIONAL_CLASSES, VIDEO_DEFAULTS, VIDEO_ENHANCE_NODE, VIDEO_ENHANCE_INSTRUCTIONS } from "../video.mjs";
+import { maxExtension, referenceTags, videoDimensions, videoFrames, VIDEO_CONTEXTS } from "../public/video-size.js";
 import { postAsset } from "../post.mjs";
 import { createApp } from "../server.mjs";
 import { CATALOG, createMockComfy } from "./mock-comfy.mjs";
@@ -11,6 +11,184 @@ import { makePng } from "./png.mjs";
 
 const imageBytes = makePng(321, 481), asset = postAsset(imageBytes, "image");
 const values = (extra = {}) => ({ ...structuredClone(VIDEO_DEFAULTS), prompt: "A paper boat floats across a quiet pond. Birds sing nearby.", ...extra });
+const director = { ...CATALOG, nodes: [...CATALOG.nodes, ...VIDEO_OPTIONAL_CLASSES, "LoadAudio"] };
+
+test("REF2VA pairs video soundtracks by slot and numbers them before standalone audio", () => {
+  const sound = postAsset(Buffer.from("RIFF0000WAVEfmt "), "audio");
+  const movie = postAsset(Buffer.from("0000ftypisom"), "video");
+  const references = [
+    { kind: "audio", name: sound.name }, { kind: "video", name: movie.name },
+    { kind: "image", name: asset.name }, { kind: "video", name: movie.name, soundtrack: true },
+  ];
+  assert.deepEqual(referenceTags(references), [["<Audio 2>"], ["<Video 1>"], ["<Picture 1>"], ["<Video 2>", "<Audio 1>"]]);
+  const settings = values({ mode: "ref2va", references, refImageSize: "max" });
+  const graph = buildVideoPrompt(settings, director).prompt;
+  const inputs = graph.h3_conditioning.inputs;
+  assert.equal(graph.h3_conditioning.class_type, "MiniMaxH3ReferenceToVideo");
+  assert.deepEqual(inputs["ref_images.ref_image_0"], ["h3_ref_image_0", 0]);
+  assert.deepEqual(inputs["ref_videos.ref_video_1"], ["h3_ref_video_1", 0]);
+  assert.equal(inputs["ref_video_audios.ref_video_audio_0"], undefined);
+  assert.deepEqual(inputs["ref_video_audios.ref_video_audio_1"], ["h3_ref_video_1", 1]);
+  assert.deepEqual(inputs["ref_audios.ref_audio_0"], ["h3_ref_audio_0", 0]);
+  assert.equal(inputs.ref_image_size, "max");
+  assert.equal(graph.h3_ref_audio_0.inputs.audio, sound.name);
+  assert.throws(() => buildVideoPrompt({ ...settings, prompt: "Use <Video 3>." }, director), /No reference/);
+  assert.throws(() => buildVideoPrompt(settings, CATALOG), /Missing ComfyUI nodes/);
+  for (const invalid of [[], [null], [{ kind: "image", name: "../image.png" }], [{ kind: "video", name: asset.name }],
+    Array(4).fill(references[0]), Array(4).fill(references[1]), Array(10).fill(references[2])]) {
+    assert.throws(() => buildVideoPrompt({ ...settings, references: invalid }, director), { name: "Error" });
+  }
+  assert.throws(() => postAsset(imageBytes, "audio"), /WAV/);
+});
+
+test("Refinement samples the selected state once with separate controls and retains the original cut", () => {
+  const catalog = { ...director, latentUpscalers: ["h3.safetensors"] };
+  const take = { profile: { width: 1280, height: 704 }, frames: 158, trim: 39, checkpoint: "chosen" };
+  const settings = values({ mode: "t2va", scaleMode: "dimensions", width: 1920, height: 1088, steps: 4 });
+  const build = (changes, source = take) => buildVideoPrompt(settings, catalog, null, null, "", {
+    take: source, finish: { upscaler: "h3.safetensors", denoise: 0.42, keepAudio: true, ...changes },
+  }).prompt;
+  const graph = build();
+  assert.equal(graph.h3_load_state.inputs.state_filename, "chosen");
+  assert.equal(graph.h3_conditioning.inputs.length, 158);
+  assert.equal(graph.h3_take_timing.inputs.trim, 39);
+  assert.deepEqual(graph.h3_sample.inputs.latent_image, ["h3_upscale", 0]);
+  assert.deepEqual(graph.h3_trim.inputs.timing, ["h3_take_timing", 0]);
+  assert.deepEqual(graph.h3_unload_model.inputs.original_audio, ["h3_load_state", 0]);
+  assert.deepEqual(graph.h3_audio.inputs.samples, ["h3_unload_model", 1]);
+  assert.equal(build({ keepAudio: false }).h3_unload_model.inputs.original_audio, undefined);
+  assert.equal(graph.h3_scheduler.inputs.denoise, 0.42);
+  assert.equal(graph.h3_scheduler.inputs.steps, 4);
+  assert.ok(!graph.h3_save_state && !graph.h3_continue);
+  assert.throws(() => build({ denoise: 0 }), /Denoise/);
+  assert.throws(() => build({ upscaler: "../bogus" }), /upscaler/);
+  assert.throws(() => build({}, { ...take, profile: settings }), /larger canvas/);
+});
+
+test("RIFE works independently or after Derope, with original audio and the cut restored before interpolation", () => {
+  const catalog = { ...director, deropeSchedulers: ["beta"], rife: true };
+  const take = { profile: values({ width: 1280, height: 704, scaleMode: "dimensions" }), frames: 158, trim: 39, checkpoint: "chosen" };
+  const options = { method: "rife", fps: 48 };
+  const graph = buildVideoFinish(take, options, catalog).prompt;
+  assert.ok(!graph.h3_sample && !graph.h3_model && !graph.h3_upscale && !graph.h3_unload_model);
+  assert.equal(graph.h3_rife.inputs.multiplier, 2);
+  assert.equal(graph.processed.inputs.fps, 48);
+  assert.deepEqual(graph.h3_rife.inputs.frames, ["h3_trim", 0]);
+  assert.deepEqual(graph.processed.inputs.audio, ["h3_trim", 1]);
+  assert.throws(() => buildVideoFinish(take, options, { ...catalog, rife: false }), /RIFE/);
+  assert.throws(() => buildVideoFinish(take, { ...options, fps: 24 }, catalog), /rate/);
+  const finish = { ...take.profile, method: "derope", denoise: 0.5, fps: 60 };
+  const pass = buildVideoFinish(take, finish, catalog).prompt;
+  assert.deepEqual(pass.h3_sample.inputs.latent_image, ["h3_derope_init", 0]);
+  assert.deepEqual(pass.h3_audio.inputs.samples, ["h3_load_state", 0]);
+  assert.deepEqual(pass.h3_decode.inputs.samples, ["h3_unload_model", 0]);
+  assert.deepEqual(buildVideoFinish(take, { ...finish, unloadH3: false }, catalog).prompt.h3_decode.inputs.samples, ["h3_sample", 1]);
+  assert.deepEqual(pass.h3_trim.inputs.images, ["h3_derope_recover", 0]);
+  assert.deepEqual(pass.h3_derope_recover.inputs.hold_map, pass.h3_derope_sound.inputs.hold_map);
+  assert.equal(pass.h3_scheduler.inputs.inject, 0.5);
+  assert.equal(pass.h3_rife.inputs.multiplier, 5);
+  assert.equal(pass.processed.inputs.fps, 60);
+  assert.throws(() => buildVideoFinish(take, finish, { ...catalog, deropeSchedulers: [] }), /Derope scheduler/);
+});
+
+test("H3 independently releases the encoder before sampling and the model before both decoders", () => {
+  const settings = values({ mode: "t2va", lowVram: false });
+  const build = (extra, catalog = director) => buildVideoPrompt({ ...settings, ...extra }, catalog).prompt;
+  assert.equal(VIDEO_DEFAULTS.unloadTextEncoder, true);
+  assert.equal(VIDEO_DEFAULTS.unloadH3, true);
+  const graph = build({}), off = build({ unloadTextEncoder: false });
+  assert.deepEqual(graph.h3_unload_encoder.inputs, { clip: ["h3_clip", 0], conditioning: ["h3_continue", 0] });
+  assert.deepEqual(graph.h3_guider.inputs.conditioning, ["h3_unload_encoder", 0]);
+  assert.deepEqual(graph.h3_unload_model.inputs, { model: graph.h3_guider.inputs.model, samples: ["h3_sample", 1] });
+  assert.deepEqual(graph.h3_decode.inputs.samples, ["h3_unload_model", 0]);
+  assert.deepEqual(graph.h3_audio.inputs.samples, ["h3_unload_model", 1]);
+  assert.deepEqual(off.h3_unload_model, graph.h3_unload_model);
+  const keep = build({ unloadH3: false });
+  assert.ok(!keep.h3_unload_model && keep.h3_unload_encoder);
+  assert.deepEqual(keep.h3_decode.inputs.samples, ["h3_sample", 1]);
+  assert.deepEqual(keep.h3_audio.inputs.samples, ["h3_sample", 1]);
+  assert.deepEqual(keep.h3_continue, graph.h3_continue);
+  assert.deepEqual(keep.h3_save_state, graph.h3_save_state);
+  assert.deepEqual(keep.h3_sample, graph.h3_sample);
+  assert.ok(!graph.h3_low_attention && !graph.h3_low_ff && !off.h3_unload_encoder);
+  assert.deepEqual(off.h3_guider.inputs.conditioning, ["h3_continue", 0]);
+  assert.equal(graph.h3_continue.inputs.model_id, off.h3_continue.inputs.model_id);
+  assert.deepEqual(graph.h3_sample, off.h3_sample);
+  assert.ok(!build({}, CATALOG).h3_unload_encoder);
+  assert.ok(!build({}, CATALOG).h3_unload_model);
+  assert.throws(() => build({ unloadH3: "yes" }), /Unload H3 model/);
+  assert.throws(() => build({ unloadTextEncoder: "yes" }), /Unload text encoder/);
+});
+
+test("H3 scopes sampling headroom to compatible graphs with Low VRAM off", () => {
+  const settings = values({ mode: "t2va", lowVram: false });
+  const older = { ...director, nodes: director.nodes.filter((node) => node !== "ArcshiftH3SamplingHeadroom") };
+  const before = buildVideoPrompt(settings, older).prompt;
+  const graph = buildVideoPrompt(settings, director).prompt;
+  assert.ok(!before.h3_headroom);
+  assert.deepEqual(graph.h3_headroom.inputs.model, before.h3_guider.inputs.model);
+  for (const node of [graph.h3_guider, graph.h3_scheduler, graph.h3_unload_model]) {
+    assert.deepEqual(node.inputs.model, ["h3_headroom", 0]);
+  }
+  assert.deepEqual(graph.h3_sample, before.h3_sample);
+  assert.deepEqual(graph.h3_continue, before.h3_continue);
+  assert.deepEqual(graph.h3_noise, before.h3_noise);
+  const low = buildVideoPrompt({ ...settings, lowVram: true }, director).prompt;
+  assert.ok(!low.h3_headroom && low.h3_low_attention && low.h3_low_ff);
+});
+
+test("Video timings measure setup and sampler startup separately and stop before approval", () => {
+  const state = {};
+  const tick = (now, node, type = "executing") => trackVideoTime(state, type, { node, value: 1 }, now);
+  tick(0, null, "execution_start");
+  tick(5, "h3_conditioning"); tick(12, "h3_continue"); tick(15, "h3_sample");
+  tick(55, "h3_sample", "progress"); tick(64, "h3_unload_model"); tick(65, "h3_decode"); tick(69, "47");
+  tick(1600, "69"); tick(1700, null);
+  assert.deepEqual(state.phases, { Setup: 5, Conditioning: 7, Context: 3, "Sampler startup + step 1": 40, "Remaining steps": 9, "H3 unload": 1, Decode: 4 });
+});
+
+test("Continuation adds only new footage and rejects unsupported transitions or timing", () => {
+  const settings = values({ mode: "t2va" });
+  const build = (options, duration = 4) => buildVideoPrompt({ ...settings, duration }, director, null, null, "saved", options).prompt;
+  const baseline = build({});
+  assert.equal(baseline.h3_continue.class_type, "ArcshiftH3ContinueAV");
+  assert.deepEqual(baseline.h3_sample.inputs.latent_image, ["h3_conditioning", 1]);
+  for (const contextFrames of VIDEO_CONTEXTS) for (const transition of ["lock", "blend"]) {
+    assert.equal(build({ contextFrames, transition }, 5).h3_conditioning.inputs.length, contextFrames + 119);
+    for (let seconds = 1; seconds <= maxExtension(contextFrames); seconds++) {
+      const { length } = build({ contextFrames, transition }, seconds).h3_conditioning.inputs;
+      assert.equal(length % 17, 5);
+      assert.ok(length <= 379 && Math.abs(length - contextFrames - seconds * 24) <= 8);
+    }
+    const graph = build({ contextFrames, transition });
+    assert.equal(graph.h3_continue.inputs.model_id, baseline.h3_continue.inputs.model_id);
+    assert.equal(graph.h3_continue.inputs.context_frames, contextFrames);
+    assert.equal(graph.h3_conditioning.inputs.length - contextFrames, 102);
+    assert.deepEqual(graph.h3_sample.inputs.latent_image, ["h3_continue", 2]);
+    assert.throws(() => build({ contextFrames }, maxExtension(contextFrames) + 1), /Extension length/);
+  }
+  assert.throws(() => build({ contextFrames: 40 }), /context/);
+  assert.throws(() => build({ transition: "other" }), /method/);
+  const old = { ...CATALOG, nodes: [...CATALOG.nodes, ...VIDEO_CONTINUATION_CLASSES] };
+  assert.throws(() => buildVideoPrompt(settings, old, null, null, "saved", { transition: "lock" }), /MaskedContext/);
+});
+
+test("Imported clips and final cuts use only the selected VAEs and approved state chain", () => {
+  const movie = postAsset(Buffer.from("0000ftypisom"), "video");
+  const graph = buildVideoImport(values(), director, movie, 5, 39).prompt;
+  assert.equal(graph.h3_continue.inputs.length, 39);
+  assert.equal(graph.h3_sample, undefined);
+  assert.deepEqual(graph.h3_save_state.inputs.latent, ["h3_continue", 0]);
+  assert.throws(() => buildVideoImport(values(), director, movie, 1, 39), /End time/);
+  assert.throws(() => buildVideoImport(values(), director, movie, 2, 40), /length/);
+  const profile = JSON.parse(graph.h3_continue.inputs.model_id);
+  const first = { profile, checkpoint: "first", trim: 0 };
+  const second = { profile, checkpoint: "second", previous: "first", trim: 39, blend: true };
+  const cut = buildSequencePrompt([first, second], director).prompt;
+  assert.equal(cut["69"].class_type, "ArcshiftH3RenderSequence");
+  assert.deepEqual(JSON.parse(cut["69"].inputs.clips)[1], { checkpoint: "second", trim: 39, blend: true });
+  assert.throws(() => buildSequencePrompt([second, first], director), /consecutive/);
+});
 
 test("H3 builds I2VA and T2VA with independent size modes, audio, patches, LoRAs and approval before saving", () => {
   for (const mode of ["i2va", "t2va"]) for (const scaleMode of ["mp", "dimensions"]) {
@@ -111,6 +289,7 @@ test("H3 API shares visual RefMods with Pruna and applies them in both video mod
     assert.deepEqual(extended.processed.inputs.images, ["h3_trim", 0]);
     assert.deepEqual(extended.processed.inputs.audio, ["h3_trim", 1]);
     assert.deepEqual(extended.h3_save_state.inputs.latent, ["h3_sample", 1]);
+    assert.deepEqual(extended.h3_decode.inputs.samples, ["h3_unload_model", 0]);
     await call("/api/cancel", { id: extension.data.id });
     assert.equal((await call("/api/video/continue", { ...continuation, id: extension.data.id })).status, 404);
     const textSettings = { ...values({ mode: "t2va", refmod, refmodStrength: 0.4 }), panel: "video", source: "unused.png" };
@@ -124,7 +303,8 @@ test("H3 API shares visual RefMods with Pruna and applies them in both video mod
       assert.deepEqual(graph.h3_refmod_apply.inputs.conditioning, ["h3_conditioning", 0]);
       assert.deepEqual(graph.h3_refmod_apply.inputs.mods, ["h3_refmod", 0]);
       assert.deepEqual(graph.h3_continue.inputs.positive, ["h3_refmod_apply", 0]);
-      assert.deepEqual(graph.h3_guider.inputs.conditioning, ["h3_continue", 0]);
+      assert.deepEqual(graph.h3_unload_encoder.inputs.conditioning, ["h3_continue", 0]);
+      assert.deepEqual(graph.h3_guider.inputs.conditioning, ["h3_unload_encoder", 0]);
       assert.deepEqual(graph.h3_sample.inputs.latent_image, ["h3_conditioning", 1]);
     }
     await call("/api/cancel", { id: text.data.id });
@@ -138,10 +318,11 @@ test("H3 API shares visual RefMods with Pruna and applies them in both video mod
     const review = (await call(bypassPath)).data;
     assert.equal((await call("/api/decision", { id: bypass.data.id, requestId: review.approval.request_id, decision: "accept" })).status, 200);
     assert.equal((await call(bypassPath)).data.canContinueVideo, true);
-    const bypassExtension = await call("/api/video/continue", { ...continuation, id: bypass.data.id });
+    const bypassExtension = await call("/api/video/continue", { ...continuation, id: bypass.data.id, unloadH3: false });
     assert.equal(bypassExtension.status, 200, JSON.stringify(bypassExtension.data));
     const bypassGraph = mock.jobs.get(bypassExtension.data.id).graph;
     assert.equal(bypassGraph.h3_refmod, undefined);
+    assert.ok(!bypassGraph.h3_unload_model && bypassGraph.h3_unload_encoder);
     assert.equal(bypassGraph.h3_continue.inputs.model_id, withoutRefmod.graph.h3_continue.inputs.model_id);
     assert.deepEqual(bypassGraph.h3_continue.inputs.previous_latent, ["h3_load_state", 0]);
     assert.deepEqual(bypassGraph.h3_save_state.inputs.latent, ["h3_sample", 1]);

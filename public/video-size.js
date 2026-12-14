@@ -1,4 +1,26 @@
 export const MAX_VIDEO_SECONDS = 16;
+export const VIDEO_CONTEXTS = [22, 39, 56, 73, 90];
+export const REFERENCE_LIMITS = { image: 9, video: 3, audio: 3 };
+
+export function maxExtension(context) {
+  return Math.floor((videoFrames(MAX_VIDEO_SECONDS) - context) / 24);
+}
+
+// Each supported context already contains H3's initial 5 frames.
+export function extensionFrames(seconds, context) {
+  return Math.min(videoFrames(MAX_VIDEO_SECONDS), context + 17 * Math.round(seconds * 24 / 17));
+}
+
+export function referenceTags(references) {
+  const counts = { image: 0, video: 0, audio: references.filter((item) => item.kind === "video" && item.soundtrack).length };
+  const labels = { image: "Picture", video: "Video", audio: "Audio" };
+  let soundtrack = 0;
+  return references.map(({ kind, soundtrack: sound }) => {
+    const tags = [`<${labels[kind]} ${++counts[kind]}>`];
+    if (kind === "video" && sound) tags.push(`<Audio ${++soundtrack}>`);
+    return tags;
+  });
+}
 
 export function videoDimensions(settings, source) {
   if (settings.scaleMode === "dimensions") return { width: settings.width, height: settings.height };

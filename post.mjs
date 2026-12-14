@@ -34,11 +34,20 @@ export const POST_DEFAULTS = { post: {
 } };
 export const POST_CLASSES = ["SeedVR2LoadDiTModel", "SeedVR2LoadVAEModel", "SeedVR2VideoUpscaler", "GetImageSize", "ComfyMathExpression", "JoinImageWithAlpha", "GetVideoComponents", "CreateVideo", "SaveVideo", "ArcshiftLowQualityVideo", "ArcshiftLowQualityImage", "ArcshiftImageProcessing", "ArcshiftPhotoFinish", "ArcshiftImageApproval", "ArcshiftVideoApproval", "ArcshiftSaveImageMinimal"];
 export const POST_INPUT = /^(?:arcshift|workflow-studio)-[a-f0-9]{64}\.(png|mp4|mov|webm|mkv|avi)$/;
+export const AUDIO_INPUT = /^arcshift-[a-f0-9]{64}\.(wav|mp3|flac)$/;
 export const POST_OUTPUT = "PostProcessing";
 export const MAX_POST_BYTES = 256 * 1024 * 1024;
 
 export function postAsset(bytes, kind, mime = "") {
   if (kind === "image") return { ...pngAsset(bytes, 1), mediaType: "image" };
+  if (kind === "audio") {
+    let extension;
+    if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WAVE") extension = "wav";
+    else if (bytes.toString("ascii", 0, 4) === "fLaC") extension = "flac";
+    else if (bytes.toString("ascii", 0, 3) === "ID3" || (bytes[0] === 255 && (bytes[1] & 0xe6) === 0xe2)) extension = "mp3";
+    if (!extension || bytes.length < 16) throw new InputError("Use a WAV, FLAC or MP3 audio file.");
+    return { name: `${PREPARED_ASSET_PREFIX}${createHash("sha256").update(bytes).digest("hex")}.${extension}`, mediaType: kind };
+  }
   if (kind !== "video" || bytes.length < 12) throw new InputError("Attach an image or a video.");
   let extension;
   if (bytes.toString("ascii", 4, 8) === "ftyp") extension = /quicktime/.test(mime) ? "mov" : "mp4";

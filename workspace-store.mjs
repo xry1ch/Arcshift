@@ -14,6 +14,7 @@ const stateKey = /^workflow-studio\.(?:[a-z0-9-]+\.)*[a-z0-9-]+$/i;
 const sessionKeys = ["jobs", "job", "selectedJob"].map((key) => `workflow-studio.krea2.${key}`);
 const jobsKey = sessionKeys[0];
 const imagesKey = "workflow-studio.krea2.savedImages";
+const clipsKey = "workflow-studio.video.clips";
 const inputsRevisionKey = "workflow-studio.krea2.savedImageInputsRevision";
 const savedImageLimit = 8;
 const jobId = /^[\w-]{1,100}$/;
@@ -31,6 +32,7 @@ const draftLimits = {
   "i2i-source": MAX_IMAGE_BYTES,
   "post-image": MAX_IMAGE_BYTES, "post-video": MAX_POST_BYTES,
   "video-first-frame": MAX_IMAGE_BYTES, "video-enhance-reference": MAX_IMAGE_BYTES,
+  "video-last-frame": MAX_IMAGE_BYTES, "video-references": MAX_POST_BYTES,
 };
 
 function validValues(value) {
@@ -153,7 +155,37 @@ export function createWorkspaceStore(directory, remembersInputs) {
     async read() {
       const values = await readState();
       delete values[inputsRevisionKey];
+      if (values[clipsKey]) values[clipsKey] = values[clipsKey].map(({ source, ...clip }) => ({
+        ...clip, ...(source.profile && { width: source.profile.width, height: source.profile.height }),
+      }));
       return persistedWorkspace(values, await remembersInputs());
+    },
+    async videoSource(id) {
+      return (await readState())[clipsKey]?.find((clip) => clip.id === id)?.source;
+    },
+    async videoSequence(id) {
+      const clips = (await readState())[clipsKey] ?? [];
+      const sequence = [];
+      let clip = clips.find((item) => item.id === id);
+      while (clip && sequence.length < clips.length) {
+        sequence.unshift(clip.source);
+        clip = clips.find((item) => item.id === clip.parent);
+      }
+      if (sequence.length < 2) throw new InputError("Choose a sequence with at least two approved clips.");
+      return sequence;
+    },
+    archiveClip({ source, ...clip }) {
+      return serialize(async () => {
+        const values = await readState();
+        const clips = values[clipsKey] ?? [];
+        const parent = clips.find((item) => item.source.checkpoint === source.previous);
+        const entry = { ...clip, parent: parent?.id ?? null };
+        if (!clips.some((item) => item.id === clip.id)) {
+          values[clipsKey] = [...clips, { ...entry, source }].slice(-256);
+          await writeState(values);
+        }
+        return entry;
+      });
     },
     savedImageInputPolicy() {
       return serialize(async () => ({
@@ -185,7 +217,7 @@ export function createWorkspaceStore(directory, remembersInputs) {
       });
     },
     update(values, jobs) {
-      if (!validValues(values) || Object.hasOwn(values, imagesKey) || Object.hasOwn(values, inputsRevisionKey)) {
+      if (!validValues(values) || [imagesKey, inputsRevisionKey, clipsKey].some((key) => Object.hasOwn(values, key))) {
         throw new InputError("Invalid workspace settings.");
       }
       return serialize(async () => {

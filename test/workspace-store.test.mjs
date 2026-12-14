@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../server.mjs";
+import { createWorkspaceStore } from "../workspace-store.mjs";
 
 const settingsKey = "workflow-studio.krea2.settings";
 const jobsKey = "workflow-studio.krea2.jobs";
@@ -13,6 +14,29 @@ const stateRoute = "/api/workspace/state";
 const draftRoute = "/api/workspace/drafts/source";
 const maskTaskRoute = "/api/workspace/drafts/maskTask";
 const draft = Buffer.from("000000046e756c6c", "hex");
+
+test("the timeline shares approved ancestors and keeps continuation states server-side", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "arcshift-timeline-"));
+  t.after(async () => {
+    await rm(join(root, "workspace.json"), { force: true });
+    await rmdir(root);
+  });
+  const clips = "workflow-studio.video.clips";
+  const store = createWorkspaceStore(root, async () => false);
+  const start = { checkpoint: "original" };
+  await store.archiveClip({ id: "one", source: start });
+  const a = { checkpoint: "a", previous: "original" }, b = { checkpoint: "b", previous: "original" };
+  await Promise.all([store.archiveClip({ id: "two", source: a }), store.archiveClip({ id: "three", source: b })]);
+  const reopened = createWorkspaceStore(root, async () => false);
+  assert.deepEqual(await reopened.videoSequence("two"), [start, a]);
+  assert.deepEqual(await reopened.videoSequence("three"), [start, b]);
+  assert.deepEqual(await reopened.videoSource("one"), start);
+  assert.deepEqual((await reopened.read())[clips], [
+    { id: "one", parent: null }, { id: "two", parent: "one" }, { id: "three", parent: "one" },
+  ]);
+  assert.throws(() => reopened.update({ [clips]: [] }), /Invalid workspace/);
+  await assert.rejects(reopened.videoSequence("one"), /two approved/);
+});
 
 test("workspace settings and draft inputs live in User and honor Remember inputs and shutdown", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framefield-workspace-test-"));

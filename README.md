@@ -42,8 +42,42 @@ Arcshift opens at `http://127.0.0.1:3001` by default. On later launches, it star
 | **Image Edit** | Edit with reference images or restrict the edit to a mask in Klein. | FLUX.2 Klein 9B, MiniMax H3 Image, Qwen Image 2.1 |
 | **Image 2 Image** | Make variations from an existing image. Denoise controls how far they stray from the source. | Krea 2 |
 | **Character** | Remix a saved LoRA character or place a saved identity into a new pose. | Krea 2 (Photo Remix), MiniMax H3 Image (Character Swap) |
-| **Video Generation** | Generate video with audio from a text prompt or a first frame. | MiniMax H3 Video |
+| **Video Generation** | Generate video with audio from text, first and last frames, or media references. Continue approved clips and render a sequence. | MiniMax H3 Video |
 | **Post Processing** | Upscale images or video, or apply color, finish and compression effects. | SeedVR2 for upscaling |
+
+## Video Generation
+
+Start in **Standard**. Choose **Image**, **Text** or **References** in Input. References requires a MiniMax H3 model with REF2VA support. Arcshift can identify named REF2VA checkpoints and also offers custom H3 video models whose capabilities you can verify. Click a tag to insert it into the prompt. Soundtracks selected on video references take the first audio numbers.
+
+Switch to **Director** to insert timed cues, queue up to three takes with seeds 1,000 apart, and work with the timeline. The switch leaves the current draft and queue in place.
+
+**Performance** offers three starting points for new shots. Fast uses 8 steps, 0.90 sparse and H3 cache. Balanced uses 13 steps, 0.85 sparse and cache. Quality uses 16 steps, 0.75 sparse and disables cache. You can adjust any of these values. The model, sampler, resolution and Low VRAM switch stay as selected. Continuations inherit the source clip’s settings.
+
+H3 video has two memory switches under **Performance**. Both default to on and work independently of Low VRAM and the performance profiles.
+
+- **Unload text encoder** releases encoder weights after preparing the prompt, before sampling. ComfyUI can reuse a cached prompt. A new prompt may require reloading the encoder.
+- **Unload H3 model** releases H3 weights after sampling to make room for audio and video decoding. The sampled latents remain available for continuation. The next shot may need to reload H3.
+
+With **Low VRAM** off, H3 automatically sets a temporary sampling budget on supported Windows systems with CUDA and ComfyUI Dynamic VRAM. It requests up to 5 GiB of headroom, capped at a quarter of the GPU’s memory. Larger existing reserves are respected. ComfyUI’s previous budget is restored when sampling finishes, fails or is cancelled. Windows may still report shared GPU memory use.
+
+**Dialogue** lets you write the line, speaker, language, delivery, action and soundscape. Insert the text into the prompt or choose **Preview voice** to queue a separate 512 × 512 H3 run and download the temporary FLAC. Adding a WAV, MP3 or FLAC voice reference requires REF2VA. Inserting that dialogue switches the draft to References.
+
+1. Approve a generation or use **Import** to select a section of a local video. Import converts the section to 24 fps and passes it through the current H3 VAEs. Review the prepared clip before approving it.
+2. Select a thumbnail and choose **Continue video**. Continuing an earlier clip creates an alternate cut. Switch between endings in the **Cut** menu.
+3. Use **Native guides** as a baseline. **Lock context** freezes the previous video tokens during sampling. **Blend tail** regenerates part of the overlap. Both experimental methods use the previous audio as a guide. Compare them with the same prompt, context length and seed.
+4. **Play all** plays the approved files in order. **Render MP4** decodes the original saved states and encodes the selected cut once. With Blend tail, the render uses the new transition in place of the previous shot’s final frames. At 39 frames of context, this replaces 13 frames and keeps the original audio through the cut.
+
+H3 adds footage in 17-frame increments. The continuation slider shows the closest available duration at 24 fps. For example, 5 seconds with 39 frames of context samples 158 frames and keeps 119. Expand **Generation** under the timeline for elapsed time by phase when progress events were available. Sampler startup includes the first step. Waiting in the queue, approval and final saving are excluded.
+
+### Finish a shot
+
+Select an approved thumbnail and choose **Finish clip**. Review and save the result as a separate MP4. The timeline and future continuations still use the original shot.
+
+- **Latent Upscaler** needs a MiniMax H3 latent upscale model in `models/latent_upscale_models`. Choose an output size, write a refinement prompt and adjust the second pass with its own sampler, steps, denoise, seed and optional LoRAs. **Keep audio** uses the first pass soundtrack.
+- **Derope** is an experimental alternative for fast motion. It requires the Motion Lab nodes in [ComfyUI-MAINodes](https://github.com/matlowai/ComfyUI-MAINodes). It stretches selected motion for a new pass, restores the original timing and keeps the original soundtrack. Start at the original resolution to limit memory use.
+- **RIFE** uses ComfyUI Frame Interpolation’s RIFE VFI node with `rife49.pth`. It can run alone or after either pass. The node may download the weights on first use. Try 48 fps first. At 60 fps Arcshift samples at 120 fps and keeps every other frame, increasing memory use.
+
+The timeline tracks the last 256 approved H3 clips with continuation state. Keep the saved states in `comfy_nodes/arcshift_workflows/h3_states`, the model files and any REF2VA inputs available. Keep the individual MP4 files for preview. Restart ComfyUI through Arcshift after updating the bundled nodes.
 
 ## Model downloads
 

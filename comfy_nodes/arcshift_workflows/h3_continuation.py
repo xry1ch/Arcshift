@@ -1,10 +1,12 @@
 import json
+import logging
 import math
 import os
 import re
 import stat
 import tempfile
 import uuid
+import torch
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
@@ -12,6 +14,9 @@ import torch.nn.functional as F
 from safetensors import safe_open
 from safetensors.torch import save_file
 import node_helpers
+import comfy.audio
+import comfy.model_management as model_management
+import comfy.utils
 from comfy.nested_tensor import NestedTensor
 from comfy.ldm.minimax.model import FRAME_PER_TOKEN, FRAME_RESCALE
 from comfy_extras.nodes_minimax_h3 import FPS, AUDIO_LATENT_FPS, video_latent_t, temporal_shape
@@ -133,6 +138,17 @@ def _state_path(name, *, allow_legacy=True):
     return path
 
 
+def protected_context(frames):
+    # Keep whole H3 tokens up to the binary threshold of an ease-in (t²) mask.
+    end = 0
+    for i in range(video_latent_t(frames)):
+        step = FRAME_PER_TOKEN[i % 5]
+        if end + step > frames / math.sqrt(2):
+            return i, end
+        end += step
+    return video_latent_t(frames), end
+
+
 class ArcshiftH3ContinueAV:
     @classmethod
     def INPUT_TYPES(cls):
@@ -150,7 +166,7 @@ class ArcshiftH3ContinueAV:
     CATEGORY = CATEGORY
     DESCRIPTION = "Continue from a previous H3 AV latent using native context anchors. Keep your sampler separate; wire timing to both Trim Continuation and Save AV State."
 
-    def prepare(self, positive, target_latent, context_frames=39, previous_latent=None, model_id=""):
+    def prepare(self, positive, target_latent, context_frames=39, previous_latent=None, model_id="", transition="native"):
         target_video, _, frame_count = _layout(target_latent)
         if context_frames not in CONTEXT_LENGTHS:
             raise ValueError("Choose an offered H3 context length.")
@@ -170,8 +186,10 @@ class ArcshiftH3ContinueAV:
 
         count = video_latent_t(context_frames)
         source_start = previous_frames - context_frames
-        head = {"resolved_frame_index": 0, "latent": previous_video[:, :, -count:].clone()}
-        anchors = [head]
+        tail = previous_video[:, :, -count:]
+        anchors = []
+        if transition == "native":
+            anchors.append({"resolved_frame_index": 0, "latent": tail.clone()})
         if meta["has_audio"]:
             # Keep whole audio tokens, but position their start relative to the exact video boundary.
             audio_start = math.floor(Fraction(source_start * AUDIO_LATENT_FPS, FPS))
@@ -195,7 +213,109 @@ class ArcshiftH3ContinueAV:
                           {"minimax_keyframes": guides + anchors}))
         timing.update(trim_frames=context_frames, timeline_start=meta["timeline_frames"],
                       timeline_end=meta["timeline_frames"] + frame_count - context_frames)
+        if transition != "native":
+            protected = protected_context(context_frames)[0] if transition == "blend" else count
+            video = target_video.clone()
+            video[:, :, :count] = tail
+            audio = target_latent["samples"].unbind()[1]
+            mask = torch.ones_like(video[:, :1])
+            mask[:, :, :protected] = 0
+            target = {**target_latent, "samples": NestedTensor((video, audio)),
+                      "noise_mask": NestedTensor((mask, torch.ones_like(audio[:, :1])))}
+            return result, timing, target
         return result, timing
+
+
+class ArcshiftH3MaskedContext(ArcshiftH3ContinueAV):
+    @classmethod
+    def INPUT_TYPES(cls):
+        inputs = super().INPUT_TYPES()
+        inputs["required"]["previous_latent"] = inputs["optional"].pop("previous_latent")
+        inputs["required"]["transition"] = (["lock", "blend"],)
+        return inputs
+
+    RETURN_TYPES = ("CONDITIONING", TIMING_TYPE, "LATENT")
+    RETURN_NAMES = ("positive", "timing", "target")
+    DESCRIPTION = "Protect the previous H3 video tokens in the sampler and use their soundtrack as an audio guide."
+
+
+def _read_clip(video, start, duration, length=None):
+    width, height = video.get_dimensions()
+    rate = float(video.get_frame_rate())
+    if not 0 < rate <= 240 or width * height * rate * min(duration, video.get_duration()) > 450_000_000:
+        raise ValueError("This video needs too much memory to decode. Choose a shorter or smaller source.")
+    source = video.as_trimmed(start_time=start, duration=duration, strict_duration=False).get_components()
+    rate = float(source.frame_rate)
+    if length is None:
+        length = min(round(duration * FPS), round(len(source.images) * FPS / rate))
+        if length < 5:
+            raise ValueError("Choose a longer H3 video reference (at least five frames at 24 fps).")
+        length -= (length - 5) % 17
+    elif len(source.images) < max(1, math.floor(length * rate / FPS) - 1):
+        raise ValueError("The clip ends before the selected cut. Select an earlier end time.")
+    indices = (torch.arange(length) * rate / FPS).round().long().clamp_max(len(source.images) - 1)
+    return source.images[indices, ..., :3], source.audio
+
+
+class ArcshiftH3ImportClip:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "video": ("VIDEO",), "vae": ("VAE",), "audio_vae": ("VAE",), "model_id": ("STRING",),
+            "width": ("INT", {"min": 32, "max": 4096}), "height": ("INT", {"min": 32, "max": 4096}),
+            "length": ("INT", {"min": 39, "max": 379}), "end": ("FLOAT", {"min": 0, "max": 86400}),
+        }}
+
+    RETURN_TYPES = ("LATENT", TIMING_TYPE)
+    FUNCTION = "prepare"
+    CATEGORY = CATEGORY
+
+    def prepare(self, video, vae, audio_vae, model_id, width, height, length, end):
+        duration = length / FPS
+        if length % 17 != 5 or end < duration:
+            raise ValueError("Choose a valid H3 frame range.")
+        frames, audio = _read_clip(video, end - duration, duration, length)
+        canvas = comfy.utils.common_upscale(frames.movedim(-1, 1), width, height, "lanczos", "center")
+        picture = vae.encode(canvas.movedim(1, -1))
+        steps = temporal_shape(length)[2]
+        if audio is None:
+            sound = picture.new_zeros((1, 32, 2, steps))
+        else:
+            waveform = audio["waveform"][:1, :2]
+            if waveform.shape[1] == 1:
+                waveform = waveform.expand(-1, 2, -1)
+            rate = audio["sample_rate"]
+            if rate != 32000:
+                waveform = comfy.audio.resample(waveform, rate, 32000)
+            waveform = F.pad(waveform, (0, steps * 800 - waveform.shape[-1]))
+            sound = audio_vae.encode(waveform.movedim(1, -1))
+        latent = {"samples": NestedTensor((picture, sound))}
+        meta = _metadata(latent)
+        meta.update(model_id=model_id, has_audio=audio is not None)
+        latent[STATE_KEY] = meta
+        return latent, {**meta, "trim_frames": 0, "timeline_start": 0, "timeline_end": length}
+
+
+class ArcshiftH3VideoReference:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"video": ("VIDEO",), "length": ("INT", {"min": 5, "max": 379}),
+                             "soundtrack": ("BOOLEAN", {"default": False})}}
+
+    RETURN_TYPES = ("IMAGE", "AUDIO")
+    FUNCTION = "prepare"
+    CATEGORY = CATEGORY
+
+    def prepare(self, video, length, soundtrack):
+        # Limit the decode before loading the video into memory.
+        frames, original = _read_clip(video, 0, min(15, length / FPS))
+        audio = None
+        if soundtrack:
+            if original is None:
+                raise ValueError("This video has no audio. Turn off Use soundtrack or choose a video with sound.")
+            samples = round(len(frames) * original["sample_rate"] / FPS)
+            audio = {**original, "waveform": original["waveform"][..., :samples]}
+        return frames, audio
 
 
 class ArcshiftH3SaveAVState:
@@ -224,7 +344,7 @@ class ArcshiftH3SaveAVState:
             _validate_timing(timing)
             if any(meta[k] != timing[k] for k in ("frame_count", "width", "height")):
                 raise ValueError("Save AV State timing belongs to a different sampled clip.")
-            meta.update(timeline_frames=timing["timeline_end"], model_id=timing["model_id"], has_audio=True)
+            meta.update(timeline_frames=timing["timeline_end"], model_id=timing["model_id"])
         root = _state_root()
         root.mkdir(parents=True, exist_ok=True)
         name = f"{filename_prefix}_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex}.safetensors"
@@ -274,6 +394,146 @@ class ArcshiftH3LoadAVState:
         return (latent,)
 
 
+class ArcshiftH3SamplingHeadroom:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"model": ("MODEL",)}}
+
+    RETURN_TYPES = ("MODEL",)
+    FUNCTION = "apply"
+    CATEGORY = CATEGORY
+
+    def apply(self, model):
+        if os.name != "nt" or not torch.version.cuda or not model.is_dynamic():
+            return (model,)
+        from comfy.patcher_extension import WrappersMP
+        from comfy_aimdo import control
+
+        if not hasattr(control, "get_simple_vram_headroom") or not hasattr(control, "set_simple_vram_headroom"):
+            return (model,)
+
+        # Leave room for Windows and transient activations. Bound the reserve on smaller cards.
+        headroom = min(5 * 1024**3, model_management.get_total_memory(model.load_device) // 4)
+
+        def sample(executor, *args, **kwargs):
+            previous = control.get_simple_vram_headroom()
+            if previous >= headroom:
+                return executor(*args, **kwargs)
+            # DynamicVRAM's budget is process-wide. Scope it to the outer sampler, including model loading.
+            control.set_simple_vram_headroom(headroom)
+            try:
+                logging.info("[Arcshift H3] Sampling headroom %d -> %d MiB", previous >> 20, headroom >> 20)
+                return executor(*args, **kwargs)
+            finally:
+                control.set_simple_vram_headroom(previous)
+                logging.info("[Arcshift H3] Restored headroom %d MiB", previous >> 20)
+
+        patched = model.clone()
+        patched.add_wrapper(WrappersMP.OUTER_SAMPLE, sample)
+        return (patched,)
+
+
+def _unload_weights(patcher, label):
+    device = patcher.load_device
+    if device.type == "cpu":
+        return
+    before = model_management.get_free_memory(device)
+    model_management.unload_model_and_clones(patcher, unload_additional_models=False)
+    after = model_management.get_free_memory(device)
+    logging.info("[Arcshift H3] %s unloaded on %s. Free VRAM %.0f -> %.0f MiB",
+                 label, device, before / 2**20, after / 2**20)
+
+
+class ArcshiftH3UnloadTextEncoder:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"clip": ("CLIP",), "conditioning": ("CONDITIONING",)}}
+
+    RETURN_TYPES = ("CONDITIONING",)
+    FUNCTION = "unload"
+    CATEGORY = CATEGORY
+
+    def unload(self, clip, conditioning):
+        # The sampler needs the encoded conditioning, not the encoder weights.
+        _unload_weights(clip.patcher, "Text encoder")
+        return (conditioning,)
+
+
+class ArcshiftH3UnloadModel:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"model": ("MODEL",), "samples": ("LATENT",)},
+                "optional": {"original_audio": ("LATENT",)}}
+
+    RETURN_TYPES = ("LATENT", "LATENT")
+    RETURN_NAMES = ("video_samples", "audio_samples")
+    FUNCTION = "unload"
+    CATEGORY = CATEGORY
+
+    def unload(self, model, samples, original_audio=None):
+        # Both decoders wait for the sampler, even when an upscale keeps the source audio.
+        _unload_weights(model, "H3 model")
+        return samples, samples if original_audio is None else original_audio
+
+
+class ArcshiftH3RifeTiming:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"images": ("IMAGE",), "timing": (TIMING_TYPE,), "fps": ([48, 60],)}}
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "retime"
+    CATEGORY = CATEGORY
+
+    def retime(self, images, timing, fps):
+        _validate_timing(timing)
+        frames = timing["frame_count"] - timing["trim_frames"]
+        factor, stride = (2, 1) if fps == 48 else (5, 2)
+        if images.shape[0] != (frames - 1) * factor + 1:
+            raise ValueError("Unexpected frame count from RIFE VFI.")
+        # RIFE interpolates pairs. Hold the final frame through its full interval.
+        # At 60 fps take every second sample of the 120 fps grid.
+        length = math.ceil(frames * fps / FPS)
+        indices = torch.arange(length, device=images.device).mul_(stride).clamp_max_(len(images) - 1)
+        return (images.index_select(0, indices),)
+
+
+class ArcshiftH3DialoguePreview:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"audio": ("AUDIO",)}}
+
+    RETURN_TYPES = ()
+    OUTPUT_NODE = True
+    FUNCTION = "preview"
+    CATEGORY = CATEGORY
+
+    def preview(self, audio):
+        from comfy_api.latest import UI
+        # A temporary FLAC with no embedded prompt or reference filenames.
+        return {"ui": UI.PreviewAudio(audio).as_dict()}
+
+
+class ArcshiftH3TakeTiming:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"latent": ("LATENT",), "trim": ([0] + CONTEXT_LENGTHS,),
+                             "width": ("INT", {"min": 32, "step": 32}),
+                             "height": ("INT", {"min": 32, "step": 32})}}
+
+    RETURN_TYPES = (TIMING_TYPE,)
+    FUNCTION = "timing"
+    CATEGORY = CATEGORY
+
+    def timing(self, latent, trim, width, height):
+        meta = _metadata(latent)
+        end = meta["timeline_frames"]
+        timing = {**meta, "width": width, "height": height, "trim_frames": trim,
+                  "timeline_start": end - meta["frame_count"] + trim, "timeline_end": end}
+        _validate_timing(timing)
+        return (timing,)
+
+
 class ArcshiftH3TrimContinuation:
     @classmethod
     def INPUT_TYPES(cls):
@@ -284,12 +544,12 @@ class ArcshiftH3TrimContinuation:
     FUNCTION = "trim"
     CATEGORY = CATEGORY
 
-    def trim(self, images, timing, audio=None):
+    def trim(self, images, timing, audio=None, copy_images=True):
         _validate_timing(timing)
         if (images.ndim != 4 or images.shape[0] != timing["frame_count"]
                 or tuple(images.shape[1:3]) != (timing["height"], timing["width"])):
             raise ValueError("Decoded frames do not match this continuation's timing and canvas.")
-        frames = images[timing["trim_frames"]:].clone()
+        frames = images[timing["trim_frames"]:].clone() if copy_images else None
         result_audio = None
         if audio is not None:
             waveform, sr = audio["waveform"], audio["sample_rate"]
@@ -309,6 +569,15 @@ class ArcshiftH3TrimContinuation:
 
 
 NODE_CLASS_MAPPINGS = {
+    "ArcshiftH3SamplingHeadroom": ArcshiftH3SamplingHeadroom,
+    "ArcshiftH3UnloadTextEncoder": ArcshiftH3UnloadTextEncoder,
+    "ArcshiftH3UnloadModel": ArcshiftH3UnloadModel,
+    "ArcshiftH3RifeTiming": ArcshiftH3RifeTiming,
+    "ArcshiftH3DialoguePreview": ArcshiftH3DialoguePreview,
+    "ArcshiftH3TakeTiming": ArcshiftH3TakeTiming,
+    "ArcshiftH3ImportClip": ArcshiftH3ImportClip,
+    "ArcshiftH3MaskedContext": ArcshiftH3MaskedContext,
+    "ArcshiftH3VideoReference": ArcshiftH3VideoReference,
     "ArcshiftH3ContinueAV": ArcshiftH3ContinueAV,
     "ArcshiftH3SaveAVState": ArcshiftH3SaveAVState,
     "ArcshiftH3LoadAVState": ArcshiftH3LoadAVState,
@@ -316,6 +585,15 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "ArcshiftH3SamplingHeadroom": "Arcshift · H3 Sampling Headroom",
+    "ArcshiftH3UnloadTextEncoder": "Arcshift · H3 Unload Text Encoder",
+    "ArcshiftH3UnloadModel": "Arcshift · H3 Unload Model",
+    "ArcshiftH3RifeTiming": "Arcshift · H3 RIFE Timing",
+    "ArcshiftH3DialoguePreview": "Arcshift · H3 Dialogue Preview",
+    "ArcshiftH3TakeTiming": "Arcshift · H3 Take Timing",
+    "ArcshiftH3ImportClip": "Arcshift · H3 Import Clip",
+    "ArcshiftH3MaskedContext": "Arcshift · H3 Masked Context",
+    "ArcshiftH3VideoReference": "Arcshift · H3 Video Reference",
     "ArcshiftH3ContinueAV": "Arcshift · H3 Continue AV",
     "ArcshiftH3SaveAVState": "Arcshift · H3 Save AV State",
     "ArcshiftH3LoadAVState": "Arcshift · H3 Load AV State",

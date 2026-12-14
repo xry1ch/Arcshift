@@ -12,8 +12,11 @@ _NODE_MODULES = (
     ("low_quality_video", ("ArcshiftLowQualityVideo",)),
     ("post_processing", ("ArcshiftImageProcessing", "ArcshiftLowQualityImage")),
     ("character_prompt", ("ArcshiftCharacterPrompt",)),
-    ("h3_continuation", ("ArcshiftH3ContinueAV", "ArcshiftH3SaveAVState",
-                         "ArcshiftH3LoadAVState", "ArcshiftH3TrimContinuation")),
+    ("h3_sequence", ("ArcshiftH3RenderSequence",)),
+    ("h3_continuation", ("ArcshiftH3ContinueAV", "ArcshiftH3SaveAVState", "ArcshiftH3ImportClip", "ArcshiftH3MaskedContext", "ArcshiftH3VideoReference",
+                         "ArcshiftH3LoadAVState", "ArcshiftH3TrimContinuation", "ArcshiftH3TakeTiming",
+                         "ArcshiftH3DialoguePreview", "ArcshiftH3RifeTiming", "ArcshiftH3UnloadTextEncoder", "ArcshiftH3UnloadModel",
+                         "ArcshiftH3SamplingHeadroom")),
 )
 
 _LM_STUDIO_ALIASES = {

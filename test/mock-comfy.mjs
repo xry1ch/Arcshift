@@ -77,6 +77,8 @@ export function createMockComfy({ pruna, previewPng, videoVisionModels = CATALOG
       LoraLoaderModelOnly: { lora_name: [[...CATALOG.loras, ...(pruna?.loras || [])]] },
       KSampler: { sampler_name: [CATALOG.samplers], scheduler: [CATALOG.schedulers] },
       KSamplerSelect: { sampler_name: [CATALOG.samplers] }, BasicScheduler: { scheduler: [CATALOG.schedulers] },
+      LatentUpscaleModelLoader: { model_name: ["COMBO", { options: ["minimax_h3_latent_upscaler.safetensors", "other.safetensors"] }] },
+      "RIFE VFI": { ckpt_name: [["rife49.pth"]] }, H3InjectSchedule: { scheduler: [["beta"]] },
       CheckpointLoaderSimple: { ckpt_name: [CATALOG.maskModels] },
       ArcshiftCharacterPrompt: { model: [CATALOG.visionModels] },
       [VIDEO_ENHANCE_NODE]: { model: bundledVideoEnhance ? ["STRING", { default: "qwen3-vl-8b-abliterated-caption-it" }] : [videoVisionModels] },
@@ -154,8 +156,12 @@ export function createMockComfy({ pruna, previewPng, videoVisionModels = CATALOG
         return json({ [id]: { status: { status_str: "success" }, outputs: { refmod_save: { text: [`${pruna?.refmodFolders?.[0] ?? STUDIO_REFMODS_DIRECTORY}/${name}.safetensors`] } } } });
       }
       if (job?.status === "saved" && job.graph.mask_preview) return json({ [id]: { status: { status_str: "success" }, outputs: { mask_preview: { images: [{ filename: `${id}-mask.png`, subfolder: "", type: "temp" }] } } } });
+      if (job?.status === "saved" && job.graph["69"]?.class_type === "ArcshiftH3DialoguePreview") {
+        return json({ [id]: { status: { status_str: "success" }, prompt: [0, id, job.graph, job.extra],
+          outputs: { "69": { audio: [{ filename: "voice.flac", subfolder: "", type: "temp" }] } } } });
+      }
       if (job?.status === "saved") {
-        const video = ["SaveVideo", "ArcshiftSaveVideoWithoutMetadata"].includes(job.graph["69"].class_type);
+        const video = ["SaveVideo", "ArcshiftSaveVideoWithoutMetadata", "ArcshiftH3RenderSequence"].includes(job.graph["69"].class_type);
         const outputs = { "69": { images: [{ filename: video ? "approved.mp4" : "approved.png", subfolder: "", type: "output" }] } };
         if (job.graph.h3_save_state) outputs.h3_save_state = { text: [`Saved H3 candidate: ${job.graph.h3_save_state.inputs.filename_prefix}_20261121_000000_${id.replaceAll("-", "")}.safetensors`] };
         return json({ [id]: { status: { status_str: "success" }, prompt: [0, id, job.graph, job.extra], outputs } });
