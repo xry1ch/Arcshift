@@ -7,6 +7,24 @@ import { workspaceModelPlan, workspaceModelStatus } from "../workspace-models.mj
 import { modelPackPanel, workspaceNodeClasses, workspaceNodeStatus } from "../workspace-nodes.mjs";
 
 const loaders = ["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoaderModelOnly"];
+test("H3 separates renamed image, video and audio VAEs by header", () => {
+  const vaes = ["A.safetensors", "B.safetensors", "C.safetensors"];
+  const families = { "vae/a.safetensors": "h3-image-vae", "vae/b.safetensors": "h3-video-vae", "vae/c.safetensors": "h3-video-audio-vae" };
+  const catalog = { nodes: loaders, families, vaes, audioVaes: vaes };
+  const video = workspaceModelStatus("video", catalog).modelChoices;
+  assert.deepEqual(video.vae, [vaes[1]]);
+  assert.deepEqual(video.audioVae, [vaes[2]]);
+  assert.deepEqual(workspaceModelStatus("pruna", catalog).modelChoices.vae, [vaes[0]]);
+});
+
+test("H3 discovers renamed encoders by header and Heretic by filename on older nodes", () => {
+  const textEncoders = ["Custom.safetensors", "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors"];
+  const families = { "text_encoders/custom.safetensors": "h3-image-text-encoder" };
+  for (const panel of ["video", "pruna"]) {
+    const catalog = { nodes: loaders, families, textEncoders: [...textEncoders, "qwen3vl_4b.safetensors"] };
+    assert.deepEqual(workspaceModelStatus(panel, catalog).modelChoices.textEncoder, textEncoders);
+  }
+});
 const krea = {
   nodes: loaders,
   models: ["Custom.safetensors", "krea2_turbo_fp8_scaled.safetensors"],

@@ -163,7 +163,7 @@ export function setupVideoTemplates({ api, read, store, videoMedia, mode }) {
     const rect = editor.trigger.getBoundingClientRect();
     const top = rect.bottom + 6;
     const left = context === "continuation" ? rect.right - menu.offsetWidth : rect.left;
-    menu.style.left = Math.max(8, Math.min(left, innerWidth - menu.offsetWidth - 8)) + "px";
+    menu.style.setProperty("--anchor-x", left + "px");
     menu.style.top = Math.max(8, Math.min(top, innerHeight - menu.offsetHeight - 8)) + "px";
   }
   new ResizeObserver(position).observe(menu);

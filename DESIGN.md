@@ -84,6 +84,8 @@ Put Templates beside Prompt in both video views and beside What happens next? in
 
 In Director, place timing and take controls below the prompt. Put a horizontal timeline below Preview, with approved clip thumbnails, durations, the selected cut, playback, import and render. Keep advanced transition, context and seed controls in the continuation dialog. Keep Standard as the initial view.
 
+Group reference photos in a responsive grid with the prompt tag and a visible remove button above each thumbnail. Keep video and audio controls full width. Use three segments for Takes. Show each clip’s start time and duration and keep Clear timeline reversible. In Continue video, group inherited LoRAs in a collapsible section with strength sliders and Reset to clip.
+
 Use the shared three-way selector for Fast, Balanced and Quality under Performance. Show the effective settings and clear the selection for custom values. In Director, keep Dialogue beside the prompt and Finish clip on the selected timeline shot. Use sliders with visible values for time, steps and strength. Offer proportional sizes before custom dimensions. Show generation timings on demand.
 
 ## Shapes

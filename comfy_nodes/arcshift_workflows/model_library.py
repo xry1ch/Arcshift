@@ -1,4 +1,4 @@
-"""Identify diffusion weights without loading tensors or changing ComfyUI's search paths."""
+"""Identify model weights without loading tensors or changing ComfyUI's search paths."""
 
 import asyncio
 import json
@@ -13,6 +13,32 @@ from server import PromptServer
 
 
 def model_family(header):
+    def shape(key):
+        return header[key]["shape"] if key in header else []
+
+    if "pre_block.attn.zero_k_bias" in header:
+        return "h3-video-audio-vae"
+    if "decoder.transformer_blocks.0.scale1" in header or "decoder.blocks.0.scale1" in header:
+        # Image and video decoders can share the same hidden width.
+        projection = shape("decoder.proj_out.weight")
+        if projection:
+            return {768: "h3-image-vae", 3072: "h3-video-vae"}.get(projection[0])
+    if shape("decoder.conv_in.weight") == [512, 32, 3, 3] and shape("bn.running_mean") == [128]:
+        return "klein-vae"
+    if shape("decoder.conv1.weight") == [1152, 64, 1, 3, 3] and shape("conv1.weight") == [128, 128, 1, 1, 1]:
+        return "qwen-image-2.1-vae"
+    if shape("decoder.conv1.weight") == [384, 16, 3, 3, 3] and shape("conv1.weight") == [32, 32, 1, 1, 1]:
+        return "krea2-vae"
+
+    # Match ComfyUI's QWEN3VL_32B conditioning encoder signature in sd.py.
+    if "visual.deepstack_merger_list.0.norm.weight" in header and "model.layers.49.self_attn.q_proj.weight" in header:
+        return "h3-image-text-encoder"
+    if "model.visual.merger.linear_fc2.weight" in header and "text_connector.proj.weight" not in header:
+        width = shape("model.visual.merger.linear_fc2.weight")[0]
+        if shape("model.embed_tokens.weight") == [151936, width] or shape("model.language_model.embed_tokens.weight") == [151936, width]:
+            return {2560: "krea2-text-encoder", 4096: "qwen-image-2.1-text-encoder"}.get(width)
+    if shape("model.embed_tokens.weight") == [151936, 4096] and "model.layers.0.self_attn.q_norm.weight" in header and not any("visual." in k for k in header):
+        return "klein-text-encoder"
     # Signatures from ComfyUI's model_detection.py. Klein 9B uses the 8B text encoder.
     for prefix in ("", "model.diffusion_model.", "diffusion_model."):
         def has(*names):
@@ -59,9 +85,11 @@ def _inventory():
     root = _root_names()
     families = {}
     candidates = [("@root/" + name, os.path.join(folder_paths.models_dir, name)) for name in root]
-    candidates.extend((name, folder_paths.get_full_path("diffusion_models", name))
-                      for name in folder_paths.get_filename_list("diffusion_models")
-                      if name.lower().endswith((".safetensors", ".sft")))
+    for folder in ("diffusion_models", "text_encoders", "vae"):
+        prefix = "" if folder == "diffusion_models" else folder + "/"
+        candidates.extend((prefix + name, folder_paths.get_full_path(folder, name))
+                          for name in folder_paths.get_filename_list(folder)
+                          if name.lower().endswith((".safetensors", ".sft")))
     for name, path in candidates:
         if not path:
             continue

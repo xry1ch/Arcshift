@@ -43,8 +43,10 @@ export function matchesModelFile(packId, file, candidate, families) {
   const stem = name.replace(/[^a-z0-9]/g, "");
   if (file.folder === "diffusion_models" && (name.includes("ref2va") || /(?:^|[_-])(vae|lora|upsampler)[_-]|^qwen3vl/.test(name))) return false;
   if (file.id === "krea2-model" && isOfficialKreaTurboModel(name)) return false;
-  const family = file.folder === "diffusion_models" && families?.[modelPathKey(candidate)];
+  const key = modelPathKey(candidate);
+  const family = families?.[file.folder === "diffusion_models" || key.startsWith("@root/") ? key : file.folder + "/" + key];
   if (family) {
+    if (file.folder !== "diffusion_models") return file.id === family;
     if (file.id === "krea2-official") return false;
     return family === packId || (packId === "h3-image" && family === "h3-video");
   }
@@ -59,7 +61,7 @@ export function matchesModelFile(packId, file, candidate, families) {
     case "klein-vae": return stem.startsWith("flux2vae");
     case "h3-image-model": return h3Image || h3Video;
     case "h3-video-model": return h3Video;
-    case "h3-image-text-encoder": return name.startsWith("qwen3vl_32b_minimax_h3_");
+    case "h3-image-text-encoder": return stem.startsWith("qwen3vl32b") && stem.includes("minimaxh3");
     case "h3-image-vae": return name.startsWith("minimax_h3_image_vae_");
     case "h3-video-vae": return name.startsWith("minimax_h3_video_vae_");
     case "h3-video-audio-vae": return name.startsWith("minimax_h3_audio_vae_");

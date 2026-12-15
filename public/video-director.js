@@ -72,6 +72,36 @@ function setupClipImport(getSettings, importClip) {
   };
 }
 
+function addAdapter(stack, choices, label, initial, changed = () => {}) {
+  const row = document.createElement("div"), select = document.createElement("select");
+  select.replaceChildren(...choices.map((name) => new Option(name, name)));
+  if (initial) {
+    if (!choices.includes(initial.name)) select.add(new Option("Missing · " + initial.name, initial.name));
+    select.value = initial.name;
+  }
+  select.setAttribute("aria-label", label);
+  const strength = Object.assign(document.createElement("input"), { type: "number", min: -100, max: 100, step: 0.01, value: 1, required: true });
+  strength.setAttribute("aria-label", "LoRA strength");
+  const slider = Object.assign(document.createElement("input"), { type: "range", min: -2, max: 2, step: 0.01, value: 1 });
+  slider.setAttribute("aria-label", "Adjust LoRA strength");
+  strength.value = slider.value = initial?.strength ?? 1;
+  slider.oninput = () => { strength.value = slider.value; };
+  strength.oninput = () => { slider.value = strength.value; };
+  const controls = document.createElement("div");
+  controls.className = "slider-field";
+  controls.append(slider, strength);
+  const remove = Object.assign(document.createElement("button"), { type: "button", className: "text-button", textContent: "Remove" });
+  remove.onclick = () => { row.remove(); changed(); };
+  row.append(select, remove, controls); stack.append(row);
+  if (!initial) { changed(); select.focus(); }
+}
+
+function readAdapters(stack) {
+  return Array.from(stack.children, (row) => ({
+    name: row.querySelector("select").value, strength: row.querySelector("input[type=number]").valueAsNumber, enabled: true,
+  }));
+}
+
 function setupFinishClip(getCatalog, getClip, finishClip) {
   const upscalePrompt = "Preserve the subjects’ appearance, movement, camera motion, lighting and background. Enhance fine details and keep textures consistent across frames.";
   const dialog = $("#finish-clip-dialog"), form = $("#finish-clip-form"), fields = form.elements;
@@ -164,23 +194,7 @@ function setupFinishClip(getCatalog, getClip, finishClip) {
     } else method.onchange();
     dialog.showModal();
   };
-  $("#finish-add-lora").onclick = () => {
-    const row = document.createElement("div"), select = document.createElement("select");
-    fill(select, getCatalog().loras);
-    select.setAttribute("aria-label", "Refinement LoRA");
-    const strength = Object.assign(document.createElement("input"), { type: "number", min: -100, max: 100, step: 0.01, value: 1, required: true });
-    strength.setAttribute("aria-label", "LoRA strength");
-    const slider = Object.assign(document.createElement("input"), { type: "range", min: -2, max: 2, step: 0.01, value: 1 });
-    slider.setAttribute("aria-label", "Adjust LoRA strength");
-    slider.oninput = () => { strength.value = slider.value; };
-    strength.oninput = () => { slider.value = strength.value; };
-    const controls = document.createElement("div");
-    controls.className = "slider-field";
-    controls.append(slider, strength);
-    const remove = Object.assign(document.createElement("button"), { type: "button", className: "text-button", textContent: "Remove" });
-    remove.onclick = () => row.remove();
-    row.append(select, remove, controls); stack.append(row); select.focus();
-  };
+  $("#finish-add-lora").onclick = () => addAdapter(stack, getCatalog().loras, "Refinement LoRA");
   dialog.addEventListener("cancel", (event) => { if (close.disabled) event.preventDefault(); });
   form.onsubmit = async (event) => {
     event.preventDefault();
@@ -188,9 +202,7 @@ function setupFinishClip(getCatalog, getClip, finishClip) {
     const values = Object.fromEntries(new FormData(form));
     for (const field of ["width", "height", "seed", "steps", "denoise", "fps"]) values[field] = values[field] ? Number(values[field]) : null;
     values.keepAudio = fields.keepAudio.checked;
-    values.loras = Array.from(stack.children, (row) => ({
-      name: row.querySelector("select").value, strength: row.querySelector("input[type=number]").valueAsNumber, enabled: true,
-    }));
+    values.loras = readAdapters(stack);
     submit.disabled = close.disabled = error.hidden = true;
     try { await finishClip({ id: clip.id, ...values }); dialog.close(); }
     catch (failure) { error.textContent = failure.message; error.hidden = false; }
@@ -203,11 +215,21 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
   const view = $("#video-view"), player = $("#preview-video");
   const strip = $("#sequence-clips"), selector = $("#sequence-select"), play = $("#sequence-play");
   const clips = new Map((read("clips", "video") ?? []).map((clip) => [clip.id, clip]));
+  const hidden = new Set(read("hiddenCuts", "video") ?? []);
+  const thumbnails = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      thumbnails.unobserve(target);
+      target.onloadedmetadata = () => { target.currentTime = Math.min(1, target.duration / 2); };
+      target.onerror = () => { target.hidden = true; target.parentElement.title += " · Preview unavailable"; };
+      target.src = clips.get(target.parentElement.dataset.clip).image.url;
+    }
+  }, { root: strip });
   let director = read("view", "video") === "director";
   let leaf = read("sequence", "video"), path = [], playing;
   setupFinishClip(getCatalog, () => path.find((clip) => clip.id === currentId()), finishClip);
   const active = () => document.documentElement.hasAttribute("data-video-director");
-  const takes = () => active() ? Number($("#video-takes").value) : 1;
+  const takes = () => active() ? Number($("#video-takes input:checked").value) : 1;
   view.querySelector(`input[value="${director ? "director" : "standard"}"]`).checked = true;
 
   function stop() {
@@ -227,7 +249,12 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
       const elapsed = entries.reduce((sum, [, ms]) => sum + ms, 0);
       timings.querySelector("summary").textContent = `Generation · ${(elapsed / 1000).toFixed(1)} s`
         + (clip ? ` · ${clip.frames} new / ${clip.available} total frames` : "");
-      timings.querySelector("p").textContent = entries.map(([name, ms]) => `${name} ${(ms / 1000).toFixed(1)} s`).join(" · ");
+      timings.querySelector("p").replaceChildren(...entries.map(([name, ms]) => {
+        const phase = document.createElement("span");
+        phase.textContent = `${name} ${(ms / 1000).toFixed(1)} s`;
+        phase.style.setProperty("--share", (100 * ms / (elapsed || 1)) + "%");
+        return phase;
+      }));
     }
     for (const button of strip.children) {
       const selected = id === button.dataset.clip;
@@ -252,9 +279,12 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
   }
   function render() {
     if (!active()) return;
+    thumbnails.disconnect();
     const parents = new Set([...clips.values()].map((item) => item.parent));
-    const leaves = [...clips.values()].filter((item) => !parents.has(item.id));
-    if (!clips.has(leaf) || parents.has(leaf)) leaf = leaves.at(-1)?.id;
+    const leaves = [...clips.values()].filter((item) => !parents.has(item.id) && !hidden.has(item.id));
+    $("#sequence-clear").hidden = !leaves.length;
+    $("#sequence-restore").hidden = ![...hidden].some((id) => clips.has(id));
+    if (!clips.has(leaf) || parents.has(leaf) || hidden.has(leaf)) leaf = leaves.at(-1)?.id;
     selector.replaceChildren(...leaves.map((clip, i) => {
       const option = new Option(`Cut ${i + 1}`, clip.id);
       option.title = clip.image.filename;
@@ -270,15 +300,19 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.clip = clip.id;
-      button.style.setProperty("--clip-width", Math.max(100, Math.min(256, clip.frames * 1.24)) + "px");
+      button.style.setProperty("--clip-width", Math.max(132, Math.min(288, clip.frames * 1.6)) + "px");
       button.title = `${clip.image.filename} · ${seconds(total)} · ${clip.seed == null ? "Imported" : "Seed " + clip.seed}`;
       const video = document.createElement("video");
       video.preload = "metadata"; video.muted = true; video.playsInline = true;
-      video.src = clip.image.url + "#t=0.1";
+      const start = document.createElement("time");
+      start.textContent = [Math.floor(total / 1440), Math.floor(total / 24) % 60, total % 24]
+        .map((n) => String(n).padStart(2, "0")).join(":");
+      start.title = "Start · minutes, seconds, frames";
+      thumbnails.observe(video);
       const number = document.createElement("strong"), duration = document.createElement("span");
       number.textContent = `Clip ${i + 1}`;
       duration.textContent = seconds(clip.frames);
-      button.append(video, number, duration);
+      button.append(video, start, number, duration);
       button.onclick = () => show(clip);
       total += clip.frames;
       return button;
@@ -292,13 +326,23 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
   function activate(video) {
     document.documentElement.toggleAttribute("data-video-director", video && director);
     if (active()) render();
-    else { stop(); strip.replaceChildren(); }
+    else { stop(); thumbnails.disconnect(); strip.replaceChildren(); }
   }
   view.addEventListener("change", (event) => {
     director = event.target.value === "director";
     store("view", director ? "director" : "standard", "video");
     activate(true); sync();
   });
+  function setCleared(clear) {
+    if (playing) { player.pause(); stop(); }
+    hidden.clear();
+    if (clear) for (const id of clips.keys()) hidden.add(id);
+    else leaf = read("sequence", "video");
+    store("hiddenCuts", [...hidden], "video");
+    render();
+  }
+  $("#sequence-clear").onclick = () => setCleared(true);
+  $("#sequence-restore").onclick = () => setCleared(false);
   selector.onchange = () => {
     leaf = selector.value;
     store("sequence", leaf, "video");
@@ -344,7 +388,27 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
     }[method.value];
   }
   context.onchange = method.onchange = duration.oninput = updateTiming;
+  const stack = $("#continuation-loras"), adapters = $("#continuation-adapters");
+  const add = $("#continuation-add"), reset = $("#continuation-reset");
+  let edited = false;
+  function countAdapters() {
+    $("#continuation-count").textContent = stack.childElementCount + (edited ? " · Custom" : " · From clip");
+    add.disabled = !getCatalog()?.loras?.length || stack.childElementCount >= 64;
+  }
+  function markEdited() { edited = true; countAdapters(); }
+  stack.oninput = markEdited;
+  add.onclick = () => addAdapter(stack, getCatalog().loras, "Continuation LoRA", null, markEdited);
   function configure(id, nodes) {
+    adapters.open = false;
+    reset.onclick = () => {
+      stack.replaceChildren();
+      for (const lora of clips.get(id)?.loras ?? []) {
+        addAdapter(stack, getCatalog()?.loras ?? [], "Continuation LoRA", lora, markEdited);
+      }
+      edited = false;
+      countAdapters();
+    };
+    reset.onclick();
     const available = clips.get(id)?.available ?? 39;
     context.replaceChildren(...VIDEO_CONTEXTS.filter((n) => n <= available).map((n) => new Option(`${n} frames · ${seconds(n)}`, n)));
     context.value = "39";
@@ -356,7 +420,7 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
   }
   return {
     activate, highlight, configure, takes,
-    continuation: () => active() ? { contextFrames: Number(context.value), transition: method.value, seed: seed.value ? seed.valueAsNumber : null } : {},
+    continuation: () => active() ? { ...(edited && { loras: readAdapters(stack) }), contextFrames: Number(context.value), transition: method.value, seed: seed.value ? seed.valueAsNumber : null } : {},
     approve(clip) {
       clips.set(clip.id, clip);
       leaf = clip.id;

@@ -46,21 +46,9 @@ Arcshift opens at `http://127.0.0.1:3001` by default. On later launches, it star
 | **Video Generation** | Generate video with audio from text, first and last frames, or media references. Continue approved clips and render a sequence. | MiniMax H3 Video |
 | **Post Processing** | Upscale images or video, or apply color, finish and compression effects. | SeedVR2 for upscaling |
 
-## Video Generation
+## Video optimizations
 
-**Standard** generates video with audio from a prompt or a first frame, with an optional last frame to guide the ending. With a REF2VA-capable MiniMax H3 model, you can also use images, video, and audio as references. For example, pair a portrait with a video to try replacing the person in the shot. Use **Identity only** to isolate the person in the portrait and **Reference quality** to balance detail and VRAM use. Save prompts you reuse as templates.
-
-### Video optimizations
-
-Arcshift frees GPU memory between stages: it unloads the text encoder before sampling and the H3 model before decoding, without lowering your output resolution. Both switches are under **Performance**. **Fast**, **Balanced**, and **Quality** tune new shots; continuations keep the source clip’s settings.
-
-### Director and continuations
-
-Add timed cues, preview dialogue, and queue up to three takes. Continue an approved clip from the timeline, or branch from an earlier shot to try a different ending. Use **Render MP4** to export the selected cut.
-
-### Finish a shot
-
-Upscale an approved clip or smooth motion with **RIFE** frame interpolation. **Finish clip** saves a separate MP4, so the timeline still uses the original shot.
+Arcshift resizes video references as it reads them and frees GPU memory between generation stages while keeping your chosen output resolution. [Video guide](docs/guide.md#video-generation)
 
 ## Model downloads
 

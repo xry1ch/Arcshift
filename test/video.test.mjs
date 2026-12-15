@@ -360,6 +360,18 @@ test("H3 API shares visual RefMods with Pruna and applies them in both video mod
     assert.deepEqual(JSON.parse(extended.h3_loras.inputs.stack_data), JSON.parse(imageGraph.h3_loras.inputs.stack_data).filter((lora) => lora.on));
     assert.deepEqual(extended.h3_refmod, imageGraph.h3_refmod);
     assert.equal(extended.h3_continue.inputs.model_id, imageGraph.h3_continue.inputs.model_id);
+    const clean = await call("/api/video/continue", { ...continuation, loras: [] });
+    const cleanGraph = mock.jobs.get(clean.data.id).graph;
+    assert.equal(cleanGraph.h3_loras, undefined);
+    assert.equal(cleanGraph.h3_continue.inputs.model_id, imageGraph.h3_continue.inputs.model_id);
+    mock.jobs.get(clean.data.id).status = "saved";
+    const approved = (await call("/api/jobs/" + clean.data.id)).data;
+    assert.deepEqual(approved.clip.loras, []);
+    const child = await call("/api/video/continue", { ...continuation, id: clean.data.id });
+    assert.equal(mock.jobs.get(child.data.id).graph.h3_loras, undefined);
+    const sibling = await call("/api/video/continue", continuation);
+    assert.deepEqual(mock.jobs.get(sibling.data.id).graph.h3_loras, extended.h3_loras);
+    assert.equal((await call("/api/video/continue", { ...continuation, loras: [{ enabled: true, name: "missing", strength: 1 }] })).status, 400);
     assert.equal(extended.h3_continue.inputs.context_frames, 39);
     assert.deepEqual(extended.h3_continue.inputs.previous_latent, ["h3_load_state", 0]);
     assert.match(extended.h3_load_state.inputs.state_filename, new RegExp(image.data.id.replaceAll("-", "")));
