@@ -536,13 +536,14 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }
   }
 
-  async function refmodCatalog(vaes) {
+  async function refmodCatalog(vaes, families) {
     const library = await comfy("/refmods/library").catch(() => null);
     if (!Array.isArray(library)) return { refmods: [], refmodVae: "", refmodNodes: [] };
     const refmods = library.filter((item) => ["image", "video", "bundle"].includes(item?.kind) && typeof item.name === "string"
       && !/^studio\/[0-9a-f-]{36}\/Identity-[0-9a-f]{48}$/i.test(item.name.replaceAll("\\", "/"))).map((item) => item.name);
     const refmodVae = ["minimax_h3_video_vae_fp16.safetensors", "minimax_h3_video_vae_int8_convrot.safetensors"]
-      .map((file) => vaes.find((name) => basename(name) === file)).find(Boolean) || "";
+      .map((file) => vaes.find((name) => basename(name) === file)).find(Boolean)
+      || workspaceModelChoices("video", "vae", vaes, families).find((name) => !name.startsWith("@root/")) || "";
     return { refmods, refmodVae, refmodNodes: REFMOD_NODES };
   }
 
@@ -593,7 +594,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       catch (error) { current.characterSwapUpsamplerError = error.message; }
       return current;
     }
-    const { refmods, refmodVae, refmodNodes = [] } = ["pruna", "video"].includes(panel) ? await refmodCatalog(vaes) : {};
+    const { refmods, refmodVae, refmodNodes = [] } = ["pruna", "video"].includes(panel) ? await refmodCatalog(vaes, families) : {};
     const h3Nodes = [...Object.keys(info), "LoadImage", ...refmodNodes];
     const videoModels = ["pruna", "video"].includes(panel) ? workspaceModelChoices("video", "model", models, families) : [];
     if (panel === "pruna") {
@@ -1344,15 +1345,18 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         });
         json(await (take.profile.refmod && options.method !== "rife" ? withRefmod(take.profile.refmod, finish) : finish()));
       } else if (request.method === "POST" && url.pathname === "/api/video/continue") {
-        const { id, prompt, duration, queueLabel, contextFrames = 39, transition, seed,
+        const { id, prompt, duration, queueLabel, contextFrames = 39, transition, seed, loras,
           unloadTextEncoder = VIDEO_DEFAULTS.unloadTextEncoder, unloadH3 = VIDEO_DEFAULTS.unloadH3 } = await body(request);
         if (typeof id !== "string" || !idPattern.test(id)) throw new InputError("Select an approved video to continue.");
         const source = await workspaceStore.videoSource(id) ?? continuationSource((await comfy(`/history/${id}`))[id]);
         if (!source) throw new InputError("This video's continuation state is unavailable. Generate and approve a new video with at least 39 frames.", 404);
         if (contextFrames > source.frames) throw new InputError("Select a shorter context for this clip.");
         const settings = { ...VIDEO_DEFAULTS, ...source.profile, mode: source.profile.references ? "ref2va" : "t2va",
+          loras: loras === undefined ? source.loras ?? source.profile.loras : loras,
           enhanceTextEnabled: false, enhanceRefEnabled: false, prompt, duration, randomSeed: seed == null, seed, unloadTextEncoder, unloadH3 };
-        const generate = async () => submit(buildVideoPrompt(settings, await catalog("video"), null, null, source.checkpoint, { contextFrames, transition }), {
+        const generate = async () => submit(buildVideoPrompt(settings, await catalog("video"), null, null, source.checkpoint, {
+          contextFrames, transition, chainLoras: source.profile.loras,
+        }), {
           clientResponse: response, panel: "video", settings, queueLabel, fallbackLabel: "Continue video",
         });
         json(await (typeof settings.refmod === "string" && settings.refmod ? withRefmod(settings.refmod, generate) : generate()));
@@ -1375,7 +1379,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const draft = refmodDraft(form);
         const workspaceId = choice(form.workspaceId ?? "h3-generation", ["h3-generation", "h3-edit", "video"], "RefMod workspace");
         const { VAELoader } = await comfy("/object_info/VAELoader");
-        const { refmodVae } = await refmodCatalog(nodeOptions(VAELoader, "vae_name"));
+        const { vaes, families } = await modelLibrary({ VAELoader });
+        const { refmodVae } = await refmodCatalog(vaes, families);
         if (!refmodVae) throw new InputError("Creating a RefMod requires ComfyUI-MiniMaxH3Mod and the MiniMax H3 video VAE.");
         const models = await comfy("/experiment/models").catch(() => null);
         const refmodFolders = Array.isArray(models) && models.find((item) => item?.name === "refmods")?.folders;

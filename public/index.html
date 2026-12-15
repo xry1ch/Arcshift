@@ -188,8 +188,12 @@
               <div id="shot-cue"><input type="range" id="shot-time" min="0" max="16" value="0" step="0.1" aria-label="Cue time in seconds"><output for="shot-time">0 s</output>
                 <button type="button" class="text-button" id="insert-time"><svg class="heading-icon" aria-hidden="true"><use href="#heading-timing"/></svg>Insert cue</button>
               </div>
-              <button type="button" class="text-button" id="open-dialogue" aria-haspopup="dialog">Dialogue</button>
-              <label class="takes">Takes<select id="video-takes" title="Queue variations with seeds 1,000 apart"><option>1</option><option>2</option><option>3</option></select></label>
+              <button type="button" class="text-button" id="open-dialogue" aria-haspopup="dialog"><svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v11H9l-5 3v-3H3zM6 7h8M6 10h5"/></svg>Dialogue</button>
+              <div class="takes">Takes<div class="segment-options" role="radiogroup" aria-label="Takes" id="video-takes" title="Queue variations with seeds 1,000 apart">
+                <label><input type="radio" name="video-takes" value="1" checked><span>1</span></label>
+                <label><input type="radio" name="video-takes" value="2"><span>2</span></label>
+                <label><input type="radio" name="video-takes" value="3"><span>3</span></label>
+              </div></div>
             </div>
           </section>
           <aside class="i2i-library character-composition" data-panel-only="i2i" aria-label="Image 2 Image source" hidden>
@@ -1109,7 +1113,11 @@
               <button type="button" id="sequence-render" class="text-button" title="Save this sequence as one MP4 from the original H3 states" hidden>Render MP4</button>
             </div>
             <div id="sequence-clips"></div>
-            <details id="video-timings" class="input-hint" hidden><summary></summary><p></p></details>
+            <div class="timeline-meta">
+              <details id="video-timings" class="input-hint" hidden><summary></summary><p></p></details>
+              <button type="button" class="text-button" id="sequence-restore" hidden>Restore cuts</button>
+              <button type="button" class="text-button" id="sequence-clear" title="Hide all cuts. Saved clips and files are kept." hidden>Clear timeline</button>
+            </div>
             <p class="input-hint" id="sequence-empty">Approve a video to start a sequence. Continue any clip to try a different ending.</p>
           </section>
         </section>
@@ -1532,6 +1540,12 @@
         <label>Noise seed<input type="number" placeholder="Random" min="0" max="9007199254740991" id="continuation-seed"></label>
       </div>
       <p class="input-hint" id="continuation-method"></p>
+      <details id="continuation-adapters" data-director-only>
+        <summary>LoRAs <span id="continuation-count"></span></summary>
+        <p class="input-hint">Starts with the selected clip’s LoRAs. Changes apply to this continuation and its future shots. A large change can make the transition more visible.</p>
+        <div id="continuation-loras"></div>
+        <div class="module-heading"><button type="button" class="text-button" id="continuation-add">+ Add LoRA</button><button type="button" class="text-button" id="continuation-reset">Reset to clip</button></div>
+      </details>
       <p class="input-hint" id="continuation-timing"></p>
       <div id="continue-video-error" class="error-message" role="alert" hidden></div>
       <div class="preset-dialog-actions"><button id="continue-video-submit" type="submit" class="accept-button">Generate continuation</button><button id="continue-video-close" type="button" class="preset-cancel" data-close="continue-video-dialog">Cancel</button></div>

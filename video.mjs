@@ -79,10 +79,13 @@ export function continuationSource(record) {
   try {
     const profile = JSON.parse(graph.h3_continue.inputs.model_id);
     const previous = graph.h3_load_state?.inputs.state_filename;
+    // The state label belongs to the whole cut. Inherit the actual stack from this shot.
+    const loras = previous ? JSON.parse(graph.h3_loras?.inputs.stack_data ?? "[]")
+      .filter((item) => item.on).map((item) => ({ name: item.lora, strength: item.str, enabled: true })) : profile.loras;
     const frames = graph.h3_conditioning?.inputs.length ?? graph.h3_continue.inputs.length;
     const trim = previous ? graph.h3_continue.inputs.context_frames : 0;
     return typeof profile?.model === "string" && Number.isInteger(frames) && frames > trim
-      ? { checkpoint, profile, previous, frames, trim, blend: graph.h3_continue.inputs.transition === "blend" } : null;
+      ? { checkpoint, profile, loras, previous, frames, trim, blend: graph.h3_continue.inputs.transition === "blend" } : null;
   } catch { return null; }
 }
 
@@ -329,7 +332,8 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
       width, height, scaleMode: "dimensions", model: graph.h3_model.inputs.unet_name, textEncoder: graph.h3_clip.inputs.clip_name,
       vae: graph.h3_vae.inputs.vae_name, audioVae: graph.h3_audio_vae.inputs.vae_name, steps, sampler, scheduler,
       sparseRatio: sparsity, lowVram: settings.lowVram, h3Cache: settings.h3Cache,
-      loras: loras.filter((lora) => lora.on).map((lora) => ({ name: lora.lora, enabled: true, strength: lora.str })),
+      // Keep the original chain label byte-compatible for AV context and sequence rendering.
+      loras: options.chainLoras ?? loras.filter((lora) => lora.on).map((lora) => ({ name: lora.lora, enabled: true, strength: lora.str })),
       ...(refmod && { refmod: refmod.mod_1, refmodStrength: refmod.strength_1 }),
       ...(references && { references, refImageSize: conditioning.ref_image_size }),
       ...(graph.h3_identity_sam && { identityModel: graph.h3_identity_sam.inputs.ckpt_name }),

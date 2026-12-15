@@ -154,6 +154,14 @@ try {
   await soundtrack.check();
   assert.ok(await identity.isChecked() && await balanced.isChecked());
   await shot("director-references");
+  await page.setInputFiles("#video-ref-files", { name: "extra.png", mimeType: "image/png", buffer: makePng(120, 160) });
+  const extra = page.getByRole("button", { name: "Remove extra.png" });
+  await extra.waitFor();
+  await extra.scrollIntoViewIfNeeded();
+  const photos = await page.locator(".video-ref-row img").evaluateAll((images) => images.map((image) => image.getBoundingClientRect().top));
+  assert.equal(photos[0], photos[1]);
+  await shot("director-photos");
+  await extra.click();
   await openTemplates();
   await option("Replace person").hover();
   assert.equal(await page.textContent("#template-needs"), "References ready");
@@ -172,7 +180,7 @@ try {
     await openTemplates();
     if (width === 1100) await shot("director-templates-compact");
     const box = await templates.boundingBox();
-    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 900);
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 900, JSON.stringify({ width, box }));
     if (width === 390) await shot("director-templates-mobile");
     await page.keyboard.press("Escape");
   }
@@ -244,7 +252,13 @@ try {
     }
     await page.selectOption("#continuation-transition", transition);
     await page.fill("#continuation-seed", String(seed));
-    if (seed === 12) await shot("director-continue");
+    if (seed === 12) {
+      await page.click("#continuation-adapters summary");
+      await page.click("#continuation-add");
+      await page.selectOption("#continuation-loras select", "H3/other.safetensors");
+      await page.fill("#continuation-loras input[type=number]", "0.65");
+      await shot("director-continue");
+    }
     const id = await submit("#continue-video-submit", "/api/video/continue");
     const extended = mock.jobs.get(id).graph;
     if (seed === 11) assert.match(extended.h3_conditioning.inputs.prompt, /^Continue from the last frame/);
@@ -257,11 +271,29 @@ try {
     assert.deepEqual(extended.h3_headroom, graph.h3_headroom);
     assert.deepEqual(extended.h3_encoder_headroom, graph.h3_encoder_headroom);
     assert.equal(extended.h3_continue.inputs.model_id, graph.h3_continue.inputs.model_id);
+    if (seed === 12) {
+      const [lora] = JSON.parse(extended.h3_loras.inputs.stack_data);
+      assert.equal(lora.lora, "H3/other.safetensors");
+      assert.equal(lora.str, 0.65);
+    }
     await save(id);
     assert.equal(await page.locator("[data-clip]").count(), 2);
   }
   assert.equal(await page.locator("#sequence-select option").count(), 2);
   assert.equal(await page.textContent("#sequence-duration"), "9.42 s");
+  await page.click("#continue-video");
+  await page.click("#continuation-adapters summary");
+  assert.equal(await page.inputValue("#continuation-loras select"), "H3/other.safetensors");
+  await page.click("#continuation-loras button");
+  assert.equal(await page.locator("#continuation-loras select").count(), 0);
+  await page.click("#continuation-reset");
+  assert.equal(await page.inputValue("#continuation-loras input[type=number]"), "0.65");
+  await page.click("#continue-video-close");
+  await page.click("#sequence-clear");
+  assert.equal(await page.locator("[data-clip]").count(), 0);
+  await page.click("#sequence-restore");
+  assert.equal(await page.locator("#sequence-select option").count(), 2);
+  await shot("director-timeline");
   await page.click("#sequence-play");
   await page.waitForFunction(() => document.querySelectorAll("[data-clip]")[1].getAttribute("aria-pressed") === "true");
   await page.waitForFunction(() => document.querySelector("#preview-video").currentTime > 0.15);
@@ -324,7 +356,7 @@ try {
   for (const selector of ["#video-image-file", "#last-frame-file"]) {
     await page.setInputFiles(selector, { name: "still.png", mimeType: "image/png", buffer: makePng(256, 256) });
   }
-  await page.selectOption("#video-takes", "3");
+  await page.check('#video-takes [value="3"]');
   const before = mock.jobs.size;
   await submit("#generate", "/api/generate");
   await page.waitForFunction(() => !document.querySelector("#generate").disabled);

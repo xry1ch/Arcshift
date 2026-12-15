@@ -156,7 +156,7 @@ export function createWorkspaceStore(directory, remembersInputs) {
       const values = await readState();
       delete values[inputsRevisionKey];
       if (values[clipsKey]) values[clipsKey] = values[clipsKey].map(({ source, ...clip }) => ({
-        ...clip, ...(source.profile && { width: source.profile.width, height: source.profile.height }),
+        ...clip, ...(source.profile && { width: source.profile.width, height: source.profile.height, loras: source.loras ?? source.profile.loras }),
       }));
       return persistedWorkspace(values, await remembersInputs());
     },
@@ -184,7 +184,7 @@ export function createWorkspaceStore(directory, remembersInputs) {
           values[clipsKey] = [...clips, { ...entry, source }].slice(-256);
           await writeState(values);
         }
-        return entry;
+        return { ...entry, loras: source.loras ?? source.profile?.loras };
       });
     },
     savedImageInputPolicy() {

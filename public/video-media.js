@@ -155,6 +155,8 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     if (photo) {
       toggle.setAttribute("aria-describedby", hint.id);
       hint.textContent = identityHint() || "Isolate the largest person on a neutral background before generation.";
+      label.title = hint.textContent;
+      hint.hidden = !identityHint();
       row.append(label, hint);
       return;
     }
@@ -190,6 +192,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   function renderReferences() {
     const tags = referenceTags(references);
     $("#video-ref-help").hidden = !references.length;
+    $("#video-ref-list").classList.toggle("photo-grid", references.filter((item) => item.kind === "image").length > 1);
     $("#video-ref-list").replaceChildren(...references.map((item, index) => {
       const row = document.createElement("div");
       row.className = "video-ref-row";
@@ -209,7 +212,8 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
         tools.append(button);
       }
       const remove = document.createElement("button");
-      remove.type = "button"; remove.textContent = "Remove"; remove.className = "text-button";
+      remove.type = "button"; remove.textContent = "×"; remove.className = "ref-remove";
+      remove.title = "Remove " + item.name;
       remove.setAttribute("aria-label", "Remove " + item.name);
       remove.onclick = () => {
         if (mediaBusy) return;
@@ -218,7 +222,9 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
         refError(); renderReferences(); saveReferences(); refresh();
       };
       tools.append(remove);
-      row.append(media, name, tools);
+      row.append(tools, media);
+      media.title = item.name;
+      if (item.kind !== "image") row.append(name);
       if (item.kind !== "audio") referenceControls(row, item, index);
       return row;
     }));
