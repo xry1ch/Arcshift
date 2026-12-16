@@ -125,7 +125,7 @@ async function saveCharacterLoraPreset(page, inspector, name) {
 
 async function expectDesktopLayout(page, label, width) {
   const expected = ["compose-workspace", "workflow-inspector", "preview-workspace", "queue-panel"];
-  const children = page.locator(".studio-grid > :not(#workspace-model-cover)");
+  const children = page.locator(".studio-grid > :not(#workspace-model-cover):visible");
   assert.deepEqual(await children.evaluateAll((elements) => elements.map((element) => element.id)), expected);
   const columns = await Promise.all((await children.all()).map((column) => column.boundingBox()));
   assert.ok(columns.every(Boolean), `${label} shows four workspace columns at ${width}px`);
@@ -910,8 +910,11 @@ try {
         assert.deepEqual(await refmod.locator("option").evaluateAll((options) => options.map((option) => option.value)), ["Fixture"]);
         assert.equal(await refmod.inputValue(), "Fixture");
         assert.equal(await refmodEnabled.isChecked(), false);
+        assert.equal(await refmod.isVisible(), false);
+        assert.equal(await inspector.locator("#refmod-create").isVisible(), true);
         assert.equal(await refmodStrength.isVisible(), false);
         await refmodEnabled.check();
+        await refmod.waitFor();
         await refmodStrength.waitFor();
         await inspector.locator("#refmod-create").click();
         await page.locator("#refmod-dialog").waitFor();
@@ -1264,6 +1267,7 @@ try {
         await picker.waitFor();
         await composer.getByRole("radio", { name: "Image", exact: true }).waitFor();
         await composer.getByRole("radio", { name: "Video", exact: true }).waitFor();
+        await inspector.locator('[data-setting="post.effects.upscale"]').check();
         await inspector.getByRole("switch", { name: "Randomize seed", exact: true }).waitFor();
         await attach(page, picker);
         await expectGenerateReady(page);
@@ -1389,7 +1393,9 @@ try {
   assert.equal(await autoApprove.isChecked(), true);
   await approvalPage.getByRole("radio", { name: "Image", exact: true }).check();
   assert.equal(await autoApprove.isChecked(), true);
-  await approvalPage.reload(); await approvalPage.waitForLoadState("networkidle");
+  await approvalPage.reload();
+  await approvalPage.locator("#startup-cover").waitFor({ state: "hidden" });
+  await approvalPage.locator("#generation-form:not([inert])").waitFor();
   assert.equal(await autoApprove.isChecked(), true);
   await navigate("Image Generation");
   assert.equal(await autoApprove.isChecked(), true);

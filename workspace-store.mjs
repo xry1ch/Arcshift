@@ -197,6 +197,15 @@ export function createWorkspaceStore(directory, remembersInputs) {
       const images = imageHistory(await readState());
       return await remembersInputs() ? images : images.map(withoutSavedInputs);
     },
+    clearSavedImages(ids) {
+      if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string" && jobId.test(id))) throw new InputError("Invalid recent save IDs.");
+      return serialize(async () => {
+        const values = await readState();
+        const remove = new Set(ids);
+        values[imagesKey] = imageHistory(values).filter(({ id }) => !remove.has(id));
+        await writeState(values, await remembersInputs());
+      });
+    },
     archiveImage({ inputsRevision, ...entry }) {
       return serialize(async () => {
         const values = await readState();

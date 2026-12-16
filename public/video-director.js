@@ -1,4 +1,5 @@
 import { insertDirection, uploadVideoAsset } from "./video-media.js";
+import { loraTitle, pickLora } from "./lora-picker.js";
 import { maxExtension, extensionFrames, videoDimensions, VIDEO_CONTEXTS } from "./video-size.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -72,33 +73,40 @@ function setupClipImport(getSettings, importClip) {
   };
 }
 
-function addAdapter(stack, choices, label, initial, changed = () => {}) {
-  const row = document.createElement("div"), select = document.createElement("select");
-  select.replaceChildren(...choices.map((name) => new Option(name, name)));
-  if (initial) {
-    if (!choices.includes(initial.name)) select.add(new Option("Missing · " + initial.name, initial.name));
-    select.value = initial.name;
+export function addAdapter(stack, catalog, initial) {
+  const row = $("#adapter-template").content.firstElementChild.cloneNode(true);
+  const name = row.querySelector(".adapter-name"), remove = row.querySelector(".adapter-remove");
+  const [slider, strength] = row.querySelectorAll("input");
+  const changed = () => stack.dispatchEvent(new Event("input", { bubbles: true }));
+  function setName(value) {
+    row.dataset.name = value;
+    const title = loraTitle(value);
+    name.querySelector("span").textContent = catalog?.loras.includes(value) ? title : "Missing · " + title;
+    name.title = value;
+    name.setAttribute("aria-label", "Replace LoRA · " + title);
+    remove.setAttribute("aria-label", "Remove LoRA · " + title);
   }
-  select.setAttribute("aria-label", label);
-  const strength = Object.assign(document.createElement("input"), { type: "number", min: -100, max: 100, step: 0.01, value: 1, required: true });
-  strength.setAttribute("aria-label", "LoRA strength");
-  const slider = Object.assign(document.createElement("input"), { type: "range", min: -2, max: 2, step: 0.01, value: 1 });
-  slider.setAttribute("aria-label", "Adjust LoRA strength");
-  strength.value = slider.value = initial?.strength ?? 1;
+  setName(initial.name);
+  name.onclick = () => pickLora(catalog?.loraChoices ?? catalog?.loras ?? [], row.dataset.name, (value) => { setName(value); changed(); });
+  strength.value = slider.value = initial.strength ?? 1;
   slider.oninput = () => { strength.value = slider.value; };
   strength.oninput = () => { slider.value = strength.value; };
-  const controls = document.createElement("div");
-  controls.className = "slider-field";
-  controls.append(slider, strength);
-  const remove = Object.assign(document.createElement("button"), { type: "button", className: "text-button", textContent: "Remove" });
   remove.onclick = () => { row.remove(); changed(); };
-  row.append(select, remove, controls); stack.append(row);
-  if (!initial) { changed(); select.focus(); }
+  stack.append(row);
 }
 
-function readAdapters(stack) {
+export function chooseAdapter(stack, catalog, beforeAdd) {
+  pickLora(catalog.loraChoices ?? catalog.loras, null, (name) => {
+    beforeAdd?.();
+    addAdapter(stack, catalog, { name });
+    stack.dispatchEvent(new Event("input", { bubbles: true }));
+    stack.lastElementChild.querySelector(".adapter-name").focus();
+  });
+}
+
+export function readAdapters(stack) {
   return Array.from(stack.children, (row) => ({
-    name: row.querySelector("select").value, strength: row.querySelector("input[type=number]").valueAsNumber, enabled: true,
+    name: row.dataset.name, strength: row.querySelector("input[type=number]").valueAsNumber, enabled: true,
   }));
 }
 
@@ -145,7 +153,7 @@ function setupFinishClip(getCatalog, getClip, finishClip) {
         size.add(original, 0);
       }
       size.selectedIndex = 0;
-      size.onchange();
+      size.dispatchEvent(new Event("change"));
       fields.keepAudio.checked = true;
       fields.keepAudio.disabled = derope;
       fields.steps.min = derope ? 4 : 1;
@@ -180,7 +188,7 @@ function setupFinishClip(getCatalog, getClip, finishClip) {
     fields.seed.value = clip.seed ?? "";
     fill(fields.upscaler, catalog.latentUpscalers);
     fill(fields.sampler, catalog.samplers, "lcm");
-    $("#finish-add-lora").disabled = !catalog.loras.length;
+    $("#finish-add-lora").disabled = !(catalog.loraChoices ?? catalog.loras).length;
     method.options[0].disabled = !fields.upscaler.value || !catalog.nodes.includes("MiniMaxH3LatentUpscaleWithModel");
     method.options[1].disabled = !catalog.deropeSchedulers.length;
     method.options[2].disabled = fps.options[1].disabled = fps.options[2].disabled = !catalog.rife;
@@ -194,7 +202,7 @@ function setupFinishClip(getCatalog, getClip, finishClip) {
     } else method.onchange();
     dialog.showModal();
   };
-  $("#finish-add-lora").onclick = () => addAdapter(stack, getCatalog().loras, "Refinement LoRA");
+  $("#finish-add-lora").onclick = () => chooseAdapter(stack, getCatalog());
   dialog.addEventListener("cancel", (event) => { if (close.disabled) event.preventDefault(); });
   form.onsubmit = async (event) => {
     event.preventDefault();
@@ -239,6 +247,11 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
   function highlight(id, state) {
     if (playing && playing !== id) stop();
     const clip = clips.get(id);
+    const index = path.indexOf(clip);
+    $("#clip-navigation").hidden = path.length < 2;
+    $("#clip-position").value = index < 0 ? `${path.length} clips` : `Clip ${index + 1} / ${path.length}`;
+    $("#clip-previous").disabled = index <= 0;
+    $("#clip-next").disabled = index === path.length - 1;
     $("#finish-clip").hidden = !clip || !path.includes(clip);
     $("#finish-clip").disabled = !getCatalog();
     const phases = state?.phases ?? clip?.phases;
@@ -265,6 +278,12 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
       }
     }
   }
+  $("#clip-previous").onclick = () => show(path[path.indexOf(clips.get(currentId())) - 1]);
+  $("#clip-next").onclick = () => show(path[path.indexOf(clips.get(currentId())) + 1]);
+  player.addEventListener("timeupdate", () => {
+    if (!active() || !player.duration) return;
+    strip.querySelector('[aria-pressed="true"]')?.style.setProperty("--played", (100 * player.currentTime / player.duration) + "%");
+  });
   function show(clip, autoplay = false) {
     if (!clip) return;
     if (autoplay) playing = clip.id;
@@ -388,22 +407,23 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
     }[method.value];
   }
   context.onchange = method.onchange = duration.oninput = updateTiming;
-  const stack = $("#continuation-loras"), adapters = $("#continuation-adapters");
+  const stack = $("#continuation-loras");
   const add = $("#continuation-add"), reset = $("#continuation-reset");
   let edited = false;
   function countAdapters() {
     $("#continuation-count").textContent = stack.childElementCount + (edited ? " · Custom" : " · From clip");
-    add.disabled = !getCatalog()?.loras?.length || stack.childElementCount >= 64;
+    const catalog = getCatalog();
+    add.disabled = !(catalog?.loraChoices ?? catalog?.loras)?.length || stack.childElementCount >= 64;
+    reset.disabled = !edited;
   }
   function markEdited() { edited = true; countAdapters(); }
   stack.oninput = markEdited;
-  add.onclick = () => addAdapter(stack, getCatalog().loras, "Continuation LoRA", null, markEdited);
+  add.onclick = () => chooseAdapter(stack, getCatalog());
   function configure(id, nodes) {
-    adapters.open = false;
     reset.onclick = () => {
       stack.replaceChildren();
       for (const lora of clips.get(id)?.loras ?? []) {
-        addAdapter(stack, getCatalog()?.loras ?? [], "Continuation LoRA", lora, markEdited);
+        addAdapter(stack, getCatalog(), lora);
       }
       edited = false;
       countAdapters();
@@ -420,12 +440,15 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
   }
   return {
     activate, highlight, configure, takes,
-    continuation: () => active() ? { ...(edited && { loras: readAdapters(stack) }), contextFrames: Number(context.value), transition: method.value, seed: seed.value ? seed.valueAsNumber : null } : {},
-    approve(clip) {
-      clips.set(clip.id, clip);
-      leaf = clip.id;
+    path: () => path,
+    restoreClips(completed) {
+      const added = completed.filter((clip) => !clips.has(clip.id));
+      if (!added.length) return;
+      for (const clip of added) clips.set(clip.id, clip);
+      leaf = added.at(-1).id;
       store("sequence", leaf, "video");
       render();
     },
+    continuation: () => ({ ...(edited && { loras: readAdapters(stack) }), contextFrames: Number(context.value), transition: method.value, seed: seed.value ? seed.valueAsNumber : null }),
   };
 }

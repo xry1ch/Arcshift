@@ -38,19 +38,21 @@ def _request_json(url, payload=None, *, timeout=300):
     return data
 
 
-def _vision_model(base_url, model):
+def _language_model(base_url, model, require_vision):
     models = _request_json(f"{base_url}/api/v1/models", timeout=5).get("models")
     if not isinstance(models, list):
         raise RuntimeError("LM Studio returned an invalid model list.")
-    vision_models = {
+    available_models = {
         item["key"]: item for item in models
         if isinstance(item, dict) and isinstance(item.get("key"), str) and item["key"].strip()
-        and item.get("type") == "llm" and (item.get("capabilities") or {}).get("vision") is True
+        and item.get("type") == "llm"
+        and (not require_vision or (item.get("capabilities") or {}).get("vision") is True)
     }
-    if model not in vision_models:
-        available = ", ".join(vision_models) or "none"
-        raise ValueError(f"LM Studio does not list '{model}' as a vision model. Available vision models: {available}.")
-    return vision_models[model]
+    if model not in available_models:
+        available = ", ".join(available_models) or "none"
+        kind = "vision" if require_vision else "language"
+        raise ValueError(f"LM Studio does not list '{model}' as a {kind} model. Available {kind} models: {available}.")
+    return available_models[model]
 
 
 def _image_data_url(image):
@@ -106,7 +108,7 @@ class ArcshiftVideoEnhance:
 
     @classmethod
     def VALIDATE_INPUTS(cls, model):
-        return True if isinstance(model, str) and model.strip() else "Select an LM Studio vision model."
+        return True if isinstance(model, str) and model.strip() else "Select an LM Studio model."
 
     def enhance(self, model, prompt, system_prompt, image=None, reference_image=None, temperature=None,
                 ip="127.0.0.1", port=1234, max_tokens=768, draft_model="", reasoning_tag="",
@@ -122,7 +124,7 @@ class ArcshiftVideoEnhance:
 
         model_management.throw_exception_if_processing_interrupted()
         base_url = f"http://{ip}:{port}"
-        metadata = _vision_model(base_url, model)
+        metadata = _language_model(base_url, model, require_vision=image is not None or reference_image is not None)
         loaded_ids = [instance["id"] for instance in metadata.get("loaded_instances", []) if instance.get("id")]
         draft_model = draft_model.strip()
         reasoning_tag = re.escape(reasoning_tag.strip())
@@ -147,7 +149,7 @@ class ArcshiftVideoEnhance:
             payload["max_output_tokens"] = max_tokens
         if temperature is not None:
             payload["temperature"] = float(temperature)
-        reasoning = metadata["capabilities"].get("reasoning") or {}
+        reasoning = (metadata.get("capabilities") or {}).get("reasoning") or {}
         if "off" in reasoning.get("allowed_options", []):
             payload["reasoning"] = "off"
 

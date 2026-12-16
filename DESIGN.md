@@ -82,9 +82,11 @@ Place the Identity only switch under each reference photo. Give each video refer
 
 Put Templates beside Prompt in both video views and beside What happens next? in Continue video. Scope the list and favorites to the active mode. Preview the text and missing references on hover or keyboard focus. Apply only on selection and keep Undo close to the edited field.
 
-In Director, place timing and take controls below the prompt. Put a horizontal timeline below Preview, with approved clip thumbnails, durations, the selected cut, playback, import and render. Keep advanced transition, context and seed controls in the continuation dialog. Keep Standard as the initial view.
+In Director, place timing and take controls below the prompt. Span the horizontal timeline across Prompt, Preview and Settings, with approved clip thumbnails, durations, the selected cut, playback, import and render. Make Continue video a primary action below the approved preview. Keep continuation controls exclusive to Director. Keep Standard as the initial view.
 
-Group reference photos in a responsive grid with the prompt tag and a visible remove button above each thumbnail. Keep video and audio controls full width. Use three segments for Takes. Show each clip’s start time and duration and keep Clear timeline reversible. In Continue video, group inherited LoRAs in a collapsible section with strength sliders and Reset to clip.
+Group reference photos in a responsive grid with the prompt tag and a visible remove button above each thumbnail. Keep video and audio controls full width. Use three segments for Takes. Show each clip’s start time and duration and keep Clear timeline reversible. Keep LoRA sections visible in Sequence Builder, Continue video and Finish clip. Show strength sliders and make it clear which settings come from the global stack or the previous clip.
+
+Use the shared resolution dialog for canvas presets. Open on the current orientation and show proportion previews, dimensions and megapixels. Pair manual width and height with a swap button. Keep aspect ratios and proportional upscales specific to their workflows.
 
 Use the shared three-way selector for Fast, Balanced and Quality under Performance. Show the effective settings and clear the selection for custom values. In Director, keep Dialogue beside the prompt and Finish clip on the selected timeline shot. Use sliders with visible values for time, steps and strength. Offer proportional sizes before custom dimensions. Show generation timings on demand.
 
@@ -126,7 +128,7 @@ Separate distinct settings with a visible divider, a short heading, and consiste
 
 Give RefMod an independent switch and keep the chosen reference available while it is off. Group library actions below the reference controls. Use a photo grid and a fixed action footer in the creation dialog. Name the selected item in the permanent deletion dialog and give Cancel initial focus.
 
-In Post Processing, put icon-labelled Image and Video segments above the source controls. Show effects compatible with the selected medium in execution order. When the medium changes, expand or collapse the image-only rows with a short fade. Each row has an independent switch and a disclosure for its controls. Place the labelled Reset settings action in the Effects header.
+In Post Processing, put icon-labelled Image and Video segments above the source controls. Keep the upload hint inside the empty drop area. Once a file is attached, show its name and dimensions or file size below the preview. Give Replace original a separate row above the process button. Show effects compatible with the selected medium in execution order. When the medium changes, expand or collapse the image-only rows with a short fade. Each row has an independent switch and a disclosure for its controls. Place the labelled Reset settings action in the Effects header.
 
 Show the mask selection action and its status together. Keep Margin and Feather visible in the expanded Mask settings. Center the mask editor around the image, group paint and view controls, and keep Cancel and Use mask together just below the image.
 

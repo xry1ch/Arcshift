@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { I2I_DEFAULTS } from "../i2i.mjs";
-import { captureSavedImage } from "../saved-images.mjs";
+import { captureSavedImage, savedImageEntry } from "../saved-images.mjs";
 import { createApp } from "../server.mjs";
 import { DEFAULTS } from "../workflow.mjs";
 import { createWorkspaceStore } from "../workspace-store.mjs";
@@ -54,6 +54,22 @@ test("recent saves are bounded, deduplicated and independent of active jobs", as
   assert.ok(!Object.hasOwn(last.settings.character, "character_info"));
   assert.equal(last.seed, 872503);
   assert.equal((await reopened.savedImages()).length, 8);
+});
+
+test("clearing recent video saves leaves active jobs and later results in place", async (t) => {
+  const directory = await tempProfile(t, "arcshift-videos-");
+  const store = createWorkspaceStore(directory, async () => true);
+  await store.update({}, { add: [{ id: "running" }] });
+  for (const panel of ["video", "post"]) {
+    const entry = savedImageEntry(panel, { panel, settings: {}, workspaceId: panel }, {
+      images: [{ filename: "approved.mp4", subfolder: "", type: "output" }],
+    });
+    assert.equal(entry.image.media_type, "video");
+    await store.archiveImage(entry);
+  }
+  await store.clearSavedImages(["video"]);
+  assert.deepEqual((await store.savedImages()).map(({ id }) => id), ["post"]);
+  assert.deepEqual((await store.read())[jobsKey], [{ id: "running" }]);
 });
 
 test("Arcshift archives a confirmed automatic save without a browser checking the job", async (t) => {

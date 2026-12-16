@@ -46,6 +46,11 @@ try {
     for (let step = 1; step < value; step += 0.25) await page.keyboard.press("ArrowRight");
   };
   const media = (name) => page.locator("#post-media-type").getByRole("radio", { name, exact: true });
+  const captureInput = async (name) => {
+    if (process.env.STUDIO_QA_ARTIFACTS) await page.locator("#compose-workspace").screenshot({
+      path: join(process.env.STUDIO_QA_ARTIFACTS, "post-" + name + ".png"), animations: "disabled",
+    });
+  };
   const effect = (key) => page.getByRole("switch").and(page.locator(`[data-setting="post.effects.${key}"]`));
   const compare = page.getByRole("switch", { name: "Compare before and after", exact: true });
   const comparison = page.locator("#preview-comparison");
@@ -76,6 +81,10 @@ try {
   assert.equal(await page.locator("#compose-workspace #post-pick").isVisible(), true);
   assert.equal(await page.locator("#post-operation").count(), 0);
   assert.equal(await media("Image").isChecked(), true);
+  await media("Video").check();
+  assert.equal(await page.isVisible("#post-replace-options"), false);
+  await captureInput("video-empty");
+  await media("Image").check();
   assert.equal(await effect("upscale").isChecked(), false);
   assert.deepEqual(await page.locator("[data-post-effect]").evaluateAll((modules) => modules.map((module) => module.dataset.postEffect)),
     ["upscale", "colors", "finish", "downgrade"], "The visible order matches the processing order");
@@ -295,6 +304,27 @@ try {
   assert.equal(await page.locator("#post-scale").inputValue(), "1.5");
   await page.locator("#preview-video").waitFor({ state: "visible" });
   await waitFor(() => page.locator("#post-source-video").evaluate((video) => video.readyState > 0));
+  assert.equal(await page.isChecked("#post-replace-original"), false);
+  await page.evaluate((base64) => {
+    const file = new File([Uint8Array.fromBase64(base64)], "sample.mp4");
+    window.showOpenFilePicker = async () => [{
+      name: file.name, requestPermission: async () => "granted", getFile: async () => file,
+      createWritable: async () => ({
+        write: async (result) => { window.writtenBytes = result.size; },
+        close: async () => { window.closedWriter = true; },
+      }),
+    }];
+  }, clip.toString("base64"));
+  await page.check("#post-replace-original");
+  await waitFor(() => page.isEnabled("#post-replace-original"));
+  assert.equal(await page.isChecked("#post-replace-original"), true);
+  await captureInput("video-enabled");
+  const replacement = await submit();
+  assert.equal(await page.isChecked("#post-replace-original"), false);
+  assert.equal(await page.evaluate(() => window.writtenBytes), undefined);
+  await approve(replacement);
+  await page.waitForFunction(() => window.closedWriter);
+  assert.equal(await page.evaluate(() => window.writtenBytes), clip.length);
   await approve(videoUpscale); await approve(videoLow, false);
   await media("Image").check();
   assert.equal(await effect("colors").isEnabled(), true);
@@ -345,6 +375,56 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   if (process.env.STUDIO_QA_ARTIFACTS) await page.screenshot({ path: join(process.env.STUDIO_QA_ARTIFACTS, "post-processing-mobile.png"), fullPage: true });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.route(/\/api\/image\?.*approved\.png/, (route) => route.fulfill({ contentType: "image/png", body: makePng(512, 512) }));
+  for (const [ext, type] of [["png", "image/png"], ["jpg", "image/jpeg"], ["webp", "image/webp"]]) {
+    await page.evaluate(async ({ ext, type }) => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 240 });
+      const sourceImage = document.querySelector("#post-source-image");
+      await sourceImage.decode();
+      canvas.getContext("2d").drawImage(sourceImage, 0, 0, 300, 240);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, type));
+      const file = new File([blob], "landscape." + ext, { type });
+      window.saved = null;
+      window.original = window.attached = file;
+      window.showOpenFilePicker = async () => [{
+        name: file.name, requestPermission: async () => "granted", getFile: async () => window.original,
+        createWritable: async () => ({ write: async (blob) => { window.saved = blob; }, close: async () => {} }),
+      }];
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(file);
+      document.querySelector("#post-source-drop").dispatchEvent(new DragEvent("drop", { dataTransfer }));
+    }, { ext, type });
+    await page.locator("#post-source-name").filter({ hasText: "landscape." + ext }).waitFor();
+    assert.equal(await page.isChecked("#post-replace-original"), false);
+    if (ext === "png") {
+      await captureInput("image-default");
+      await page.check("#post-replace-original");
+      await waitFor(() => page.isEnabled("#post-replace-original"));
+      await approve(await submit(), false);
+      assert.equal(await page.evaluate(() => window.saved), null);
+      await page.check("#post-replace-original");
+      await waitFor(() => page.isEnabled("#post-replace-original"));
+      const stale = await submit();
+      await page.evaluate(() => {
+        const file = window.original;
+        window.original = new File([new Uint8Array(file.size)], file.name, { lastModified: file.lastModified });
+      });
+      await approve(stale);
+      await page.locator("#result-error").filter({ hasText: "modified while processing" }).waitFor();
+      assert.equal(await page.evaluate(() => window.saved), null);
+      await page.evaluate(() => { window.original = window.attached; });
+    }
+    await page.check("#post-replace-original");
+    await waitFor(() => page.isEnabled("#post-replace-original"));
+    const imageJob = await submit();
+    assert.equal(await page.isChecked("#post-replace-original"), false);
+    assert.equal(await page.evaluate(() => window.saved), null);
+    await approve(imageJob);
+    await page.locator("#post-replace-result").waitFor();
+    assert.equal(await page.evaluate(() => window.saved.type), type);
+    assert.equal(await page.textContent("#post-source-details"), "512 × 512");
+  }
   assert.deepEqual(failures, []);
   console.log("Post Processing browser checks passed: image and video effect stacks, shared Photo Finish presets, seed reuse, media switching, image comparison, approval/save/discard, persistence and layout.");
 } finally {

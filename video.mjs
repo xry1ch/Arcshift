@@ -188,18 +188,32 @@ export function buildVideoFinish(take, finish, catalog) {
   return buildVideoPrompt(settings, catalog, null, null, "", { take, finish });
 }
 
+export function videoPromptText(value, references) {
+  const prompt = text(value, "Prompt");
+  if (references) {
+    const tags = new Set(referenceTags(references).flat());
+    const missing = promptReferenceTags(prompt).find((tag) => !tags.has(tag));
+    if (missing) throw new InputError(`No reference is assigned to ${missing}. Check the tags in your prompt.`);
+  }
+  return prompt;
+}
+
+export function videoLoras(stack, catalog) {
+  if (!Array.isArray(stack) || stack.length > 64) throw new InputError("The list supports up to 64 LoRAs.");
+  return stack.map((lora) => {
+    if (!lora || typeof lora !== "object") throw new InputError("Invalid LoRA.");
+    const enabled = boolean(lora.enabled, "LoRA");
+    return { on: enabled, lora: enabled ? file(lora.name, catalog.loras, "H3 LoRA") : text(lora.name, "LoRA", 1000), str: number(lora.strength, "LoRA strength", -100, 100), v: 1, a: 1, t: 1 };
+  });
+}
+
 export function buildVideoPrompt(settings, catalog, asset = null, enhanceReference = null, checkpoint = "", options = {}) {
   const { take, finish } = options;
   const derope = finish?.method === "derope";
   const mode = choice(settings.mode, ["i2va", "t2va", "ref2va"], "Video mode");
   const references = mode === "ref2va" ? videoReferences(settings.references) : null;
   choice(settings.scaleMode, ["mp", "dimensions"], "Scale mode");
-  const prompt = text(settings.prompt, "Prompt");
-  if (references) {
-    const tags = new Set(referenceTags(references).flat());
-    const missing = promptReferenceTags(prompt).find((tag) => !tags.has(tag));
-    if (missing) throw new InputError(`No reference is assigned to ${missing}. Check the tags in your prompt.`);
-  }
+  const prompt = videoPromptText(settings.prompt, references);
   const enhance = (mode === "ref2va" ? settings.enhanceRefEnabled : mode === "t2va" ? settings.enhanceTextEnabled : settings.enhanceEnabled) === true;
   const enhanceWithFirstFrame = enhance && mode === "i2va" && boolean(settings.enhanceUseFirstFrame ?? true, "Send input image to LM Studio");
   if (!enhanceWithFirstFrame && !prompt.trim()) throw new InputError("Describe the video you want to generate.");
@@ -236,12 +250,7 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
     add("h3_low_ff", "MiniMaxChunkFeedForward", { model: ["h3_low_attention", 0], ...workflow.patches.lowFeedForward }); model = ["h3_low_ff", 0];
   }
   if (boolean(settings.h3Cache, "H3 cache")) { add("h3_cache", "H3MiniMaxCache", { model, ...workflow.patches.cache }); model = ["h3_cache", 0]; }
-  if (!Array.isArray(settings.loras) || settings.loras.length > 64) throw new InputError("The list supports up to 64 LoRAs.");
-  const loras = settings.loras.map((lora) => {
-    if (!lora || typeof lora !== "object") throw new InputError("Invalid LoRA.");
-    const enabled = boolean(lora.enabled, "LoRA");
-    return { on: enabled, lora: enabled ? file(lora.name, catalog.loras, "H3 LoRA") : text(lora.name, "LoRA", 1000), str: number(lora.strength, "LoRA strength", -100, 100), v: 1, a: 1, t: 1 };
-  });
+  const loras = videoLoras(settings.loras, catalog);
   if (loras.some((lora) => lora.on)) {
     add("h3_loras", "LTX_lora_loader", { model, mode: workflow.patches.loraMode, stack_data: JSON.stringify(loras) }); model = ["h3_loras", 0];
   }
@@ -293,7 +302,7 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
     }
   }
   if (enhance) {
-    const model = choice(settings.enhanceModel, catalog.videoVisionModels || [], "Enhance vision model");
+    const model = choice(settings.enhanceModel, catalog.videoVisionModels || [], "Enhance model");
     const system_prompt = text(settings.enhanceSystemPrompt ?? VIDEO_ENHANCE_INSTRUCTIONS[mode], "Enhance system prompt");
     if (!system_prompt.trim()) throw new InputError("Select an Enhance system prompt.");
     const inputs = { model, prompt, system_prompt };

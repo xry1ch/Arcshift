@@ -78,6 +78,22 @@ assert asyncio.run(nodes.load_custom_node(str(pack)))
 enhance = nodes.NODE_CLASS_MAPPINGS["ArcshiftVideoEnhance"]().enhance
 frame = torch.zeros(1, 32, 64, 3)
 
+text_model = {"models": [{"key": "text-only", "type": "llm"}]}
+with mock_lm({
+    "/api/v1/models": [text_model, text_model, text_model],
+    "/api/v1/chat": [{"output": [{"type": "message", "content": "The camera pans."}]}],
+}) as (port, calls):
+    result = enhance("text-only", "Pan.", "Write a video prompt.", port=port, unload_comfy_models=False)
+    assert result == ("The camera pans.",)
+    assert calls[1][1]["input"] == [{"type": "text", "content": "Pan."}]
+    for field in ("image", "reference_image"):
+        try:
+            enhance("text-only", "Pan.", "Write a video prompt.", port=port, unload_comfy_models=False, **{field: frame})
+        except ValueError as error:
+            assert "vision model" in str(error)
+        else:
+            raise AssertionError(f"Accepted a text-only model with {field}")
+
 with mock_lm({
     "/api/v1/models": [vision_model()],
     "/api/v1/models/load": [{"instance_id": "loaded-by-enhance"}],

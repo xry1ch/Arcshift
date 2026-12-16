@@ -31,13 +31,15 @@ You can keep diffusion models together in ComfyUI's `models/diffusion_models/` f
 
 ## Queue and review
 
-**Recent saves** keeps the last eight saved image jobs in your Arcshift profile. Click a thumbnail to open the saved output. **Reuse settings** opens the original workspace and fixes the seed to the value used. **Simplify queue** in General hides recent saves. **Remember prompts and inputs** controls whether the saved settings include prompt text.
+**Recent saves** keeps the last eight saved image and video jobs. Click a thumbnail to open the output. When available, **Reuse settings** opens the original workspace and restores the actual seed. **Simplify queue** hides this section. **Remember prompts and inputs** controls whether saved settings include prompt text. **Clear queue** removes recent saves and failed or unavailable jobs. It keeps output files, timeline clips, pending reviews and active jobs.
 
-Turn on **Auto approve** in the queue header to save new image jobs automatically across all workspaces. The switch starts off and remembers your preference. Jobs keep the setting they were queued with. Arcshift processes automatic approvals while its server is running, and videos still use manual review.
+Turn on **Auto approve** in the queue header to save new image jobs automatically across all workspaces. The switch starts off and remembers your preference. Jobs keep the setting they were queued with. Arcshift processes automatic approvals while its server is running. Video jobs use manual review unless you choose Auto in Director’s Sequence Builder.
 
 **Animate** copies the review preview and its submitted prompt to an I2VA draft, then closes the image review. It keeps the first frame in `User/drafts/` without saving it to ComfyUI Output. Click **Generate video** when the draft is ready.
 
-**Send to** copies a preview under review or a saved result into the destination's source slot. **Image Edit** opens the last editing workflow you selected. Images and videos can also go to Post Processing. Review and queue decisions stay available in the shared preview after opening the draft.
+**Send to** copies a preview under review or a saved result into the destination's source slot. **Image Edit** opens the last editing workflow you selected. From Image Generation, Image Edit and Character, **Video Generation (I2VA)** sets the first frame and keeps your video prompt. Images and videos can also go to Post Processing. The original review stays open.
+
+Drop a PNG or MP4 onto **Preview** to load compatible generation settings. PNG parameters can restore prompt text, seed, dimensions and sampling. Embedded ComfyUI graphs can also identify the H3 workflow, model and LoRAs. Check any source media before generating. The metadata does not contain the original attachments.
 
 Settings, queue entries, and the selected job are stored in `User/`; pending approvals resume after reloading. Restarting ComfyUI or clearing its history may remove a job.
 
@@ -54,6 +56,12 @@ The preview keeps a fixed frame for landscape and portrait images. In **Image Ed
 [See the supported workspaces and models](../README.md#workspaces).
 
 ## Workflow settings and presets
+
+In Image Generation, switch between **Text** and **Fields** to edit the same prompt. Fields recognizes Subject, Outfit, Pose, Setting, Camera and Style at the start of a line followed by a colon. Unlabelled text starts in Subject. Editing a field creates one labelled section per populated field.
+
+Select the current resolution to browse sizes by orientation, or type the width and height in pixels. The arrows swap the two sides. With H3 Image, they reverse the aspect ratio.
+
+To reorder LoRAs, hold the space between controls on a row until it lifts, then drag. With a control focused, use Alt + Up or Alt + Down.
 
 **Settings** groups sampling, canvas, seed, and Photo Finish. Use the chevron beside a heading to fold its controls while keeping their settings active. **Advanced** contains the base model, text encoder, VAE, and conditioning options. Open **Enhance** in Image Generation or Image Edit to choose an LM Studio model and set temperature. Klein 9B includes three system prompt presets. You can create, edit, rename, and delete your own Enhance presets. Enable the LM Studio Local Server to list installed models.
 
@@ -109,7 +117,7 @@ Create a character with two to six identity photos and an optional avatar. In th
 
 **Video Generation** uses `workflows/MiniMax H3.json`. I2VA uses an attached, dropped or pasted first-frame image; T2VA generates from text without reading or uploading an image. Both generate video and audio at 24 fps. Total Pixels (MP) shows only megapixels and follows the first frame's aspect ratio in I2VA; T2VA uses the last Dimensions ratio (initially 1344:768). Dimensions includes horizontal, vertical and square resolution presets, plus editable width and height. Manual dimensions show Custom; choosing a preset updates both fields and persists the size. The resolved size uses H3's 32-pixel grid, and the displayed duration reflects its 17k+5 frame grid, capped at 379 frames to stay within 16 seconds. First-frame images are center-cropped to the chosen output canvas.
 
-**Enhance** runs before H3 and keeps a separate switch for each video mode. In I2VA, **Send input image to LM Studio** uses the first frame already attached under Video input. It starts enabled. Turn it off to enhance from a written direction while H3 still uses the first frame. T2VA requires a written direction and has an optional **Reference image** restored from `User/drafts/`. With a reference, LM Studio extracts the relevant visual details first, then uses them with your direction and preset to draft a prompt. **Connection and options** uses the same controls as image Enhance and defaults to the local LM Studio server at `127.0.0.1:1234`. Each mode has its own built-in preset, and editable custom presets are shared across video modes. **Automatic** selects an available vision model.
+**Enhance** runs before H3 and keeps a separate switch for each video mode. In I2VA, **Send input image to LM Studio** uses the first frame already attached under Video input. It starts enabled. Turn it off to enhance from a written direction while H3 still uses the first frame. T2VA requires a written direction and has an optional **Reference image** restored from `User/drafts/`. With **Text** selected and no reference attached, Enhance accepts any LM Studio language model, including text-only models. With a reference, Enhance requires a vision model. LM Studio extracts the relevant visual details first, then uses them with your direction and preset to draft a prompt. **Connection and options** uses the same controls as image Enhance and defaults to the local LM Studio server at `127.0.0.1:1234`. Each mode has its own built-in preset, and editable custom presets are shared across video modes. **Automatic** selects an available model compatible with the input.
 
 Video Enhance uses Arcshift's `ArcshiftVideoEnhance` ComfyUI node in `comfy_nodes/`. **Start Arcshift.bat** registers that folder by passing `arcshift-model-paths.yaml` to ComfyUI. After updating Arcshift, restart an already running ComfyUI once to load the node. If you start ComfyUI separately, pass `--extra-model-paths-config` with the full path to `arcshift-model-paths.yaml`.
 
@@ -140,9 +148,9 @@ The **Fast**, **Balanced** and **Quality** profiles adjust steps, sparse attenti
 
 ### Director and continuations
 
-Switch to **Director** to insert timed cues, queue up to three takes with seeds 1,000 apart, and work with the timeline. The switch leaves the current draft and queue in place.
+Switch to **Director** to continue clips, insert timed cues, queue up to three takes with seeds 1,000 apart, and work with the timeline. The switch leaves the current draft and queue in place. Select a clip and choose **Continue video** below Preview.
 
-Open **Continue video → LoRAs** to change the selected clip’s LoRAs for the next shot. Add or remove models, adjust strengths or choose **Reset to clip**. Later continuations inherit that shot’s choices. The original clip and alternate cuts keep their own settings. Large strength changes can make the transition more noticeable.
+In **Continue video**, the LoRAs next to the prompt start with the selected clip’s settings. Choose **Add LoRA** or click a model name to search by name or folder. Press Enter to choose the first match, or use the arrow keys to browse. Adjust strengths, remove models or choose **Reset to clip**. Later continuations inherit that shot’s choices. The original clip and alternate cuts keep their own settings.
 
 **Clear timeline** hides all current cuts in the workspace. **Restore cuts** brings them back. Both actions keep saved videos and continuation states intact.
 
@@ -155,6 +163,19 @@ Open **Continue video → LoRAs** to change the selected clip’s LoRAs for the 
 
 H3 adds footage in 17-frame increments. The continuation slider shows the closest available duration at 24 fps. For example, 5 seconds with 39 frames of context samples 158 frames and keeps 119. Expand **Generation** under the timeline for elapsed time by phase when progress events were available. Sampler startup includes the first step. Waiting in the queue, approval and final saving are excluded.
 
+### Sequence Builder
+
+In Director, open **Sequence Builder** on the timeline. Start from the current image, text or references, or choose an approved clip from the current cut. Starting from a clip adds new footage after it. Set the clip count (up to 64), default seconds, transition and context. Each row generates one take. Edit the prompts and durations, move rows with the arrows and check the total new footage at 24 fps.
+
+**Global LoRAs** starts with the active stack for the chosen input. Clips marked **Global** follow this list. Choose **Customize** to edit a copy for one clip, or **Add LoRA** on the clip to add to that copy. Click a model name to search for a replacement. Removing every model disables LoRAs for that clip. **Reset to global** follows the shared list again.
+
+- **Review** starts selected. In Preview, choose **Approve and save** to advance, **Regenerate clip** for another take or **Discard** to pause at that shot. Reopen Sequence Builder before approving to edit later clips.
+- **Auto** approves and saves each clip in this sequence. The server queues the next shot once the previous clip and its continuation state are saved. Other jobs still follow their own approval settings.
+
+**Pause** lets the current clip finish. In Auto, **Pause & edit** also opens the pending rows. **Resume** continues from the last saved clip. If a clip fails or is discarded, edit its row and resume. When no shot is running, **Redo from here** lets you replace a section as a new cut while keeping the original files. Use **Render MP4** on the timeline for the joined video.
+
+One plan runs at a time. You can close the browser and reopen it while the Arcshift server and ComfyUI stay running. The server keeps the plan in memory. Ending the plan or restarting Arcshift clears the remaining prompts and keeps approved clips.
+
 ### Finish a shot
 
 Select an approved thumbnail and choose **Finish clip**. Review and save the result as a separate MP4. The timeline and future continuations still use the original shot.
@@ -166,6 +187,8 @@ Select an approved thumbnail and choose **Finish clip**. Review and save the res
 The timeline tracks the last 256 approved H3 clips with continuation state. Keep the saved states in `comfy_nodes/arcshift_workflows/h3_states`, the model files and any REF2VA inputs available. Keep the individual MP4 files for preview. Restart ComfyUI through Arcshift after updating the bundled nodes.
 
 ## Post Processing
+
+**Replace original** appears once a file is attached and starts off. For a local PNG, JPEG, WebP or MP4, turn it on for one job and grant write access to the original file. Keep the tab open through approval and saving. Auto approve also applies to images. Arcshift checks that the original is unchanged before replacing it and keeps a separate output copy. JPEG and WebP replacements are re-encoded in their original format. Browsers without local write access can still save the output copy.
 
 **Post Processing** keeps separate image and video sources in `User/drafts/`. Switch between them in Input, choose or drop a file, or paste an image. In Settings, enable any combination of effects. Use the chevron on each row to show or hide its controls. A job captures the current source and applies the enabled effects from top to bottom in one ComfyUI workflow, with one preview and approval for the final result. Video shows Upscale and Low quality. Image effect settings are retained when you switch back. Settings are independent from generation and editing. Outputs use the shared queue, completion sound, approval and discard controls. Video previews preload playback data when selected and support seeking; approvals resume after a reload. Switching jobs unloads the previous video, and the media proxy cancels upstream transfers as soon as the browser abandons them. Status polling preserves the active player. Approved images save as PNG and videos as H.264 MP4 with the `PostProcessing` prefix in ComfyUI's default output directory. Both video panels send SaveVideo's dynamic format inputs as flat API keys (`format`, `format.codec`, `format.codec.encoding`, `format.codec.encoding.crf`).
 

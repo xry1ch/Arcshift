@@ -4,13 +4,13 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createApp } from "../server.mjs";
-import { createMockComfy } from "./mock-comfy.mjs";
+import { createMockComfy, MOTION_LORAS } from "./mock-comfy.mjs";
 import { makePng } from "./png.mjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.STUDIO_PLAYWRIGHT || "playwright");
 const clip = await readFile(process.env.STUDIO_POST_VIDEO);
 const model = "minimax_h3_ref2va_pruned_bf16.safetensors";
-const mock = createMockComfy({ pruna: { models: [model] } });
+const mock = createMockComfy({ pruna: { models: [model] }, extraLoras: MOTION_LORAS });
 mock.setVideo(clip);
 mock.server.listen(0, "127.0.0.1"); await once(mock.server, "listening");
 const app = createApp({ comfyUrl: `http://127.0.0.1:${mock.server.address().port}` });
@@ -253,11 +253,29 @@ try {
     await page.selectOption("#continuation-transition", transition);
     await page.fill("#continuation-seed", String(seed));
     if (seed === 12) {
-      await page.click("#continuation-adapters summary");
       await page.click("#continuation-add");
-      await page.selectOption("#continuation-loras select", "H3/other.safetensors");
+      await page.fill("#lora-search", "other H3/");
+      await page.click("#lora-options button");
       await page.fill("#continuation-loras input[type=number]", "0.65");
+      for (const name of MOTION_LORAS) {
+        await page.click("#continuation-add");
+        await page.fill("#lora-search", name);
+        await page.press("#lora-search", "Enter");
+      }
+      await page.click("#continuation-loras .adapter-name");
+      await page.fill("#lora-search", "no matches");
+      await page.getByText("No matching LoRAs.").waitFor();
+      await page.fill("#lora-search", "h3/other");
+      await page.press("#lora-search", "ArrowDown");
+      await page.keyboard.press("Enter");
+      assert.equal(await page.inputValue("#continuation-loras input[type=number]"), "0.65");
       await shot("director-continue");
+      for (const width of [1024, 780, 390, 300]) {
+        await page.setViewportSize({ width, height: 800 });
+        if (width === 390) await shot("director-continue-mobile");
+        assert.ok(await page.locator(".continuation-body").evaluate((el) => el.scrollWidth <= el.clientWidth));
+      }
+      await page.setViewportSize({ width: 1540, height: 940 });
     }
     const id = await submit("#continue-video-submit", "/api/video/continue");
     const extended = mock.jobs.get(id).graph;
@@ -282,10 +300,9 @@ try {
   assert.equal(await page.locator("#sequence-select option").count(), 2);
   assert.equal(await page.textContent("#sequence-duration"), "9.42 s");
   await page.click("#continue-video");
-  await page.click("#continuation-adapters summary");
-  assert.equal(await page.inputValue("#continuation-loras select"), "H3/other.safetensors");
-  await page.click("#continuation-loras button");
-  assert.equal(await page.locator("#continuation-loras select").count(), 0);
+  assert.equal(await page.getAttribute("#continuation-loras .adapter-row", "data-name"), "H3/other.safetensors");
+  await page.click("#continuation-loras .adapter-remove");
+  assert.equal(await page.locator("#continuation-loras .adapter-row").count(), 5);
   await page.click("#continuation-reset");
   assert.equal(await page.inputValue("#continuation-loras input[type=number]"), "0.65");
   await page.click("#continue-video-close");
@@ -306,6 +323,7 @@ try {
   mock.jobs.get(render).status = "saved";
   await page.click("#import-clip");
   await page.setInputFiles("#import-clip-file", { name: "shot.mp4", mimeType: "video/mp4", buffer: clip });
+  await page.selectOption("#import-clip-length", "39");
   const imported = await submit("#import-clip-form [type=submit]", "/api/video/import");
   assert.equal(mock.jobs.get(imported).graph.h3_continue.class_type, "ArcshiftH3ImportClip");
   await save(imported);
@@ -315,8 +333,11 @@ try {
   assert.match(upscalePrompt, /Preserve .*consistent across frames/);
   await page.locator("#finish-steps").press("ArrowRight");
   await page.locator("#finish-denoise").press("ArrowLeft");
-  await page.click("#finish-upscale summary"); await page.click("#finish-add-lora");
-  await page.selectOption("#finish-loras select", "H3/other.safetensors");
+  await page.click("#finish-size-open");
+  await page.click('#size-choices [aria-pressed="true"]');
+  await page.click("#finish-add-lora");
+  await page.fill("#lora-search", "H3/other");
+  await page.click("#lora-options button");
   await shot("director-finish");
   await page.setViewportSize({ width: 390, height: 800 });
   assert.ok(await page.locator("#finish-clip-dialog").evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth));

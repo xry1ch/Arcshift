@@ -1,4 +1,5 @@
 export const MAX_VIDEO_SECONDS = 16;
+export const MAX_PLAN_CLIPS = 64;
 export const VIDEO_CONTEXTS = [22, 39, 56, 73, 90];
 export const REFERENCE_LIMITS = { image: 9, video: 3, audio: 3 };
 export const REFERENCE_QUALITIES = ["fast", "balanced", "quality", "native"];

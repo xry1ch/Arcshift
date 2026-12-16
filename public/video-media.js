@@ -41,7 +41,7 @@ export function insertDirection(text) {
   prompt.focus();
 }
 
-export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange, fillSelect, setControl, previewVoice }) {
+export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange, onReferenceChange, fillSelect, setControl, previewVoice }) {
   let source, busy = false, version = 0, loading;
   let reference, referenceBusy = false, referenceVersion = 0;
   let ending, references = [], mediaBusy = false, catalog;
@@ -107,8 +107,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     megapixelsOutput.title = value.megapixels > maxMP ? `Saved value. The slider sets up to ${megapixelsFormat.format(maxMP)} MP.` : "";
     megapixels.setAttribute("aria-valuetext", `${megapixelsLabel}${megapixelsOutput.title ? `. ${megapixelsOutput.title}` : ""}`);
     megapixels.style.setProperty("--range-fill", `${(megapixels.valueAsNumber - minMP) / (maxMP - minMP) * 100}%`);
-    const presets = $("#video-resolution-preset"), selected = `${value.width},${value.height}`;
-    presets.value = [...presets.options].some((option) => option.value === selected) ? selected : "";
+    $("#video-dimensions").classList.toggle("sr-only", value.scaleMode === "dimensions");
     const size = videoDimensions(value, source?.bitmap);
     $("#video-dimensions").textContent = value.mode === "i2va" && !source && value.scaleMode === "mp" ? "Attach a first frame to use its aspect ratio." : size && Number.isFinite(size.width + size.height) ? `${size.width} × ${size.height} px` : "Choose a valid video size.";
     const frames = videoFrames(value.duration);
@@ -430,6 +429,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     try {
       const image = await readAttachment(file);
       replaceReference(image);
+      onReferenceChange();
       try { await writeDraftAsset(ENHANCE_REFERENCE, { blob: image.blob, name: image.name }); }
       catch { referenceError("Arcshift storage is unavailable. This image is available for this session."); }
     } catch (failure) { referenceError(failure.message); }
@@ -452,6 +452,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   referenceFile.addEventListener("change", () => { attachReference(referenceFile.files[0]); referenceFile.value = ""; });
   referenceRemove.addEventListener("click", async () => {
     referenceVersion++; replaceReference(null); referenceError(); referencePicker.focus();
+    onReferenceChange();
     try { await writeDraftAsset(ENHANCE_REFERENCE, null); }
     catch { referenceError("Could not remove the stored reference. Arcshift storage is unavailable."); }
   });
@@ -460,12 +461,6 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     if (image) { event.preventDefault(); event.stopPropagation(); attachReference(image); }
   });
   $("#video-image-pick").addEventListener("click", () => $("#video-image-file").click());
-  $("#video-resolution-preset").addEventListener("change", (event) => {
-    if (!event.target.value || !config()) return;
-    [config().width, config().height] = event.target.value.split(",").map(Number);
-    $("#video-width").value = config().width; $("#video-height").value = config().height;
-    onChange();
-  });
   $("#video-image-file").addEventListener("change", (event) => { attach(event.target.files[0]); event.target.value = ""; });
   $("#video-remove").addEventListener("click", async () => {
     version++; replace(null);
@@ -482,6 +477,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   });
   return {
     refresh, transfer, animationDraft: () => source?.animationDraft,
+    hasEnhanceReference: () => !!reference,
     referenceTags: () => referenceTags(references).flat(),
     hasSource: () => config()?.mode === "ref2va" ? !!references.length && !referenceProblem()
       : !!catalog?.models?.length && (config()?.mode === "t2va" || !!source),

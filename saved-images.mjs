@@ -35,7 +35,7 @@ const fixSeed = (target, seed) => {
 export function captureSavedImage(panel, defaults, submitted, built, seeds, rememberInputs) {
   const { prompt: graph } = built;
   const settings = captureProfile(defaults, submitted);
-  const postSeedUsed = graph.upscale || graph.processed?.class_type === "ArcshiftLowQualityImage";
+  const postSeedUsed = graph.upscale || ["ArcshiftLowQualityImage", "ArcshiftLowQualityVideo"].includes(graph.processed?.class_type);
   if (panel === "post") {
     if (postSeedUsed) fixSeed(settings.post, seeds.seed);
     fixSeed(settings.post?.finish, seeds.finishSeed);
@@ -50,15 +50,16 @@ export function captureSavedImage(panel, defaults, submitted, built, seeds, reme
     settings: rememberInputs ? settings : historySettingsWithoutInputs(settings) };
 }
 
-function outputImage({ filename, subfolder = "", type } = {}) {
-  if (type !== "output" || typeof filename !== "string" || !/\.(png|jpe?g|webp|gif|bmp|tiff?|avif)$/i.test(filename)
+function outputMedia({ filename, subfolder = "", type } = {}) {
+  if (type !== "output" || typeof filename !== "string" || !/\.(png|jpe?g|webp|gif|bmp|tiff?|avif|mp4|mov|webm|mkv|avi)$/i.test(filename)
     || /[\\/:\0]/.test(filename) || typeof subfolder !== "string" || /[:\0]/.test(subfolder)
     || /^[\\/]/.test(subfolder) || subfolder.split(/[\\/]/).some((part) => part === "..")) return null;
-  return { filename, subfolder, type };
+  const video = /\.(mp4|mov|webm|mkv|avi)$/i.test(filename);
+  return { filename, subfolder, type, ...(video && { media_type: "video" }) };
 }
 
 export function savedImageEntry(id, capture, output, savedAt = Date.now()) {
   if (!capture?.settings || !Array.isArray(output?.images)) return null;
-  const images = output.images.map((image) => image && outputImage(image)).filter(Boolean);
+  const images = output.images.map((image) => image && outputMedia(image)).filter(Boolean);
   return images.length ? { ...capture, id, image: images[0], imageCount: images.length, savedAt } : null;
 }
