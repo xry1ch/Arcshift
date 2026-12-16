@@ -1378,9 +1378,13 @@ function syncControls() {
     toggle.dataset.setting = videoEnhanceSetting(settings);
     toggle.checked = enhance;
     $("#video-enhance-body").hidden = !enhance;
-    $("#video-enhance-first-frame").hidden = !i2va;
-    $("#video-enhance-reference").hidden = settings.mode !== "t2va";
-    $("#video-enhance-first-frame input").disabled = !i2va || !enhance;
+    const vision = enhance && videoModelHasVision(settings);
+    const showFrame = i2va && vision;
+    $("#video-enhance-first-frame").hidden = !showFrame;
+    $("#video-enhance-first-frame input").disabled = !showFrame;
+    $("#video-enhance-frame-hint").textContent = settings.enhanceUseFirstFrame
+      ? "LM Studio sees the first frame and your prompt." : "LM Studio receives only your prompt.";
+    $("#video-enhance-reference").hidden = settings.mode !== "t2va" || !vision;
     $("#video-enhance-preset").disabled = $("#video-enhance-model").disabled = !enhance;
     const { loading, error: modelError, models = [], temperatureSupported } = currentVideoModelDiscovery() || {};
     const connectionSupported = videoModelDiscovery?.connectionOptionsSupported === true;
@@ -1390,12 +1394,10 @@ function syncControls() {
     $("#video-enhance-temperature-note").hidden = temperatureSupported !== false;
     for (const control of $$('[data-setting="enhanceTemperature"]')) control.disabled = !enhance || !temperatureSupported;
     syncEnhancePresetActions();
-    $("#prompt").required = !i2va || !enhance || !settings.enhanceUseFirstFrame;
-    const modelType = videoEnhanceTextOnly() ? "language" : "vision";
-    $('label[for="video-enhance-model"]').textContent = videoEnhanceTextOnly() ? "Model" : "Vision model";
-    const message = loading ? `Loading ${modelType} models…` : modelError || (!models.length
-      ? `Start the LM Studio Local Server and make a ${modelType} model available.`
-      : !videoModelAvailable() ? `Select an available ${modelType} model.` : "");
+    $("#prompt").required = !showFrame || !settings.enhanceUseFirstFrame;
+    const message = loading ? "Loading language models…" : modelError || (!models.length
+      ? "Start the LM Studio Local Server and make a language model available."
+      : !videoModelAvailable() ? "Select an available language model." : "");
     $("#video-vision-status").textContent = message;
     $("#video-vision-status").hidden = !message;
     $("#prompt-count").textContent = `${settings.prompt.length} characters`;
@@ -1907,9 +1909,12 @@ async function loadImageModels() {
   }
 }
 
-const videoEnhanceTextOnly = () => settings.mode === "t2va" && !videoMedia.hasEnhanceReference();
-const videoModelKey = () => imageModelKey(settings.lm) + (videoEnhanceTextOnly() ? "&textOnly=true" : "");
-const currentVideoModelDiscovery = () => videoModelDiscovery?.key === videoModelKey() ? videoModelDiscovery : null;
+const currentVideoModelDiscovery = (values = settings) => videoModelDiscovery?.key === imageModelKey(values.lm) ? videoModelDiscovery : null;
+
+function videoModelHasVision(values) {
+  const { models = [], visionModels = [] } = currentVideoModelDiscovery(values) || {};
+  return visionModels.includes(values.enhanceModel || models[0]);
+}
 
 function videoModelAvailable() {
   const { models = [] } = currentVideoModelDiscovery() || {};
@@ -1917,10 +1922,11 @@ function videoModelAvailable() {
 }
 
 function renderVideoModels() {
-  const { models = [], loading } = currentVideoModelDiscovery() || {};
+  const { models = [], visionModels = [], loading } = currentVideoModelDiscovery() || {};
   $("#video-vision-refresh").disabled = !!loading;
   const select = $("#video-enhance-model");
-  select.replaceChildren(new Option("Automatic", ""), ...models.map((model) => new Option(model, model)));
+  const label = (name, model) => visionModels.includes(model) ? `${name} · VL` : name;
+  select.replaceChildren(new Option(label("Automatic", models[0]), ""), ...models.map((model) => new Option(label(model, model), model)));
   if (settings.enhanceModel && !models.includes(settings.enhanceModel)) {
     const missing = new Option(`${settings.enhanceModel} · unavailable`, settings.enhanceModel);
     missing.disabled = true;
@@ -1931,7 +1937,7 @@ function renderVideoModels() {
 
 async function loadVideoModels() {
   if (panel !== "video" || !bootstrap || !settings[videoEnhanceSetting(settings)] || currentVideoModelDiscovery()?.loading) return;
-  const key = videoModelKey();
+  const key = imageModelKey(settings.lm);
   const discovery = { key, loading: true, connectionOptionsSupported: videoModelDiscovery?.connectionOptionsSupported };
   videoModelDiscovery = discovery;
   renderVideoModels();
@@ -2688,7 +2694,9 @@ function clearQueueFeedback() {
 async function prepareVideo(values) {
   const enhance = values[videoEnhanceSetting(values)] === true;
   if (enhance) values.enhanceSystemPrompt = videoPresets().find((item) => item.id === values.enhancePreset)?.text;
-  Object.assign(values, await videoMedia.prepare(values, enhance));
+  const useVision = enhance && videoModelHasVision(values);
+  if (enhance && !useVision) values.enhanceUseFirstFrame = false;
+  Object.assign(values, await videoMedia.prepare(values, useVision));
 }
 
 async function generate(event) {
@@ -4029,7 +4037,6 @@ const videoDirector = createVideoDirector({
   },
 });
 videoMedia = createVideoMedia({ getSettings: () => panel === "video" ? settings : profileSettings.get("video"), isActive: () => panelActive("video"), onBusyChange: syncButtons, fillSelect, setControl,
-  onReferenceChange: loadVideoModels,
   previewVoice: async (values) => queueJob(await api("/api/generate", values)), onChange: () => {
   if (panel === "video") { syncControls(); saveSettings(); }
 } });

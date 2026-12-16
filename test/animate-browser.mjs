@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createApp } from "../server.mjs";
@@ -10,13 +11,23 @@ const { chromium } = createRequire(import.meta.url)(process.env.STUDIO_PLAYWRIGH
 const fixture = await createImageLibraryFixture();
 const userDirectory = fixture.directory;
 const presetsFile = join(userDirectory, "presets.json");
-const models = ["default-vision", "another-vision"];
-const mock = createMockComfy({ previewPng: makePng(128, 224), videoVisionModels: models });
+const models = ["another-vision", "default-vision"];
+const lmStudio = createServer((request, response) => response.end(JSON.stringify({ models: [
+  ...models.map((key) => ({ type: "llm", key, capabilities: { vision: true } })),
+  { type: "llm", key: "text-only" },
+] })));
+await once(lmStudio.listen(0, "127.0.0.1"), "listening");
+const mock = createMockComfy({ previewPng: makePng(128, 224), bundledVideoEnhance: true });
 mock.server.listen(0, "127.0.0.1"); await once(mock.server, "listening");
 const app = createApp({ comfyUrl: `http://127.0.0.1:${mock.server.address().port}`, presetsFile, imageLibraryDirectory: join(userDirectory, "pasted") });
 app.listen(0, "127.0.0.1"); await once(app, "listening");
 let browser;
 try {
+  const saved = await fetch(`http://127.0.0.1:${app.address().port}/api/workspace/state`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ values: { "workflow-studio.video.settings": { lm: { host: "127.0.0.1", port: lmStudio.address().port } } } }),
+  });
+  assert.ok(saved.ok, await saved.text());
   browser = await chromium.launch({ headless: true, channel: process.env.STUDIO_BROWSER_CHANNEL || "msedge" });
   const page = await browser.newPage({ viewport: { width: 1650, height: 1000 } });
   const errors = []; page.on("pageerror", (error) => errors.push(error.message));
@@ -163,8 +174,15 @@ try {
   const section = page.locator("#video-enhance");
   const model = page.locator("#video-enhance-model");
   await model.locator('option[value="another-vision"]').waitFor({ state: "attached" });
-  assert.deepEqual(await model.locator("option").allTextContents(), ["Automatic", ...models]);
+  assert.deepEqual(await model.locator("option").allTextContents(), [...["Automatic", ...models].map((name) => name + " · VL"), "text-only"]);
+  const sendImage = page.getByRole("switch", { name: "Send input image to LM Studio" });
+  await sendImage.waitFor();
+  await model.selectOption("text-only");
+  assert.equal(await sendImage.isVisible(), false);
+  assert.equal(await prompt.getAttribute("required"), "");
   await model.selectOption(models[1]);
+  assert.equal(await sendImage.isChecked(), true);
+  assert.equal(await prompt.getAttribute("required"), null);
   const videoTemperature = page.locator('#video-enhance-temperature-field input[type="number"]');
   await videoTemperature.fill("0.42");
   await videoTemperature.fill("-1");
@@ -181,20 +199,16 @@ try {
   assert.equal(await model.inputValue(), models[1]);
   assert.equal(await videoTemperature.inputValue(), "0.42");
   await capture("enhance-video-1440.png");
-  await page.route((url) => url.pathname === "/api/video/vision-models" && url.searchParams.get("textOnly") === "true",
-    (route) => route.fulfill({ json: { models: [...models, "text-only"], temperatureSupported: true } }));
   await chooseVideoMode("t2va");
   assert.equal(await section.isVisible(), true);
   assert.equal(await enhance.isChecked(), false);
   await enhance.check();
-  await model.selectOption("text-only");
+  await page.locator("#video-enhance-reference-pick").waitFor();
   await page.locator("#video-enhance-reference-file").setInputFiles({ name: "pose.png", mimeType: "image/png", buffer: makePng(128, 224) });
-  await model.locator('option[value="text-only"]:disabled').waitFor({ state: "attached" });
-  assert.equal(await page.locator("#generate").isDisabled(), true);
-  await page.locator("#video-enhance-reference-remove").click();
-  await model.locator('option[value="text-only"]:enabled').waitFor({ state: "attached" });
+  await page.locator("#video-enhance-reference-thumbnail").waitFor();
+  await model.selectOption("text-only");
+  assert.equal(await page.locator("#video-enhance-reference-pick").isVisible(), false);
   assert.equal(await model.inputValue(), "text-only");
-  await model.selectOption(models[1]);
   assert.equal(await page.locator("#video-enhance-preset").inputValue(), "custom:motion");
   assert.equal(await prompt.getAttribute("required"), "");
   const beforeText = mock.uploads.size;
@@ -202,6 +216,7 @@ try {
   const textGraph = mock.jobs.get(textJob).graph;
   assert.equal(mock.uploads.size, beforeText);
   assert.equal(textGraph.h3_enhance.inputs.image, undefined);
+  assert.equal(textGraph.h3_enhance.inputs.reference_image, undefined);
   assert.equal(textGraph.h3_enhance.inputs.prompt, "Edit the transferred direction.");
   assert.equal(textGraph.h3_enhance.inputs.system_prompt, "Describe only motion in the frame.");
   assert.equal(textGraph.h3_enhance.inputs.temperature, 0.42);
@@ -209,6 +224,8 @@ try {
   const textRow = page.locator(`#queue-${textJob}`);
   await textRow.locator(".queue-cancel").click();
   await textRow.waitFor({ state: "detached" });
+  await model.selectOption(models[1]);
+  await page.locator("#video-enhance-reference-remove").click();
   await chooseVideoMode("i2va");
   assert.equal(await enhance.isChecked(), true);
   await prompt.fill("");
@@ -256,5 +273,6 @@ try {
   await once(app.close(), "close");
   for (const socket of mock.sockets) socket.destroy();
   mock.server.close(); mock.server.closeAllConnections();
+  lmStudio.close(); lmStudio.closeAllConnections();
   await fixture.cleanup();
 }

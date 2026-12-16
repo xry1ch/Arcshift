@@ -448,9 +448,8 @@ test("Video Enhance prefers the bundled node and passes settings for a configure
   const port = lmStudio.address().port;
   try {
     const models = await (await fetch(`${origin}/api/video/vision-models?host=127.0.0.1&port=${port}`)).json();
-    assert.deepEqual(models, { models: ["other-endpoint-vision"], temperatureSupported: true, connectionOptionsSupported: true });
-    const text = await (await fetch(`${origin}/api/video/vision-models?port=${port}&textOnly=true`)).json();
-    assert.deepEqual(text.models, ["other-endpoint-vision", "text-only"]);
+    assert.deepEqual(models, { models: ["other-endpoint-vision", "text-only"], visionModels: ["other-endpoint-vision"],
+      temperatureSupported: true, connectionOptionsSupported: true });
     const invalid = await (await fetch(`${origin}/api/video/vision-models?host=example.com&port=${port}`)).json();
     assert.match(invalid.modelError, /LM Studio host/);
     const settings = { ...values({ mode: "t2va", enhanceTextEnabled: true }), panel: "video",
@@ -477,9 +476,28 @@ test("Video Enhance prefers the bundled node and passes settings for a configure
     const reference = await fetch(origin + "/api/post-upload?kind=image&panel=video&purpose=enhance", {
       method: "POST", headers: { "Content-Type": "image/png" }, body: imageBytes,
     }).then((response) => response.json());
-    const invalidModel = await generate({ enhanceModel: "text-only", enhanceReference: reference.name });
-    assert.equal(invalidModel.status, 400);
-    assert.match((await invalidModel.json()).error, /Enhance model/);
+    const graphFor = async (overrides) => {
+      const result = await generate({ enhanceModel: "text-only", ...overrides });
+      assert.equal(result.status, 200, await result.clone().text());
+      return mock.jobs.get((await result.json()).id).graph;
+    };
+    const text = await graphFor({ enhanceReference: reference.name });
+    assert.equal(text.h3_enhance_reference, undefined);
+    assert.equal(text.h3_enhance.inputs.reference_image, undefined);
+    const imageSettings = { mode: "i2va", enhanceEnabled: true, source: reference.name, sourceType: "temp", enhanceUseFirstFrame: true };
+    const image = await graphFor(imageSettings);
+    assert.deepEqual(image.h3_conditioning.inputs.first_frame, ["h3_first_frame", 0]);
+    assert.equal(image.h3_enhance.inputs.image, undefined);
+    assert.equal((await generate({ ...imageSettings, enhanceModel: "text-only", prompt: "" })).status, 400);
+    const vision = await graphFor({ ...imageSettings, enhanceModel: "other-endpoint-vision", prompt: "" });
+    assert.deepEqual(vision.h3_enhance.inputs.image, ["h3_first_frame", 0]);
+    const uploaded = await fetch(origin + "/api/post-upload?kind=image&panel=video&purpose=reference", {
+      method: "POST", headers: { "Content-Type": "image/png" }, body: imageBytes,
+    }).then((response) => response.json());
+    const ref = await graphFor({ mode: "ref2va", enhanceRefEnabled: true, references: [{ kind: "image", name: uploaded.name }] });
+    assert.equal(ref.h3_enhance.inputs.model, "text-only");
+    assert.equal(ref.h3_enhance.inputs.image, undefined);
+    assert.deepEqual(ref.h3_conditioning.inputs["ref_images.ref_image_0"], ["h3_ref_image_0", 0]);
   } finally {
     for (const socket of mock.sockets) socket.destroy();
     await Promise.all([app, mock.server, lmStudio].map((server) => {
@@ -499,7 +517,7 @@ test("Framefield Enhance sends optional visual context without changing either v
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings),
   });
   try {
-    assert.deepEqual(await (await fetch(origin + "/api/video/vision-models")).json(), { models, temperatureSupported: true });
+    assert.deepEqual(await (await fetch(origin + "/api/video/vision-models")).json(), { models, visionModels: models, temperatureSupported: true });
     const upload = (bytes) => fetch(origin + "/api/post-upload?kind=image&panel=video", { method: "POST", headers: { "Content-Type": "image/png" }, body: bytes }).then((response) => response.json());
     const uploaded = await upload(imageBytes);
     assert.equal(uploaded.type, "temp");
@@ -535,7 +553,7 @@ test("Framefield Enhance sends optional visual context without changing either v
     assert.ok(!mock.calls.slice(beforeText).some((call) => call.path === "/view" || call.path === "/upload/image"));
     assert.equal((await generate({ ...settings, enhanceTemperature: -1 })).status, 400);
     const withoutTemperature = buildVideoPrompt(values({ mode: "t2va", enhanceTextEnabled: true, enhanceModel: models[0] }), {
-      ...CATALOG, videoVisionModels: models, nodes: [...CATALOG.nodes, VIDEO_ENHANCE_NODE],
+      ...CATALOG, videoEnhanceModels: models, nodes: [...CATALOG.nodes, VIDEO_ENHANCE_NODE],
     }).prompt;
     assert.equal(withoutTemperature.h3_enhance.inputs.temperature, undefined);
 
@@ -566,7 +584,7 @@ test("Framefield Enhance sends optional visual context without changing either v
     assert.equal((await generate({ ...textSettings, prompt, enhanceReference: reference.name })).status, 400);
     models.length = 0;
     const missing = await generate(settings);
-    assert.equal(missing.status, 400); assert.match((await missing.json()).error, /vision model/);
+    assert.equal(missing.status, 400); assert.match((await missing.json()).error, /language model/);
     const before = mock.calls.length;
     for (const overrides of [{ enhanceEnabled: false }, { mode: "t2va" }]) {
       const manual = await generate({ ...settings, ...overrides, prompt: "Manual motion.", enhanceReference: "../unused.png" });

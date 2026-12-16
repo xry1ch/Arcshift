@@ -302,7 +302,7 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
     }
   }
   if (enhance) {
-    const model = choice(settings.enhanceModel, catalog.videoVisionModels || [], "Enhance model");
+    const model = choice(settings.enhanceModel, catalog.videoEnhanceModels || [], "Enhance model");
     const system_prompt = text(settings.enhanceSystemPrompt ?? VIDEO_ENHANCE_INSTRUCTIONS[mode], "Enhance system prompt");
     if (!system_prompt.trim()) throw new InputError("Select an Enhance system prompt.");
     const inputs = { model, prompt, system_prompt };
