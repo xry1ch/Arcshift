@@ -256,7 +256,7 @@ try {
   await openInspector("input");
   const referencePicker = page.getByRole("button", { name: "Choose Enhance reference image" });
   const referenceThumbnail = page.locator("#video-enhance-reference-thumbnail");
-  const useInputImage = page.getByRole("checkbox", { name: "Send input image to LM Studio" });
+  const useInputImage = page.getByRole("switch", { name: "Send input image to LM Studio" });
   const firstFrameName = await page.locator("#video-source-name").textContent();
   await openInspector("enhance");
   assert.equal(await useInputImage.isVisible(), false);

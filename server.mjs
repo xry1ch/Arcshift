@@ -490,19 +490,19 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     return data;
   }
 
-  async function lmModels(connection, vision = false) {
+  async function lmModels(connection) {
     const host = choice(connection.host, ["localhost", "127.0.0.1", "[::1]"], "LM Studio host");
     const port = number(connection.port, "LM Studio port", 1, 65535, true);
-    const disconnected = `Start the LM Studio Local Server to list your installed ${vision ? "vision" : "language"} models.`;
+    const disconnected = "Start the LM Studio Local Server to list your installed language models.";
     let response, data;
     try {
       response = await fetch(`http://${host}:${port}/api/v1/models`, { signal: AbortSignal.timeout(5_000), redirect: "error" });
       data = await response.json();
     } catch { throw new InputError(disconnected, 502); }
     if (!response.ok || !Array.isArray(data?.models)) throw new InputError(disconnected, 502);
-    const models = data.models.filter((model) => model?.type === "llm" && typeof model.key === "string" && model.key.trim()
-      && (!vision || model.capabilities?.vision === true));
-    return [...new Set(models.map(({ key }) => key))].sort((a, b) => a.localeCompare(b));
+    const llms = data.models.filter((model) => model?.type === "llm" && typeof model.key === "string" && model.key.trim());
+    const keys = (items) => [...new Set(items.map(({ key }) => key))].sort((a, b) => a.localeCompare(b));
+    return { models: keys(llms), visionModels: keys(llms.filter((model) => model.capabilities?.vision === true)) };
   }
 
   async function characterVisionOptions(connection) {
@@ -511,15 +511,15 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     if (!inputs.model || inputs.image?.[0] !== "IMAGE" || !inputs.ip || !inputs.port) {
       throw new InputError("Restart ComfyUI with Start Arcshift.bat to load Arcshift's image description node.", 502);
     }
-    const models = await lmModels({ ...CHARACTER_DEFAULTS.lm, ...connection }, true);
+    const { visionModels: models } = await lmModels({ ...CHARACTER_DEFAULTS.lm, ...connection });
     return { models, optionNames: Object.keys(inputs), temperatureSupported: inputs.temperature?.[0] === "FLOAT" };
   }
 
-  async function videoEnhanceOptions({ connection, withoutFirstFrame = false, withReference = false, textOnly = false, discover = false } = {}) {
+  async function videoEnhanceOptions({ connection, discover = false } = {}) {
     const node = VIDEO_ENHANCE_NODE;
     const info = (await comfy(`/object_info/${node}`))[node];
     const input = info?.input;
-    if (!input || (withoutFirstFrame && !input.optional?.image) || (withReference && !input.optional?.reference_image)) {
+    if (!input) {
       throw new InputError("Restart ComfyUI using Start Arcshift.bat to load Arcshift's Video Enhance node.", 502);
     }
     const temperatureSupported = (input.required?.temperature ?? input.optional?.temperature)?.[0] === "FLOAT";
@@ -527,17 +527,17 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       .every((option) => input.optional?.[option] || input.required?.[option]);
     const defaults = [input.required?.model?.[1]?.default, ...nodeOptions(info, "model")]
       .filter((model) => typeof model === "string" && model.trim());
-    if (!connectionOptionsSupported) {
-      return { node, temperatureSupported, models: defaults };
-    }
-    const options = { node, temperatureSupported, connectionOptionsSupported };
+    const options = { node, temperatureSupported, optional: input.optional };
+    // Older nodes expose a fixed list of vision models instead of a configurable LM Studio connection.
+    if (!connectionOptionsSupported) return { ...options, models: defaults, visionModels: defaults };
     try {
-      const models = await lmModels({ ...VIDEO_DEFAULTS.lm, ...connection }, !textOnly);
-      return { ...options, models: [...new Set([...defaults.filter((name) => models.includes(name)), ...models])] };
+      const { models, visionModels } = await lmModels({ ...VIDEO_DEFAULTS.lm, ...connection });
+      return { ...options, connectionOptionsSupported, visionModels,
+        models: [...new Set([...defaults.filter((name) => models.includes(name)), ...visionModels, ...models])] };
     }
     catch (error) {
       if (!discover) throw error;
-      return { ...options, models: [], modelError: error.message };
+      return { ...options, connectionOptionsSupported, models: [], visionModels: [], modelError: error.message };
     }
   }
 
@@ -962,18 +962,21 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       }
       let enhanceReference;
       if ((settings.mode === "ref2va" ? settings.enhanceRefEnabled : settings.mode === "t2va" ? settings.enhanceTextEnabled : settings.enhanceEnabled) === true) {
-        const t2va = settings.mode === "t2va";
-        const withReference = t2va && settings.enhanceReference != null;
-        const textOnly = t2va && !withReference;
-        const { node, models, temperatureSupported, connectionOptionsSupported } = await videoEnhanceOptions({
-          connection: settings.lm, withoutFirstFrame: settings.mode !== "i2va" || settings.enhanceUseFirstFrame === false, withReference, textOnly,
-        });
-        if (!models.length) throw new InputError(`Start the LM Studio Local Server and make a ${textOnly ? "language" : "vision"} model available.`);
-        currentCatalog.videoVisionModels = models;
+        const { node, models, visionModels, optional, temperatureSupported, connectionOptionsSupported } =
+          await videoEnhanceOptions({ connection: settings.lm });
+        if (!models.length) throw new InputError("Start the LM Studio Local Server and make a language model available.");
+        if (settings.enhanceModel === "" || settings.enhanceModel === undefined) settings.enhanceModel = models[0];
+        const vision = visionModels.includes(settings.enhanceModel);
+        if (!vision) settings.enhanceUseFirstFrame = false;
+        const withReference = vision && settings.mode === "t2va" && settings.enhanceReference != null;
+        if (((settings.mode !== "i2va" || settings.enhanceUseFirstFrame === false) && !optional?.image)
+          || (withReference && !optional?.reference_image)) {
+          throw new InputError("Restart ComfyUI using Start Arcshift.bat to load Arcshift's Video Enhance node.", 502);
+        }
+        currentCatalog.videoEnhanceModels = models;
         currentCatalog.videoEnhanceTemperature = temperatureSupported;
         currentCatalog.videoEnhanceConnection = connectionOptionsSupported;
         currentCatalog.nodes.push(node);
-        if (settings.enhanceModel === "" || settings.enhanceModel === undefined) settings.enhanceModel = models[0];
         if (withReference) {
           const name = settings.enhanceReference;
           if (inputAssetReference(name)?.subfolder !== "") throw new InputError("Attach an Enhance reference image.");
@@ -1383,7 +1386,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         json({ defaults, presets: enhancePresets, finishFields: FINISH_FIELDS, finishPresets: ["video", "pruna", "character-swap"].includes(panel) ? [] : FINISH_PRESETS, characterSections: CHARACTER_SECTIONS, postFields: { colors: COLOR_FIELDS, low: LOW_FIELDS, looks: LOW_PRESETS }, autoApproveImages: true, catalog: currentCatalog, connectionError, comfyUrl: upstream.origin, nodeDependencies, nodeInstallAvailable, nodeRestartAvailable, ...modelStatus });
       } else if (request.method === "GET" && url.pathname === "/api/enhance/models") {
         const { host, port } = DEFAULTS.lm;
-        json({ models: await lmModels({ host: url.searchParams.get("host") ?? host, port: Number(url.searchParams.get("port") ?? port) }) });
+        const { models } = await lmModels({ host: url.searchParams.get("host") ?? host, port: Number(url.searchParams.get("port") ?? port) });
+        json({ models });
       } else if (request.method === "GET" && url.pathname === "/api/character/vision-models") {
         const { host, port } = CHARACTER_DEFAULTS.lm;
         const connection = { host: url.searchParams.get("host") ?? host, port: Number(url.searchParams.get("port") ?? port) };
@@ -1397,7 +1401,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       } else if (request.method === "GET" && url.pathname === "/api/video/vision-models") {
         const { host, port } = VIDEO_DEFAULTS.lm;
         const connection = { host: url.searchParams.get("host") ?? host, port: Number(url.searchParams.get("port") ?? port) };
-        const { node, ...options } = await videoEnhanceOptions({ connection, discover: true, textOnly: url.searchParams.get("textOnly") === "true" });
+        const { node, optional, ...options } = await videoEnhanceOptions({ connection, discover: true });
         json(options);
       } else if (request.method === "POST" && url.pathname === "/api/video/import") {
         const { source, end, frames, settings } = await body(request);

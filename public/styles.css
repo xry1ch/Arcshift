@@ -1434,6 +1434,14 @@ h3 { font-size: 12px; font-weight: 500; margin: 0; }
 .enhance-model-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .enhance-model-label + select { margin-top: -4px; }
 .enhance-model-label .text-button { min-height: 28px; }
+#video-enhance-first-frame {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised);
+  color: var(--text); font-weight: 600; cursor: pointer;
+}
+#video-enhance-first-frame:hover { background: var(--hover); }
+#video-enhance-first-frame:has(:checked) .heading-icon { color: var(--brand-coral); }
+#video-enhance-frame-hint { display: block; margin-top: 4px; font-weight: 400; }
 .enhance-preset-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .enhance-preset-actions button { min-height: 36px; }
 .enhance-body .subdetails { padding: 8px 0; }
