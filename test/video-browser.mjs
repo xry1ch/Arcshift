@@ -48,6 +48,8 @@ try {
   assert.equal(await page.locator("#generate").isDisabled(), true);
   await openInspector("input");
   const continueLast = page.getByRole("button", { name: "Continue last approved video" });
+  assert.equal(await continueLast.isVisible(), false);
+  await page.check('[name=video-view][value=director]');
   assert.equal(await continueLast.isVisible(), true);
   assert.equal(await continueLast.isDisabled(), true);
   assert.equal(await page.locator("#continue-last-video-hint").isVisible(), true);
@@ -94,7 +96,9 @@ try {
   assert.equal(await refmod.inputValue(), savedRefmod);
   assert.equal(await refmodEnabled.isChecked(), false, "Creating a RefMod keeps the switch off");
   assert.equal(await refmodStrength.isVisible(), false);
-  assert.equal(await page.locator("#refmod-delete").isVisible(), true);
+  assert.equal(await refmod.isVisible(), false);
+  assert.equal(await createRefmod.isVisible(), true);
+  assert.equal(await page.locator("#refmod-delete").isVisible(), false);
   const readSettings = async () => {
     const response = await page.request.get(origin + "/api/workspace/state");
     assert.equal(response.status(), 200, await response.text());
@@ -123,8 +127,8 @@ try {
   const prompt = "A paper boat drifts across a pond. Leaves rustle and birds sing.";
   await page.locator("#prompt").fill(prompt);
   await openInspector("refmod");
-  await refmod.selectOption(savedRefmod);
   await refmodEnabled.check();
+  await refmod.selectOption(savedRefmod);
   assert.equal(await refmodStrength.inputValue(), "1");
   const textJob = await submit(); assert.equal(mock.jobs.get(textJob).graph.source, undefined);
   assert.equal(mock.jobs.get(textJob).graph.h3_refmod.inputs.mod_1, savedRefmod);
@@ -150,10 +154,17 @@ try {
   await page.locator('#video-scale-mode input[value="dimensions"]').check();
   assert.equal(await page.locator("#video-megapixels").isVisible(), false); assert.equal(await page.locator("#video-megapixels").isDisabled(), true);
   assert.equal(await page.locator("#video-resolution-preset").inputValue(), "1344,768");
-  await page.locator("#video-resolution-preset").selectOption("704,1280");
+  const chooseSize = async (direction, size) => {
+    await page.click("#video-resolution-preset-open");
+    await page.check(`#size-direction [value="${direction}"]`);
+    await page.click(`#size-choices [data-value="${size}"]`);
+  };
+  await chooseSize("Portrait", "704,1280");
   assert.equal(await page.locator("#video-width").inputValue(), "704"); assert.equal(await page.locator("#video-height").inputValue(), "1280");
   assert.match(await page.locator("#video-dimensions").textContent(), /704 × 1280/);
-  await page.locator("#video-resolution-preset").selectOption("1024,1024");
+  await page.click("#video-swap-size");
+  assert.equal(await page.locator("#video-resolution-preset").inputValue(), "1280,704");
+  await chooseSize("Square", "1024,1024");
   await waitFor(async () => (await readSettings())?.width === 1024);
   await page.reload(); await page.locator("#startup-cover").waitFor({ state: "hidden" });
   await openInspector("refmod");
@@ -164,7 +175,7 @@ try {
   await openInspector("settings");
   assert.equal(await page.locator("#video-resolution-preset").inputValue(), "1024,1024");
   assert.equal(await page.locator("#video-width").inputValue(), "1024"); assert.equal(await page.locator("#video-height").inputValue(), "1024");
-  await page.locator("#video-resolution-preset").selectOption("1280,704");
+  await chooseSize("Landscape", "1280,704");
   await page.locator("#video-width").fill("640"); await page.locator("#video-height").fill("960");
   assert.equal(await page.locator("#video-resolution-preset").inputValue(), "");
   await page.locator("#video-duration").focus(); await page.keyboard.press("Home");
@@ -209,6 +220,10 @@ try {
   assert.equal(await page.locator("#video-duration").inputValue(), "3");
   await page.locator("#accept").click(); await waitFor(() => mock.jobs.get(imageJob).status === "saved");
   await page.locator("#continue-video").waitFor({ state: "visible" });
+  await page.locator(`#queue-history-list [data-id="${imageJob}"] video`).waitFor({ state: "attached" });
+  await page.check('[name=video-view][value=standard]');
+  assert.equal(await page.locator("#continue-video").isVisible(), false);
+  await page.check('[name=video-view][value=director]');
   await page.locator("#video-remove").click();
   assert.equal(await page.locator("#video-thumbnail").isVisible(), false);
   assert.equal(await page.locator("#generate").isDisabled(), true);
@@ -302,7 +317,13 @@ try {
   await page.locator("#video-enhance-enabled").check();
   await openInspector("settings");
   await page.locator('#video-scale-mode input[value="mp"]').check(); assert.equal(await page.locator("#video-width").isDisabled(), true);
-  assert.equal(await page.locator("#video-resolution-preset").isVisible(), false);
+  assert.equal(await page.locator("#video-resolution-preset-open").isVisible(), false);
+  const activeJobs = await page.locator("#queue-list .queue-select").count();
+  assert.ok(activeJobs > 0);
+  await page.click("#clear-queue");
+  await page.locator("#queue-history").waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#queue-list .queue-select").count(), activeJobs);
+  assert.deepEqual(await (await page.request.get(origin + "/api/saved-images")).json(), []);
   for (const width of [1920, 1440, 1250, 1249, 1100, 1000, 851, 850, 650, 390, 300]) {
     await page.setViewportSize({ width, height: 900 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `No overflow at ${width}px`);
   }

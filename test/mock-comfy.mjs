@@ -61,7 +61,10 @@ export async function createImageLibraryFixture() {
   return { directory, cleanup, options: { imageLibraryDirectory, libraryThumbnail: async () => thumbnail } };
 }
 
-export function createMockComfy({ pruna, previewPng, videoVisionModels = CATALOG.visionModels, videoEnhanceTemperature = true, bundledVideoEnhance = false, systemArgs } = {}) {
+export const MOTION_LORAS = ["Cinematic_Long_Exposure_tracking_shots_v3", "Soft light", "Water motion", "Paper texture", "Wide lens"]
+  .map((name) => "H3/Motion/" + name + ".safetensors");
+
+export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisionModels = CATALOG.visionModels, videoEnhanceTemperature = true, bundledVideoEnhance = false, systemArgs } = {}) {
   const jobs = new Map();
   const sockets = new Set();
   const calls = [];
@@ -75,7 +78,7 @@ export function createMockComfy({ pruna, previewPng, videoVisionModels = CATALOG
     if (missingNodes.has(name)) return {};
     const required = {
       UNETLoader: { unet_name: [[...CATALOG.models, ...(pruna?.models || [])]] }, CLIPLoader: { clip_name: [[...CATALOG.textEncoders, ...(pruna?.textEncoders || [])]] },
-      VAELoader: { vae_name: [[...CATALOG.vaes, ...(pruna?.vaes || [])]] }, LoraLoader: { lora_name: [CATALOG.loras] },
+      VAELoader: { vae_name: [[...CATALOG.vaes, ...(pruna?.vaes || [])]] }, LoraLoader: { lora_name: [[...CATALOG.loras, ...extraLoras]] },
       LoraLoaderModelOnly: { lora_name: [[...CATALOG.loras, ...(pruna?.loras || [])]] },
       KSampler: { sampler_name: [CATALOG.samplers], scheduler: [CATALOG.schedulers] },
       KSamplerSelect: { sampler_name: [CATALOG.samplers] }, BasicScheduler: { scheduler: [CATALOG.schedulers] },

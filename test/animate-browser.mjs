@@ -73,12 +73,21 @@ try {
   for (const panel of ["Image Generation", "Image 2 Image"]) {
     await switchTo(panel);
     await openInspector("settings");
-    await preset.selectOption("768,1344"); await assertSize(768, 1344);
+    await page.click("#resolution-preset-open");
+    await page.check('#size-direction [value="Portrait"]');
+    if (panel === "Image Generation") await capture("size-picker.png");
+    await page.click('#size-choices [data-value="768,1344"]'); await assertSize(768, 1344);
     await page.locator("#swap-size").click(); await assertSize(1344, 768);
     await page.locator("#swap-size").click(); await assertSize(768, 1344);
   }
   await switchTo("Image Generation");
   await page.reload(); await ready("Image Generation"); await assertSize(768, 1344);
+  await prompt.fill("A dancer\n- Pose: Standing");
+  await page.check('#prompt-mode [value="fields"]');
+  assert.equal(await page.getByLabel("Subject", { exact: true }).inputValue(), "A dancer");
+  await page.getByRole("textbox", { name: "Pose", exact: true }).fill("Leaping");
+  await page.check('#prompt-mode [value="text"]');
+  assert.equal(await prompt.inputValue(), "- Subject: A dancer\n- Pose: Leaping");
 
   await page.route((url) => url.pathname === "/api/enhance/models",
     (route) => route.fulfill({ json: { models: ["text-fixture", "other-text"] } }));
@@ -172,10 +181,20 @@ try {
   assert.equal(await model.inputValue(), models[1]);
   assert.equal(await videoTemperature.inputValue(), "0.42");
   await capture("enhance-video-1440.png");
+  await page.route((url) => url.pathname === "/api/video/vision-models" && url.searchParams.get("textOnly") === "true",
+    (route) => route.fulfill({ json: { models: [...models, "text-only"], temperatureSupported: true } }));
   await chooseVideoMode("t2va");
   assert.equal(await section.isVisible(), true);
   assert.equal(await enhance.isChecked(), false);
   await enhance.check();
+  await model.selectOption("text-only");
+  await page.locator("#video-enhance-reference-file").setInputFiles({ name: "pose.png", mimeType: "image/png", buffer: makePng(128, 224) });
+  await model.locator('option[value="text-only"]:disabled').waitFor({ state: "attached" });
+  assert.equal(await page.locator("#generate").isDisabled(), true);
+  await page.locator("#video-enhance-reference-remove").click();
+  await model.locator('option[value="text-only"]:enabled').waitFor({ state: "attached" });
+  assert.equal(await model.inputValue(), "text-only");
+  await model.selectOption(models[1]);
   assert.equal(await page.locator("#video-enhance-preset").inputValue(), "custom:motion");
   assert.equal(await prompt.getAttribute("required"), "");
   const beforeText = mock.uploads.size;
@@ -211,6 +230,23 @@ try {
   await page.locator("#video-enhance-temperature-note").waitFor();
   assert.equal(await videoTemperature.isVisible(), false);
   assert.equal(await videoTemperature.isDisabled(), true);
+  const png = makePng(16, 16);
+  const parameters = Buffer.from("parameters\0A sailboat at sunset\nSteps: 14, Seed: 123, Size: 1280x720");
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(parameters.length);
+  header.write("tEXt", 4);
+  const tagged = Buffer.concat([png.subarray(0, -12), header, parameters, Buffer.alloc(4), png.subarray(-12)]);
+  await page.locator("#preview-canvas").evaluate((preview, data) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([Uint8Array.fromBase64(data)], "settings.png", { type: "image/png" }));
+    preview.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer }));
+  }, tagged.toString("base64"));
+  await page.locator("#metadata-notice").filter({ hasText: "Settings loaded" }).waitFor();
+  await ready("Image Generation");
+  assert.equal(await prompt.inputValue(), "A sailboat at sunset");
+  assert.equal(await page.inputValue("#seed"), "123");
+  assert.equal(await page.inputValue("#steps"), "14");
+  await assertSize(1280, 720);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.deepEqual(errors, []);

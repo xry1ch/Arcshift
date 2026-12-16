@@ -436,6 +436,7 @@ test("Video Enhance prefers the bundled node and passes settings for a configure
     response.end(JSON.stringify({ models: [
       { key: "other-endpoint-vision", type: "llm", capabilities: { vision: true } },
       { key: "text-only", type: "llm", capabilities: { vision: false } },
+      { key: "embedding", type: "embedding" },
     ] }));
   });
   const mock = createMockComfy({ bundledVideoEnhance: true });
@@ -448,14 +449,17 @@ test("Video Enhance prefers the bundled node and passes settings for a configure
   try {
     const models = await (await fetch(`${origin}/api/video/vision-models?host=127.0.0.1&port=${port}`)).json();
     assert.deepEqual(models, { models: ["other-endpoint-vision"], temperatureSupported: true, connectionOptionsSupported: true });
+    const text = await (await fetch(`${origin}/api/video/vision-models?port=${port}&textOnly=true`)).json();
+    assert.deepEqual(text.models, ["other-endpoint-vision", "text-only"]);
     const invalid = await (await fetch(`${origin}/api/video/vision-models?host=example.com&port=${port}`)).json();
     assert.match(invalid.modelError, /LM Studio host/);
     const settings = { ...values({ mode: "t2va", enhanceTextEnabled: true }), panel: "video",
       lm: { host: "127.0.0.1", port, maxTokens: 200, draftModel: "draft", seed: 56,
         randomSeed: false, reasoningTag: "analysis", unloadLlm: false, unloadComfyModels: false } };
-    const response = await fetch(origin + "/api/generate", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings),
+    const generate = (overrides) => fetch(origin + "/api/generate", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...settings, ...overrides }),
     });
+    const response = await generate();
     assert.equal(response.status, 200, await response.clone().text());
     const job = await response.json();
     assert.equal(job.lmSeed, 56);
@@ -467,6 +471,15 @@ test("Video Enhance prefers the bundled node and passes settings for a configure
       temperature: VIDEO_DEFAULTS.enhanceTemperature, ip: "127.0.0.1", port, max_tokens: 200,
       draft_model: "draft", seed: 56, reasoning_tag: "analysis", unload_llm: false, unload_comfy_models: false,
     });
+    const textJob = await generate({ enhanceModel: "text-only" });
+    assert.equal(textJob.status, 200, await textJob.clone().text());
+    assert.equal(mock.jobs.get((await textJob.json()).id).graph.h3_enhance.inputs.model, "text-only");
+    const reference = await fetch(origin + "/api/post-upload?kind=image&panel=video&purpose=enhance", {
+      method: "POST", headers: { "Content-Type": "image/png" }, body: imageBytes,
+    }).then((response) => response.json());
+    const invalidModel = await generate({ enhanceModel: "text-only", enhanceReference: reference.name });
+    assert.equal(invalidModel.status, 400);
+    assert.match((await invalidModel.json()).error, /Enhance model/);
   } finally {
     for (const socket of mock.sockets) socket.destroy();
     await Promise.all([app, mock.server, lmStudio].map((server) => {

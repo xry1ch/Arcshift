@@ -5,6 +5,10 @@ import { createPostMedia } from "./post-media.js";
 import { createVideoMedia } from "./video-media.js";
 import { setupVideoTemplates } from "./video-templates.js";
 import { createVideoDirector } from "./video-director.js";
+import { setupSequenceBuilder } from "./sequence-builder.js";
+import { setupSizePicker } from "./size-picker.js";
+import { pickLora } from "./lora-picker.js";
+import { readMediaSettings } from "./media-settings.js";
 import { createPrunaMedia } from "./pruna-media.js";
 import { createCharacterMedia } from "./character-media.js";
 import { PHOTO_REMIX_MEGAPIXELS } from "./character-size.js";
@@ -170,7 +174,6 @@ let pollTimer;
 let queueSaveTimer;
 let polling = false;
 let previewUrl = "";
-let replacingLora = null;
 let shuttingDown = false, stopped = false, elapsedTimer;
 
 function read(key, workspaceId) {
@@ -398,6 +401,7 @@ function syncSavedImageSelection() {
 }
 
 function renderSavedImages() {
+  syncClearQueue();
   queueHistory.hidden = simplifyQueue || !savedImages.length;
   const images = queueHistory.hidden ? [] : savedImages;
   const ids = new Set(images.map(({ id }) => id));
@@ -416,7 +420,8 @@ function renderSavedImages() {
     savedImageRows.set(row, serialized);
     const origin = queuedWorkspace(entry);
     const { title: workflow } = jobWorkflow(entry);
-    const title = entry.settings.prompt?.trim().replace(/\s+/g, " ").slice(0, 100) || origin?.name || workflow;
+    const video = entry.image.media_type === "video";
+    const title = entry.settings.prompt?.trim().replace(/\s+/g, " ").slice(0, 100) || (video ? entry.image.filename : origin?.name || workflow);
     row.querySelector(".queue-title").textContent = title;
     const seed = row.querySelector(".queue-history-seed");
     const details = [Number.isSafeInteger(entry.seed) ? "Seed " + entry.seed : "", entry.imageCount > 1 ? entry.imageCount + " images" : ""].filter(Boolean);
@@ -424,18 +429,28 @@ function renderSavedImages() {
     seed.hidden = !details.length;
     const open = row.querySelector(".queue-history-open");
     open.title = title + "\n" + workflow + " · " + entry.image.filename;
-    open.setAttribute("aria-label", "View saved image · " + title);
-    const output = { ...entry.image, url: savedImageUrl(entry.image), media_type: "image" };
+    open.setAttribute("aria-label", (video ? "View saved video · " : "View saved image · ") + title);
+    const output = { ...entry.image, url: savedImageUrl(entry.image), media_type: video ? "video" : "image" };
     open.addEventListener("click", () => selectPreview({ ...entry, fromHistory: true, state: { status: "saved", images: [output] } }));
     const thumb = row.querySelector("img");
-    thumb.src = "/api/saved-image-thumbnail?" + new URLSearchParams({ id: entry.id });
-    thumb.addEventListener("error", () => {
+    if (video) {
+      row.querySelector(".queue-history-thumb use").setAttribute("href", "#heading-video");
+      const clip = document.createElement("video");
+      clip.muted = clip.playsInline = true;
+      clip.preload = "metadata";
+      clip.src = output.url + "#t=0.1";
+      clip.onerror = () => clip.remove();
+      thumb.replaceWith(clip);
+    } else {
+      thumb.src = "/api/saved-image-thumbnail?" + new URLSearchParams({ id: entry.id });
+      thumb.addEventListener("error", () => {
       if (thumb.dataset.fallback) thumb.hidden = true;
       else { thumb.dataset.fallback = "true"; thumb.src = output.url; }
-    });
+      });
+    }
     const reuse = row.querySelector(".queue-history-reuse");
     reuse.setAttribute("aria-label", "Reuse settings · " + title);
-    reuse.disabled = !origin;
+    reuse.disabled = !origin || !Object.keys(entry.settings).length;
     let feedbackTimer;
     reuse.addEventListener("click", async () => {
       if (shuttingDown || stopped || reuse.getAttribute("aria-busy") === "true") return;
@@ -480,18 +495,17 @@ function setSimplifyQueue(enabled, share = true) {
 
 async function reuseSavedSettings(entry, origin) {
   if (shuttingDown || stopped || !origin) return;
-  const current = profileSettings.get(origin.id);
-  const previous = current || read("settings", origin.id) || {};
+  const previous = profileSettings.get(origin.id) || restoreWorkspace(origin, (await api("/api/bootstrap?panel=" + origin.panel)).defaults);
   const captured = entry.settings;
   const restored = { ...previous, ...captured };
   for (const field of ["character", "lm"]) {
     if (captured[field]) restored[field] = { ...previous[field], ...captured[field] };
   }
-  const profile = current ? restoreProfile(current, restored) : restored;
-  if (current) profileSettings.set(origin.id, profile);
+  const profile = restoreProfile(previous, restored);
+  profileSettings.set(origin.id, profile);
   store("settings", profile, origin.id);
   if (workspace === origin) {
-    settings = current ? profile : null;
+    settings = profile;
     await refresh();
   } else {
     history.pushState(history.state, "", origin.hash);
@@ -499,7 +513,29 @@ async function reuseSavedSettings(entry, origin) {
   }
 }
 
+function syncClearQueue() {
+  $("#clear-queue").hidden = !savedImages.length && !jobs.some((item) => queueFailures.has(item.state.status));
+}
+
+$("#clear-queue").addEventListener("click", async ({ currentTarget: button }) => {
+  const ids = savedImages.map(({ id }) => id);
+  const failures = jobs.filter((item) => queueFailures.has(item.state.status));
+  button.disabled = true;
+  try {
+    if (ids.length) {
+      await api("/api/saved-images/clear", { ids });
+      await refreshSavedImages();
+      workspaceEvents.postMessage({ savedImagesChanged: true });
+    }
+    for (const entry of failures) {
+      if (jobs.includes(entry)) dismissQueueJob(entry);
+    }
+  } catch (failure) { error(failure.message, "#result-error"); }
+  finally { button.disabled = false; }
+});
+
 function renderQueue() {
+  syncClearQueue();
   for (const entry of jobs.filter((item) => !visibleQueueJob(item))) {
     jobs.splice(jobs.indexOf(entry), 1);
     document.getElementById(`queue-${entry.id}`)?.remove();
@@ -970,6 +1006,53 @@ function selectInspectorTab(name, animate = true) {
   }
 }
 
+const promptMode = $("#prompt-mode"), promptFields = $("#prompt-fields");
+const promptParts = ["Subject", "Outfit", "Pose", "Setting", "Camera", "Style"].map((name) => {
+  const label = document.createElement("label");
+  const field = document.createElement("textarea");
+  field.rows = 2;
+  field.spellcheck = false;
+  field.setAttribute("form", "generation-form");
+  label.append(name, field);
+  promptFields.append(label);
+  return { name, field };
+});
+
+function renderPromptMode() {
+  promptMode.hidden = workspace.task !== "generation";
+  const fields = !promptMode.hidden && read("promptMode") === "fields";
+  promptMode.querySelector(`input[value="${fields ? "fields" : "text"}"]`).checked = true;
+  syncSelectionIndicator(promptMode);
+  $("#prompt").hidden = fields;
+  promptFields.hidden = !fields;
+  promptToggle.setAttribute("aria-controls", fields ? "prompt-fields" : "prompt");
+  promptParts[0].field.setCustomValidity("");
+  if (!fields) return;
+
+  const values = promptParts.map(() => []);
+  let index = 0;
+  for (const line of settings.prompt.split(/\r?\n/)) {
+    const heading = line.match(/^\s*[-*•]?\s*([a-z]+)\s*:\s*/i);
+    const next = heading ? promptParts.findIndex(({ name }) => name.toLowerCase() === heading[1].toLowerCase()) : -1;
+    if (next >= 0) index = next;
+    values[index].push(next >= 0 ? line.slice(heading[0].length) : line);
+  }
+  promptParts.forEach(({ field }, i) => { field.value = values[i].join("\n").trim(); });
+  promptFields.scrollTop = 0;
+}
+
+promptMode.addEventListener("change", (event) => {
+  store("promptMode", event.target.value);
+  renderPromptMode();
+  syncControls();
+});
+promptFields.addEventListener("input", () => {
+  const prompt = $("#prompt");
+  prompt.value = promptParts.filter(({ field }) => field.value.trim())
+    .map(({ name, field }) => `- ${name}: ${field.value.trim()}`).join("\n");
+  prompt.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
 function setPromptExpanded(expanded) {
   $(".studio-grid").classList.toggle("prompt-expanded", expanded);
   promptToggle.setAttribute("aria-expanded", String(expanded));
@@ -1053,6 +1136,7 @@ function renderRefmods() {
 }
 
 function renderForm() {
+  renderPromptMode();
   const editing = isMaskWorkspace();
   const i2i = panel === "i2i";
   const character = panel === "character";
@@ -1095,8 +1179,8 @@ function renderForm() {
   if (video) {
     videoMedia.render(bootstrap);
     for (const element of $$("#enhance-connection [data-setting]")) setControl(element, get(element.dataset.setting));
-    renderEnhancePresets(); renderVisionModels(); renderLoras(); syncControls();
-    void loadVisionModels();
+    renderEnhancePresets(); renderVideoModels(); renderLoras(); syncControls();
+    void loadVideoModels();
     return;
   }
   if (pruna) {
@@ -1199,11 +1283,14 @@ function syncRefmodControls() {
   const canCreateRefmod = !!bootstrap?.catalog?.refmodVae;
   const available = refmods.includes(settings.refmod);
   const active = settings.refmodEnabled && available;
+  setTabEnabled("refmod", active && settings.refmodStrength > 0, "RefMod");
   const refmodAsPicture = panel === "pruna" && settings.mode === "t2i" && active && settings.refmodStrength > 0;
   $("#pruna-refmod-enabled").checked = settings.refmodEnabled;
   $("#pruna-refmod-enabled").disabled = !settings.refmod && !refmods.length;
-  $("#pruna-refmod").disabled = !refmods.length;
-  $("#refmod-library-fields").hidden = !settings.refmod && !refmods.length;
+  $("#pruna-refmod").disabled = !settings.refmodEnabled || !refmods.length;
+  $("#refmod-library-fields").hidden = !settings.refmodEnabled;
+  $("#refmod-delete").hidden = !settings.refmodEnabled;
+  $(".refmod-surface-body").hidden = !settings.refmodEnabled && !!refmods.length;
   $("#pruna-refmod-strength").hidden = !active;
   for (const control of $$("#pruna-refmod-strength input")) control.disabled = !active;
   if (panel === "pruna") {
@@ -1221,13 +1308,32 @@ function syncRefmodControls() {
     : "Creating RefMods requires ComfyUI-MiniMaxH3Mod and the MiniMax H3 video VAE.";
 }
 
+function setTabEnabled(id, enabled, label) {
+  const tab = $(`#inspector-tab-${id}`);
+  tab.toggleAttribute("data-enabled", enabled);
+  tab.setAttribute("aria-description", `${label} ${enabled ? "on" : "off"}`);
+}
+
 function syncControls() {
   videoTemplates?.sync();
-  const enhanceTab = $("#inspector-tab-enhance");
+  if (panel === "video" || panel === "generation" || panel === "i2i") {
+    const preset = $(panel === "video" ? "#video-resolution-preset" : "#resolution-preset");
+    preset.value = `${settings.width},${settings.height}`;
+    if (preset.selectedIndex < 0) preset.value = "";
+    updateSizePicker(preset);
+    const orientation = settings.width === settings.height ? "Square" : settings.width > settings.height ? "Landscape" : "Portrait";
+    const output = $("#dimension-orientation");
+    output.value = orientation;
+    output.parentElement.dataset.orientation = orientation.toLowerCase();
+    const heading = preset.closest("section").querySelector(".section-heading h2");
+    if (heading.nextElementSibling !== output.parentElement) heading.after(output.parentElement);
+    output.parentElement.hidden = panel === "video" && settings.scaleMode !== "dimensions";
+  }
+  if (!promptFields.hidden) promptParts[0].field.setCustomValidity(settings.prompt.trim() ? "" : "Fill in at least one prompt field.");
   const enhancementEnabled = panel === "video" ? settings[videoEnhanceSetting(settings)] === true
     : isImageEnhanceWorkspace() && settings.lmEnabled === true;
-  enhanceTab.toggleAttribute("data-enabled", enhancementEnabled);
-  enhanceTab.setAttribute("aria-description", enhancementEnabled ? "Prompt enhancement on" : "Prompt enhancement off");
+  setTabEnabled("enhance", enhancementEnabled, "Prompt enhancement");
+  setTabEnabled("mask", isMaskWorkspace() && settings.maskEnabled === true, "Mask");
 
   if (panel === "character-swap") {
     for (const element of $$("[data-setting]")) {
@@ -1246,13 +1352,14 @@ function syncControls() {
   }
   if (panel === "pruna") {
     const editing = settings.mode === "edit";
+    updateSizePicker($('[data-setting="ratio"]'));
     for (const element of $$("[data-pruna-mode]")) element.hidden = element.dataset.prunaMode !== settings.mode;
     for (const element of $$("[data-setting]")) element.disabled = !!element.closest("[data-panel-only]")?.hidden
       || !!element.closest("[data-pruna-mode]")?.hidden
       || (element.dataset.setting === "seed" && settings.randomSeed)
       || (element.dataset.setting === "upsampler" && !settings.upsamplePrompt);
     syncRefmodControls();
-    $("#prompt").required = true;
+    $("#prompt").required = promptFields.hidden;
     $("#prompt").placeholder = editing ? "Describe what to change…" : "Describe the image…";
     $("#prompt-count").textContent = `${settings.prompt.length} characters`;
     const missing = prunaMissing(), notice = $("#pruna-model-notice");
@@ -1284,9 +1391,11 @@ function syncControls() {
     for (const control of $$('[data-setting="enhanceTemperature"]')) control.disabled = !enhance || !temperatureSupported;
     syncEnhancePresetActions();
     $("#prompt").required = !i2va || !enhance || !settings.enhanceUseFirstFrame;
-    const message = loading ? "Loading vision models…" : modelError || (!models.length
-      ? "Start the LM Studio Local Server and make a vision model available."
-      : !visionModelAvailable() ? "Select an available vision model." : "");
+    const modelType = videoEnhanceTextOnly() ? "language" : "vision";
+    $('label[for="video-enhance-model"]').textContent = videoEnhanceTextOnly() ? "Model" : "Vision model";
+    const message = loading ? `Loading ${modelType} models…` : modelError || (!models.length
+      ? `Start the LM Studio Local Server and make a ${modelType} model available.`
+      : !videoModelAvailable() ? `Select an available ${modelType} model.` : "");
     $("#video-vision-status").textContent = message;
     $("#video-vision-status").hidden = !message;
     $("#prompt-count").textContent = `${settings.prompt.length} characters`;
@@ -1310,7 +1419,7 @@ function syncControls() {
   const describeImage = isCharacter && settings.describeImage;
   const characterTextOnly = isCharacter && !characterUsesImage(settings);
   $("#character-body").hidden = !characterEnabled;
-  $("#prompt").required = !characterEnabled && !isCharacter;
+  $("#prompt").required = promptFields.hidden && !characterEnabled && !isCharacter;
   if (isCharacter) {
     $("#prompt").placeholder = "Describe what you’d like to change (optional)…";
     $("#character-use-image-options").hidden = !describeImage;
@@ -1336,15 +1445,6 @@ function syncControls() {
       || (path === "finish.seed" && settings.finish.randomSeed);
   }
   $("#prompt-count").textContent = `${settings.prompt.length} characters`;
-  if (["generation", "i2i"].includes(panel)) {
-    const preset = `${settings.width},${settings.height}`;
-    const resolutions = $("#resolution-preset");
-    resolutions.value = [...resolutions.options].some((option) => option.value === preset) ? preset : "";
-    const orientation = settings.width === settings.height ? "Square" : settings.width > settings.height ? "Landscape" : "Portrait";
-    const output = $("#dimension-orientation");
-    output.value = orientation;
-    output.parentElement.dataset.orientation = orientation.toLowerCase();
-  }
   syncButtons();
   if (panel === "i2i") i2iMedia?.refresh();
 }
@@ -1389,7 +1489,7 @@ function syncButtons() {
     || (panel === "character-swap" && (!bootstrap?.catalog?.characterSwapModels || !swapMedia?.hasSource()
       || (settings?.upsamplePrompt && bootstrap.catalog.characterSwapUpsamplerError)
       || swapMedia.isBusy() || swapReferences.isBusy() || !swapProfiles.ready()))
-    || (panel === "video" && (!videoMedia?.hasSource() || videoMedia?.isBusy() || (settings[videoEnhanceSetting(settings)] && !visionModelAvailable())))
+    || (panel === "video" && (!videoMedia?.hasSource() || videoMedia?.isBusy() || (settings[videoEnhanceSetting(settings)] && !videoModelAvailable())))
     || (panel === "post" && !postMedia?.canProcess())
     || (panel === "pruna" && (prunaMissing().length > 0 || (prunaEdit && !prunaMedia.ready())));
   $("#save-lora-preset").disabled = !settings;
@@ -1416,6 +1516,8 @@ function syncButtons() {
   const canceling = job && !terminal.has(job.state.status) && (job.canceling || job.cancelRequested);
   const reviewBusy = deciding || sendingPreview || canceling || shuttingDown || reviewPhase(job);
   $("#accept").disabled = reviewBusy || !approval;
+  $("#plan-regenerate").hidden = !approval || !sequenceBuilder.canRegenerate(job?.id);
+  $("#plan-regenerate").disabled = reviewBusy;
   $("#deny").disabled = reviewBusy || !approval;
   $("#animate").hidden = job?.panel !== "generation" || !approval?.animationPrompt || approval.images?.[0]?.media_type !== "image";
   $("#animate").disabled = reviewBusy;
@@ -1425,9 +1527,12 @@ function syncButtons() {
   $("#send-preview").disabled = reviewBusy;
   $("#send-preview-label").textContent = sendingPreview ? "Sending…" : "Send to";
   $("#send-to-edit").hidden = preview?.media_type !== "image";
-  $("#review-toolbar").hidden = !preview && !approval;
+  $("#send-to-video").hidden = preview?.media_type !== "image" || !["generation", "edit", "character"].includes(queuedWorkspace(job)?.task ?? job.panel);
+  const canContinue = panel === "video" && document.documentElement.hasAttribute("data-video-director")
+    && (job?.state.canContinueVideo || videoDirector?.path().some((clip) => clip.id === job?.id));
+  $("#review-toolbar").hidden = !preview && !approval && !canContinue;
   if ((!preview || reviewBusy) && $("#send-preview-options").matches(":popover-open")) $("#send-preview-options").hidePopover();
-  $("#continue-video").hidden = panel !== "video" || !job?.state.canContinueVideo;
+  $("#continue-video").hidden = !canContinue;
   $("#continue-video").disabled = shuttingDown;
   $("#continue-last-video").disabled = shuttingDown || !lastContinuableVideo;
   $("#continue-last-video-hint").hidden = !!lastContinuableVideo;
@@ -1552,10 +1657,99 @@ function loraChannel(label, lora, key) {
   return channel;
 }
 
+const reorderableLora = ".lora-row, .adapter-row";
+function moveLora(row, to) {
+  const list = row.parentElement, from = [...list.children].indexOf(row);
+  if (from === to || !list.children[to]) return;
+  if (list.id === "lora-list") {
+    settings.loras.splice(to, 0, ...settings.loras.splice(from, 1));
+    saveSettings();
+  }
+  list.insertBefore(row, to < from ? list.children[to] : list.children[to].nextSibling);
+  if (list.id !== "lora-list") list.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+document.addEventListener("keydown", (event) => {
+  const row = event.target.closest(reorderableLora);
+  if (!row || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const index = [...row.parentElement.children].indexOf(row);
+  moveLora(row, index + (event.key === "ArrowUp" ? -1 : 1));
+  event.target.focus();
+});
+
+document.addEventListener("pointerdown", (event) => {
+  const row = event.target.closest(reorderableLora);
+  if (!row || !event.isPrimary || event.button || event.target.closest("button, input, select, label, textarea")) return;
+  const list = row.parentElement, rows = [...list.children];
+  if (rows.length < 2) return;
+  const from = rows.indexOf(row), start = event.clientY;
+  const pane = list.closest(".plan-clips, .plan-setup, #continuation-adapters");
+  const scroll = pane && getComputedStyle(pane).overflowY === "auto" ? pane
+    : list.closest(".inspector-content, #plan-body, .continuation-body, dialog");
+  const initialScroll = scroll.scrollTop;
+  let y = start, to = from, frame, lifted = false;
+  const listeners = new AbortController();
+  const timer = setTimeout(() => {
+    lifted = true;
+    row.classList.add("lifted");
+    update();
+  }, 300);
+  function update() {
+    if (!row.isConnected || row.parentElement !== list || !row.offsetHeight) return finish(false);
+    const bounds = scroll.getBoundingClientRect();
+    if (y < bounds.top + 36) scroll.scrollTop -= 8;
+    if (y > bounds.bottom - 36) scroll.scrollTop += 8;
+    const delta = y - start + scroll.scrollTop - initialScroll;
+    row.style.translate = `0 ${delta}px`;
+    const center = row.offsetTop + row.offsetHeight / 2 + delta;
+    const next = rows.filter((other) => other !== row && other.offsetTop + other.offsetHeight / 2 < center).length;
+    if (next !== to) {
+      to = next;
+      const gap = rows[1].offsetTop - rows[0].offsetTop - rows[0].offsetHeight;
+      rows.forEach((other, index) => {
+        if (other === row) return;
+        const shift = index > from && index <= to ? -1 : index < from && index >= to ? 1 : 0;
+        other.style.translate = `0 ${shift * (row.offsetHeight + gap)}px`;
+      });
+    }
+    frame = requestAnimationFrame(update);
+  }
+  function finish(commit) {
+    listeners.abort();
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+    if (row.hasPointerCapture(event.pointerId)) row.releasePointerCapture(event.pointerId);
+    if (!lifted) return;
+    row.classList.remove("lifted");
+    for (const other of rows) other.style.removeProperty("translate");
+    if (commit && row.parentElement === list) moveLora(row, to);
+  }
+  row.setPointerCapture(event.pointerId);
+  const options = { signal: listeners.signal };
+  row.addEventListener("pointermove", (move) => {
+    y = move.clientY;
+    if (!lifted && Math.abs(y - start) > 6) finish(false);
+  }, options);
+  row.addEventListener("pointerup", (release) => {
+    if (lifted) {
+      y = release.clientY;
+      cancelAnimationFrame(frame);
+      update();
+    }
+    finish(true);
+  }, options);
+  row.addEventListener("lostpointercapture", () => finish(false), options);
+  window.addEventListener("blur", () => finish(false), options);
+  document.addEventListener("keydown", (key) => {
+    if (key.key === "Escape") { key.preventDefault(); finish(false); }
+  }, options);
+});
+
 function renderLoras() {
   const list = $("#lora-list");
   list.replaceChildren();
-  settings.loras.forEach((lora, index) => {
+  settings.loras.forEach((lora) => {
     const missing = bootstrap.catalog && !bootstrap.catalog.loras.some((name) => normalized(name) === normalized(lora.name));
     const row = document.createElement("div");
     row.className = `lora-row${lora.enabled ? "" : " off"}${missing ? " missing" : ""}`;
@@ -1580,7 +1774,7 @@ function renderLoras() {
     const remove = document.createElement("button");
     remove.type = "button"; remove.className = "remove-lora"; remove.textContent = "×";
     remove.setAttribute("aria-label", `Remove ${basename(lora.name)}`);
-    remove.addEventListener("click", () => { settings.loras.splice(index, 1); renderLoras(); saveSettings(); });
+    remove.addEventListener("click", () => { settings.loras.splice(settings.loras.indexOf(lora), 1); renderLoras(); saveSettings(); });
     const heading = document.createElement("div"); heading.className = "lora-row-heading";
     heading.append(toggle, name, remove);
     const weights = document.createElement("div"); weights.className = "lora-weights";
@@ -1596,7 +1790,10 @@ function renderLoras() {
   renderLoraPresets();
 }
 function countLoras() {
-  $("#lora-count").textContent = `${settings.loras.filter((item) => item.enabled).length}/${settings.loras.length}`;
+  const enabled = settings.loras.filter((item) => item.enabled).length;
+  $("#lora-count").textContent = `${enabled}/${settings.loras.length}`;
+  $("#add-lora").disabled = settings.loras.length >= loraStackLimit();
+  setTabEnabled("loras", enabled > 0, "LoRAs");
 }
 
 function validLoraStack(loras) {
@@ -1710,19 +1907,21 @@ async function loadImageModels() {
   }
 }
 
-const currentVideoModelDiscovery = () => videoModelDiscovery?.key === imageModelKey(settings.lm) ? videoModelDiscovery : null;
+const videoEnhanceTextOnly = () => settings.mode === "t2va" && !videoMedia.hasEnhanceReference();
+const videoModelKey = () => imageModelKey(settings.lm) + (videoEnhanceTextOnly() ? "&textOnly=true" : "");
+const currentVideoModelDiscovery = () => videoModelDiscovery?.key === videoModelKey() ? videoModelDiscovery : null;
 
-function visionModelAvailable() {
+function videoModelAvailable() {
   const { models = [] } = currentVideoModelDiscovery() || {};
   return settings.enhanceModel ? models.includes(settings.enhanceModel) : models.length > 0;
 }
 
-function renderVisionModels() {
-  const { models: videoVisionModels = [], loading } = currentVideoModelDiscovery() || {};
+function renderVideoModels() {
+  const { models = [], loading } = currentVideoModelDiscovery() || {};
   $("#video-vision-refresh").disabled = !!loading;
   const select = $("#video-enhance-model");
-  select.replaceChildren(new Option("Automatic", ""), ...videoVisionModels.map((model) => new Option(model, model)));
-  if (settings.enhanceModel && !videoVisionModels.includes(settings.enhanceModel)) {
+  select.replaceChildren(new Option("Automatic", ""), ...models.map((model) => new Option(model, model)));
+  if (settings.enhanceModel && !models.includes(settings.enhanceModel)) {
     const missing = new Option(`${settings.enhanceModel} · unavailable`, settings.enhanceModel);
     missing.disabled = true;
     select.append(missing);
@@ -1730,12 +1929,12 @@ function renderVisionModels() {
   select.value = settings.enhanceModel;
 }
 
-async function loadVisionModels() {
+async function loadVideoModels() {
   if (panel !== "video" || !bootstrap || !settings[videoEnhanceSetting(settings)] || currentVideoModelDiscovery()?.loading) return;
-  const key = imageModelKey(settings.lm);
+  const key = videoModelKey();
   const discovery = { key, loading: true, connectionOptionsSupported: videoModelDiscovery?.connectionOptionsSupported };
   videoModelDiscovery = discovery;
-  renderVisionModels();
+  renderVideoModels();
   syncControls();
   try {
     const data = await api(`/api/video/vision-models?${key}`);
@@ -1748,11 +1947,11 @@ async function loadVisionModels() {
   catch (failure) { discovery.error = failure.message; }
   finally {
     discovery.loading = false;
-    if (panel === "video" && bootstrap && currentVideoModelDiscovery() === discovery) { renderVisionModels(); syncControls(); }
+    if (panel === "video" && bootstrap && currentVideoModelDiscovery() === discovery) { renderVideoModels(); syncControls(); }
   }
 }
 
-$("#video-vision-refresh").addEventListener("click", loadVisionModels);
+$("#video-vision-refresh").addEventListener("click", loadVideoModels);
 $("#image-model-refresh").addEventListener("click", loadImageModels);
 
 function characterUsesImage(profile) {
@@ -2004,33 +2203,17 @@ function selectSavedPreset(character, name) {
 
 function openLoraPicker(lora = null) {
   if (!bootstrap?.catalog) { error("Connect to ComfyUI to view available LoRAs."); return; }
-  replacingLora = lora;
-  $("#lora-dialog-title .heading-label").textContent = lora ? "Replace LoRA" : "Add LoRA";
-  $("#lora-search").value = ""; renderLoraOptions(); $("#lora-dialog").showModal(); $("#lora-search").focus();
-}
-
-function renderLoraOptions() {
-  const query = normalized($("#lora-search").value.trim());
-  const options = $("#lora-options"); options.replaceChildren();
-  const choices = bootstrap.catalog?.loraChoices ?? bootstrap.catalog?.loras ?? [];
-  const matches = choices.filter((name) => normalized(name).includes(query));
-  for (const name of matches) {
-    const button = document.createElement("button"); button.type = "button"; button.className = "lora-option";
-    const title = document.createElement("strong"); title.textContent = basename(name);
-    const folder = document.createElement("small"); folder.textContent = name;
-    button.append(title, folder);
-    button.disabled = !replacingLora && settings.loras.length >= loraStackLimit();
-    button.addEventListener("click", () => {
-      const index = replacingLora ? settings.loras.indexOf(replacingLora) : settings.loras.length;
-      if (replacingLora) replacingLora.name = name;
-      else settings.loras.push({ name, enabled: true, strength: 1, strengthClip: null });
-      renderLoras(); saveSettings(); $("#lora-dialog").close();
-      const selectedRow = $("#lora-list").children[index];
-      if (selectedRow) acknowledgeChoice(selectedRow);
-    });
-    options.append(button);
-  }
-  if (!matches.length) { const message = document.createElement("p"); message.className = "small-help"; message.textContent = "No matching LoRAs."; options.append(message); }
+  pickLora(bootstrap.catalog.loraChoices ?? bootstrap.catalog.loras ?? [], lora?.name, (name) => {
+    const index = lora ? settings.loras.indexOf(lora) : settings.loras.length;
+    if (lora) lora.name = name;
+    else settings.loras.push({ name, enabled: true, strength: 1, strengthClip: null });
+    renderLoras(); saveSettings();
+    const selectedRow = $("#lora-list").children[index];
+    if (selectedRow) {
+      acknowledgeChoice(selectedRow);
+      if (lora) selectedRow.querySelector(".lora-name").focus();
+    }
+  });
 }
 
 const finishPath = () => panel === "post" ? "post.finish" : "finish";
@@ -2155,6 +2338,41 @@ const imageView = { scale: 1, x: 0, y: 0, drag: null, ignoreClick: false };
 const imageDialog = $("#image-dialog");
 const largeImage = $("#large-image");
 const previewImage = $("#preview-image");
+const previewCanvas = $("#preview-canvas");
+let metadataNotice, readingMetadata = false;
+previewCanvas.addEventListener("dragover", (event) => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+  previewCanvas.classList.add("metadata-drop");
+});
+previewCanvas.addEventListener("dragleave", (event) => {
+  if (!previewCanvas.contains(event.relatedTarget)) previewCanvas.classList.remove("metadata-drop");
+});
+previewCanvas.addEventListener("drop", async (event) => {
+  event.preventDefault();
+  previewCanvas.classList.remove("metadata-drop");
+  const file = event.dataTransfer.files[0];
+  if (!file || readingMetadata || stopped || shuttingDown) return;
+  readingMetadata = true;
+  const notice = $("#metadata-notice");
+  clearTimeout(metadataNotice);
+  notice.hidden = false;
+  notice.textContent = "Reading generation settings…";
+  try {
+    const entry = await readMediaSettings(file, workspace.id);
+    const origin = queuedWorkspace(entry);
+    if (!origin) throw new Error("Unsupported workflow.");
+    inspectorSelection.set(origin.id, origin.panel === "video" ? "input" : "settings");
+    await reuseSavedSettings(entry, origin);
+    const needsInput = origin.task === "edit" || ["i2va", "ref2va"].includes(entry.settings.mode);
+    notice.textContent = `Settings loaded · ${origin.name}` + (needsInput ? " · Check source media before generating." : "");
+  } catch (failure) { notice.textContent = failure.message; }
+  finally {
+    readingMetadata = false;
+    metadataNotice = setTimeout(() => { notice.hidden = true; }, 5400);
+  }
+});
 const comparisonModule = await import("./image-compare.js").catch(() => null);
 const imageComparison = comparisonModule?.createImageComparison({
   previewImage, previewCanvas: $("#preview-canvas"), largeImage, viewerViewport: $("#image-viewport"),
@@ -2372,13 +2590,18 @@ async function poll() {
       if (entry.cancelRequested && ["missing", "discarded"].includes(state.status)) state = { status: "canceled" };
       if (state.status === "approval" && entry.state.status !== "approval" && !reviewPhase(entry)) nextApproval ??= entry;
       if (state.status === "saved") saved = entry;
+      if (state.status === "saved" && entry.replaceOriginal) {
+        entry.replaceOriginal(state.images?.[0]).catch((failure) =>
+          error(`Output saved. Could not replace the original. ${failure.message}`, "#result-error"));
+        delete entry.replaceOriginal;
+      }
       if (state.savedImage) historyChanged = true;
       delete state.savedImage;
       completionSound.notify(entry, state);
       for (const key of ["generationStarted", "generationFinished"]) if (Number.isFinite(state[key])) entry[key] ??= state[key];
       entry.state = state;
       if (state.canContinueVideo) {
-        if (state.clip) videoDirector.approve(state.clip);
+        if (state.clip) videoDirector.restoreClips([state.clip]);
         lastContinuableVideo = { id: entry.id, filename: state.images[0].filename };
         store("lastContinuableVideo", lastContinuableVideo, "video");
       }
@@ -2398,7 +2621,7 @@ async function poll() {
       }
       if (entry === job) {
         updateStatus(state);
-        if (state.savedImageUnavailable) error("Image saved. Could not record it in Recent saves.", "#result-error");
+        if (state.savedImageUnavailable) error("File saved. Could not record it in Recent saves.", "#result-error");
       }
     }
     if (historyChanged) {
@@ -2462,6 +2685,12 @@ function clearQueueFeedback() {
   queueFeedbackTimer = undefined;
 }
 
+async function prepareVideo(values) {
+  const enhance = values[videoEnhanceSetting(values)] === true;
+  if (enhance) values.enhanceSystemPrompt = videoPresets().find((item) => item.id === values.enhancePreset)?.text;
+  Object.assign(values, await videoMedia.prepare(values, enhance));
+}
+
 async function generate(event) {
   event.preventDefault();
   if (isModelBlocked() || generateButton.disabled || !(panel === "post" ? postMedia.reportValidity() : $("#generation-form").reportValidity())) return;
@@ -2484,12 +2713,9 @@ async function generate(event) {
       const [source, references] = await Promise.all([swapMedia.prepare(), swapReferences.prepare()]);
       Object.assign(values, source, { references });
     }
+    const replaceOriginal = values.panel === "post" && postMedia.replacement();
     if (values.panel === "post") Object.assign(values, await postMedia.prepare(values));
-    if (values.panel === "video") {
-      const enhance = values[videoEnhanceSetting(values)] === true;
-      if (enhance) values.enhanceSystemPrompt = videoPresets().find((item) => item.id === values.enhancePreset)?.text;
-      Object.assign(values, await videoMedia.prepare(values, enhance));
-    }
+    if (values.panel === "video") await prepareVideo(values);
     if (values.panel === "qwen") Object.assign(values, await qwenMedia.prepare(values));
     if (values.panel === "pruna" && values.mode === "edit") {
       const [source, ...references] = await prunaMedia.prepare();
@@ -2510,6 +2736,7 @@ async function generate(event) {
         baseSeed = result.seed;
         rememberSubmittedSeeds(origin, profile, submittedPost, values, result);
       }
+      if (replaceOriginal) result.replaceOriginal = replaceOriginal;
       queueJob(result);
     }
     if (origin === workspace && !shuttingDown) {
@@ -2531,6 +2758,7 @@ function openContinuation(id, filename) {
   continuePrompt.value = "";
   presetError("#continue-video-error");
   continueDialog.showModal();
+  for (const pane of continueDialog.querySelectorAll(".continuation-body, .continuation-shot, #continuation-adapters")) pane.scrollTop = 0;
 }
 $("#continue-video").addEventListener("click", () => openContinuation(job.id, job.state.images[0].filename));
 $("#continue-last-video").addEventListener("click", () => openContinuation(lastContinuableVideo.id, lastContinuableVideo.filename));
@@ -2618,7 +2846,7 @@ $("#delete-refmod-form").addEventListener("submit", async (event) => {
     if (bootstrap?.catalog?.refmods) {
       bootstrap.catalog.refmods = bootstrap.catalog.refmods.filter((refmod) => refmod !== name);
       renderRefmods(); syncRefmodControls(); saveSettings();
-      (bootstrap.catalog.refmods.length ? $("#pruna-refmod") : $("#refmod-create")).focus();
+      $("#refmod-create").focus();
     }
   } catch (failure) { presetError("#delete-refmod-error", failure.message); }
   finally { deleteRefmodConfirm.disabled = deleteRefmodCancel.disabled = false; }
@@ -2653,6 +2881,12 @@ async function decide(decision) {
   finally { deciding = false; syncButtons(); }
 }
 
+function openVideoDraft() {
+  inspectorSelection.set("video", "input");
+  if (panel === "video" && bootstrap) { applyAnimationDraft(); renderForm(); }
+  location.hash = "#video-generation";
+}
+
 async function animateImage() {
   const button = $("#animate");
   if (button.hidden || button.disabled) return;
@@ -2668,16 +2902,14 @@ async function animateImage() {
       if (failure.status !== 409) throw new Error(`First frame copied. Could not close image approval. ${failure.message}`);
       schedulePoll(100);
     }
-    inspectorSelection.set("video", "input");
-    if (panel === "video" && bootstrap) { applyAnimationDraft(); renderForm(); }
-    location.hash = "#video-generation";
+    openVideoDraft();
   } catch (failure) { error(failure.message, "#result-error"); }
   finally { animatingJob = null; deciding = false; renderQueue(); syncButtons(); }
 }
 
 async function sendPreview(destination) {
   const preview = transferablePreview();
-  if (!preview || $("#send-preview").disabled || (destination === "edit" && preview.media_type !== "image")) return;
+  if (!preview || $("#send-preview").disabled || $(`#send-to-${destination}`).hidden) return;
   const sourceJob = job, sourceRoute = location.hash;
   const target = preferredWorkspace(destination);
   sendingPreview = true; error("", "#result-error"); syncButtons();
@@ -2696,9 +2928,11 @@ async function sendPreview(destination) {
       if (!profileSettings.has("post")) profileSettings.set("post", restoreProfile(defaults, read("settings", "post")));
     }
     if (destination === "edit") await editMedia.transfer(file, { validateForKlein: target.panel === "edit" });
+    else if (destination === "video") await videoMedia.transfer(file);
     else await postMedia.transfer(file);
     if (job === sourceJob && location.hash === sourceRoute) {
-      if (workspace !== target) location.hash = target.hash;
+      if (destination === "video") openVideoDraft();
+      else if (workspace !== target) location.hash = target.hash;
       else if (destination === "edit") $(`:is(.edit-inputs, .pruna-edit-inputs)[data-panel-only="${target.panel}"]`).scrollTop = 0;
     }
   } catch (failure) {
@@ -2737,7 +2971,7 @@ function updateElapsed() {
 function applyAnimationDraft() {
   const draft = videoMedia.animationDraft();
   if (!draft || draft.id === settings.animationDraftId) return;
-  Object.assign(settings, { animationDraftId: draft.id, mode: "i2va", prompt: draft.prompt });
+  Object.assign(settings, { animationDraftId: draft.id, mode: "i2va", prompt: draft.prompt ?? settings.prompt });
   store("settings", settings);
 }
 
@@ -2818,6 +3052,7 @@ async function refresh(transition) {
       if (!current()) return;
     }
     renderForm();
+    if (booting || requestedPanel === "video") void sequenceBuilder.refresh();
     if (presetFailure) error("Could not load user presets. " + presetFailure.message);
     if (requestedPanel === "i2i") await i2iMedia.load();
     if (requestedPanel === "post") await postMedia.load();
@@ -3568,7 +3803,7 @@ $("#generation-form").addEventListener("submit", generate);
 promptToggle.addEventListener("click", () => {
   const expanded = promptToggle.getAttribute("aria-expanded") === "false";
   setPromptExpanded(expanded);
-  if (expanded) $("#prompt").focus({ preventScroll: true });
+  if (expanded) (promptFields.hidden ? $("#prompt") : promptParts[0].field).focus({ preventScroll: true });
 });
 for (const button of inspectorButtons) button.addEventListener("click", () => selectInspectorTab(button.dataset.inspectorTarget));
 inspectorNav.addEventListener("keydown", (event) => {
@@ -3617,7 +3852,7 @@ document.addEventListener("input", (event) => {
   for (const sibling of $$(`[data-setting="${path}"]`)) if (sibling !== element && sibling.type !== "checkbox") setControl(sibling, value);
   if (panel === "video" && path === "mode" && bootstrap) renderEnhancePresets();
   syncControls(); saveSettings();
-  if (panel === "video" && ["mode", "enhanceEnabled", "enhanceTextEnabled", "enhanceRefEnabled"].includes(path)) void loadVisionModels();
+  if (panel === "video" && ["mode", "enhanceEnabled", "enhanceTextEnabled", "enhanceRefEnabled"].includes(path)) void loadVideoModels();
   if (panel === "character" && path === "describeImage") void loadCharacterModels();
   if (path === "lmEnabled") void loadImageModels();
   if (panel === "i2i" && path === "gridEnabled") void i2iMedia.load();
@@ -3628,7 +3863,7 @@ document.addEventListener("change", (event) => {
   const element = event.target;
   if (isTemperatureNumber(element) && !element.validity.valid) setControl(element, get(element.dataset.setting));
   if (["lm.host", "lm.port"].includes(element.dataset.setting)) {
-    if (panel === "video") void loadVisionModels();
+    if (panel === "video") void loadVideoModels();
     else void loadImageModels();
   }
   if (!event.isTrusted) return;
@@ -3640,14 +3875,37 @@ document.addEventListener("change", (event) => {
     ] : null, 420);
   } else if (element instanceof HTMLSelectElement) acknowledgeChoice(element);
 });
-function setImageSize(width, height) {
-  Object.assign(settings, { width, height });
-  for (const key of ["width", "height"]) $(`.dimensions [data-setting="${key}"]`).value = settings[key];
-  syncControls(); saveSettings();
+const updateSizePicker = setupSizePicker();
+for (const row of $$("[data-dimensions]")) {
+  const kind = row.dataset.dimensions;
+  const prefix = kind === "image" ? "" : kind + "-";
+  if (kind === "image") row.classList.add("dimensions");
+  row.append($("#dimension-controls").content.cloneNode(true));
+  const [width, height] = row.querySelectorAll("input");
+  const swap = row.querySelector("button");
+  swap.id = prefix + "swap-size";
+  for (const [field, key] of [[width, "width"], [height, "height"]]) {
+    Object.assign(field, kind === "image" ? { min: 16, max: 16384, step: 8 } : { min: 32, max: 4096, step: 32 });
+    if (kind === "finish") field.name = key;
+    else { field.dataset.setting = key; field.id = prefix + key; }
+  }
+  function applySize(w, h) {
+    width.value = w; height.value = h;
+    if (kind === "finish") return;
+    Object.assign(settings, { width: width.valueAsNumber, height: height.valueAsNumber });
+    syncControls(); saveSettings();
+  }
+  swap.onclick = () => {
+    if (width.reportValidity() && height.reportValidity()) applySize(height.value, width.value);
+  };
+  if (kind !== "finish") row.previousElementSibling.onchange = ({ target }) => {
+    if (target.value) applySize(...target.value.split(","));
+  };
 }
-$("#swap-size").addEventListener("click", () => setImageSize(settings.height, settings.width));
-$("#resolution-preset").addEventListener("change", (event) => {
-  if (event.target.value) setImageSize(...event.target.value.split(",").map(Number));
+$("#swap-ratio").addEventListener("click", () => {
+  const ratio = $('[data-setting="ratio"]');
+  ratio.value = ratio.value.split(":").reverse().join(":");
+  ratio.dispatchEvent(new Event("input", { bubbles: true }));
 });
 $("#reset-settings").addEventListener("click", () => {
   const { prompt, animationDraftId } = settings;
@@ -3672,16 +3930,11 @@ $("#pruna-reset").addEventListener("click", () => $("#reset-settings").click());
 $("#connection").addEventListener("click", () => refresh());
 startupCoverRetry.addEventListener("click", () => retryStartupConnection?.());
 $("#add-lora").addEventListener("click", () => openLoraPicker());
-$("#lora-dialog").addEventListener("close", () => {
-  const index = settings.loras.indexOf(replacingLora);
-  if (index >= 0) $$(".lora-name")[index]?.focus();
-  replacingLora = null;
-});
-$("#lora-search").addEventListener("input", renderLoraOptions);
 for (const button of $$("[data-close]")) button.addEventListener("click", () => $(`#${button.dataset.close}`).close());
 $("#accept").addEventListener("click", () => decide("accept"));
 $("#animate").addEventListener("click", animateImage);
 $("#send-to-edit").addEventListener("click", () => sendPreview("edit"));
+$("#send-to-video").addEventListener("click", () => sendPreview("video"));
 $("#send-to-post").addEventListener("click", () => sendPreview("post"));
 queueAutoApprove.addEventListener("change", () => {
   if (queueAutoApprove.disabled) return;
@@ -3776,9 +4029,36 @@ const videoDirector = createVideoDirector({
   },
 });
 videoMedia = createVideoMedia({ getSettings: () => panel === "video" ? settings : profileSettings.get("video"), isActive: () => panelActive("video"), onBusyChange: syncButtons, fillSelect, setControl,
+  onReferenceChange: loadVideoModels,
   previewVoice: async (values) => queueJob(await api("/api/generate", values)), onChange: () => {
   if (panel === "video") { syncControls(); saveSettings(); }
 } });
+const sequenceBuilder = setupSequenceBuilder({
+  api, prepareVideo, getSettings: () => structuredClone(settings), getCatalog: () => bootstrap?.catalog,
+  path: videoDirector.path, currentId: () => job?.id, stopped: () => shuttingDown || stopped,
+  onChange(plan) {
+    if (plan) videoDirector.restoreClips(plan.completed);
+    if (plan?.job && !jobs.some((item) => item.id === plan.job.id)) {
+      const following = job && job.id === plan.completed.at(-1)?.id;
+      queueJob(plan.job);
+      if (following && job.id !== plan.job.id) selectJob(plan.job.id);
+    }
+    syncButtons();
+  },
+  report: (message) => error(message, "#result-error"),
+});
+$("#plan-regenerate").onclick = async () => {
+  if (!approval || deciding || !sequenceBuilder.canRegenerate(job?.id)) return;
+  const previous = job;
+  deciding = true; syncButtons();
+  try {
+    await sequenceBuilder.regenerate(approval.request_id);
+    previous.reviewDecision = "deny";
+    schedulePoll(100);
+  }
+  catch (failure) { error(failure.message, "#result-error"); }
+  finally { deciding = false; syncButtons(); }
+};
 videoTemplates = setupVideoTemplates({ api, read, store, videoMedia, mode: () => panel === "video" && settings?.mode });
 prunaMedia = createPrunaMedia({ isActive: () => workspace.mode === "edit" && !isModelBlocked(), editMedia, onChange: syncButtons });
 qwenMedia = createPrunaMedia({ qwen: true, isActive: () => panelActive("qwen"), editMedia, onChange: syncButtons });

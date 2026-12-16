@@ -105,6 +105,13 @@ try {
   assert.deepEqual(writes, ["/api/generate"]);
   await page.unroute(mediaRoute);
 
+  await openMenu();
+  await page.click("#send-to-video");
+  await page.waitForURL(`${origin}/#video-generation`);
+  await page.locator("#video-thumbnail").waitFor();
+  assert.equal(await page.inputValue("#video-mode input:checked"), "i2va");
+  assert.equal(mock.jobs.get(id).status, "approval");
+  await returnToReview();
   await attach("edit", "image-edit", "#source-thumbnail");
   await returnToReview();
   await attach("post", "post-processing", "#post-source-image");
@@ -128,6 +135,7 @@ try {
   assert.equal(await page.locator("#preview-badge").textContent(), "SAVED");
   await page.getByRole("link", { name: "Image Edit", exact: true }).click();
   await page.waitForURL(`${origin}/#image-edit`);
+  await page.waitForFunction(() => document.querySelector("#workflow-select").value === "klein" && !document.querySelector("#generation-form").inert);
   await page.locator("#workflow-select").selectOption("h3-image");
   await page.waitForURL(`${origin}/#image-edit-h3`);
   await page.getByRole("link", { name: "Image Generation", exact: true }).click();
