@@ -186,6 +186,10 @@
                 <button class="text-button prompt-toggle" id="expand-prompt" type="button" aria-controls="prompt" aria-expanded="false" aria-label="Widen prompt" title="Widen prompt"><svg class="heading-icon" aria-hidden="true"><use href="#prompt-widen-icon"/></svg></button>
               </div>
             </div>
+            <div id="prompt-reuse-notice" class="template-applied" hidden>
+              <span role="status">Using last enhanced prompt</span>
+              <button type="button" class="text-button" id="prompt-use-draft">Use draft</button>
+            </div>
             <div class="segment-options" id="prompt-mode" role="radiogroup" aria-label="Prompt format" hidden>
               <label><input type="radio" name="prompt-mode" value="text" checked><span>Text</span></label>
               <label><input type="radio" name="prompt-mode" value="fields"><span>Fields</span></label>
@@ -975,7 +979,17 @@
               <section id="inspector-panel-enhance" role="tabpanel" aria-labelledby="inspector-tab-enhance" data-inspector-panel="enhance" hidden>
                 <section class="form-section" data-panel-only="generation edit qwen" data-settings-disclosure>
                   <div class="module-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-enhance"/></svg>Enhance image prompt</h2><label class="switch"><input type="checkbox" data-setting="lmEnabled" aria-label="Enhance image prompt"><span></span></label></div>
-                  <p class="input-hint">Use LM Studio to refine the prompt before generating.</p>
+                  <p class="input-hint" id="image-enhance-description">Use LM Studio to refine the prompt before generating.</p>
+                  <div class="enhance-group" id="image-reuse-group" hidden>
+                    <label>Trigger word<input id="image-trigger-word" data-setting="lm.triggerWord" type="text" maxlength="256" placeholder="Optional LoRA word or phrase" spellcheck="false" aria-describedby="image-trigger-hint"></label>
+                    <p class="input-hint" id="image-trigger-hint">Added to the final prompt if missing.</p>
+                    <div class="module-heading">
+                      <label for="image-reuse-prompt">Use last enhanced prompt</label>
+                      <label class="switch"><input id="image-reuse-prompt" type="checkbox" role="switch" aria-describedby="image-reuse-hint" disabled><span></span></label>
+                    </div>
+                    <p class="input-hint" id="image-reuse-hint"></p>
+                    <textarea id="image-reuse-text" aria-label="Last enhanced prompt" readonly rows="8" spellcheck="false" hidden></textarea>
+                  </div>
                   <div class="enhance-body" id="lm-body" hidden>
                     <div class="enhance-group">
                       <div class="enhance-model-label"><label for="image-enhance-model">Model</label><button id="image-model-refresh" class="text-button" type="button">Refresh models</button></div>

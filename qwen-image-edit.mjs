@@ -73,8 +73,7 @@ export function buildQwenImageEditPrompt(settings, catalog, images) {
   if (boolean(settings.lmEnabled ?? false, "LM Studio")) {
     const systemPrompt = text(settings.lm?.systemPrompt, "System prompt");
     const imageTags = "Preserve all literal image tags exactly. The source is <image1> and reference images start at <image2>.";
-    addLmNode(add, { ...settings, lm: { ...settings.lm, systemPrompt: `${systemPrompt}\n\n${imageTags}` } }, prompt);
-    instruction = ["36", 0];
+    instruction = addLmNode(add, { ...settings, lm: { ...settings.lm, systemPrompt: `${systemPrompt}\n\n${imageTags}` } }, prompt);
   }
   const model = add("qwen_cache", "QwenImage21Cache", {
     model: unet,

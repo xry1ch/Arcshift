@@ -37,7 +37,7 @@ export const DEFAULTS = {
   loras: [],
   lmEnabled: node(36).mode === 0,
   lm: {
-    model: lm[0], draftModel: lm[1], systemPrompt: "", preset: "custom", reasoningTag: lm[3],
+    model: lm[0], draftModel: lm[1], systemPrompt: "", preset: "custom", reasoningTag: lm[3], triggerWord: "",
     seed: lm[4], randomSeed: lm[5] === "randomize", host: lm[6], port: lm[7],
     temperature: lm[8], maxTokens: lm[9], unloadLlm: lm[10], unloadComfyModels: lm[11],
   },
@@ -109,11 +109,19 @@ export function loraStack(settings, catalog) {
 export function addLmNode(add, settings, prompt) {
   const config = settings.lm;
   if (!config || typeof config !== "object") throw new InputError("LM Studio settings are missing.");
-  add("36", "> LMStudio", {
-    prompt, model_identifier: text(config.model, "LM Studio model", 1000),
-    system_message: text(config.systemPrompt, "System prompt"),
-    temperature: number(config.temperature, "Temperature", 0.01, 1), ...lmNodeOptions(config),
-  }, "Enhance prompt");
+  let enhanced = prompt;
+  if (!boolean(settings.reuseEnhancedPrompt ?? false, "Reuse enhanced prompt")) {
+    add("36", "> LMStudio", {
+      prompt, model_identifier: text(config.model, "LM Studio model", 1000),
+      system_message: text(config.systemPrompt, "System prompt"),
+      temperature: number(config.temperature, "Temperature", 0.01, 1), ...lmNodeOptions(config),
+    }, "Enhance prompt");
+    enhanced = ["36", 0];
+  }
+  const trigger = text(config.triggerWord ?? "", "Trigger word", 256).trim();
+  if (!trigger) return enhanced;
+  add("lm_trigger", "ArcshiftPromptTrigger", { prompt: enhanced, trigger }, "Keep LoRA trigger");
+  return ["lm_trigger", 0];
 }
 
 export function lmNodeOptions(config) {
@@ -157,8 +165,8 @@ export function buildPrompt(settings, catalog, { allowEmptyPrompt = false } = {}
 
   add("55", "Power Lora Loader (rgthree)", loraStack(settings, catalog), "LoRAs");
 
-  if (lmEnabled) addLmNode(add, settings, prompt);
-  add("6", "CLIPTextEncode", { clip: ["55", 1], text: lmEnabled ? ["36", 0] : prompt }, "Positive Prompt");
+  const positive = lmEnabled ? addLmNode(add, settings, prompt) : prompt;
+  add("6", "CLIPTextEncode", { clip: ["55", 1], text: positive }, "Positive Prompt");
   add("17", "CLIPTextEncode", { clip: ["55", 1], text: text(settings.negative, "Negative prompt") }, "Negative Prompt");
   const rebalance = node(16).widgets_values;
   add("16", "ConditioningKrea2Rebalance", {

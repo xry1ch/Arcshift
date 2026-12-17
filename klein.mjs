@@ -47,8 +47,8 @@ export function buildEditPrompt(settings, catalog, images) {
   add("19:13", "CLIPLoader", { clip_name: file(settings.textEncoder, catalog.textEncoders, "Text encoder"), type: "flux2", device: "default" });
   add("19:4", "VAELoader", { vae_name: file(settings.vae, catalog.vaes, "VAE") });
   add("55", "Power Lora Loader (rgthree)", loraStack(settings, catalog), "LoRAs");
-  if (boolean(settings.lmEnabled, "LM Studio")) addLmNode(add, settings, instruction);
-  add("6", "CLIPTextEncode", { clip: ["55", 1], text: settings.lmEnabled ? ["36", 0] : instruction });
+  const promptText = boolean(settings.lmEnabled, "LM Studio") ? addLmNode(add, settings, instruction) : instruction;
+  add("6", "CLIPTextEncode", { clip: ["55", 1], text: promptText });
   add("17", "ConditioningZeroOut", { conditioning: ["6", 0] });
 
   let image = ["source", 0];

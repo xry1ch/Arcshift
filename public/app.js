@@ -120,6 +120,7 @@ const isImageEnhanceWorkspace = () => panel === "generation" || isMaskWorkspace(
 let inheritedPrompt;
 let rememberInputs = true;
 const profileSettings = new Map();
+const pinnedImagePrompts = new Map();
 let editMedia;
 let i2iMedia;
 let characterMedia;
@@ -496,6 +497,7 @@ function setSimplifyQueue(enabled, share = true) {
 
 async function reuseSavedSettings(entry, origin) {
   if (shuttingDown || stopped || !origin) return;
+  pinnedImagePrompts.delete(origin.id);
   const previous = profileSettings.get(origin.id) || restoreWorkspace(origin, (await api("/api/bootstrap?panel=" + origin.panel)).defaults);
   const captured = entry.settings;
   const restored = { ...previous, ...captured };
@@ -1317,7 +1319,37 @@ function setTabEnabled(id, enabled, label) {
   tab.setAttribute("aria-description", `${label} ${enabled ? "on" : "off"}`);
 }
 
+function setImagePromptReuse(enabled) {
+  const prompt = read("lastEnhancedPrompt");
+  if (enabled && prompt && settings.lmEnabled) pinnedImagePrompts.set(workspace.id, prompt);
+  else pinnedImagePrompts.delete(workspace.id);
+  syncControls();
+  if (!enabled) void loadImageModels();
+}
+
+$("#image-reuse-prompt").onchange = event => setImagePromptReuse(event.target.checked);
+$("#prompt-use-draft").onclick = () => setImagePromptReuse(false);
+
+function syncImagePrompt() {
+  const enabled = isImageEnhanceWorkspace() && settings.lmEnabled;
+  const pinned = enabled && pinnedImagePrompts.get(workspace.id);
+  const available = enabled && read("lastEnhancedPrompt");
+  $("#prompt-reuse-notice").hidden = !pinned;
+  $("#image-reuse-group").hidden = !enabled;
+  $("#image-enhance-description").hidden = !!pinned;
+  $("#image-reuse-prompt").disabled = !available;
+  $("#image-reuse-prompt").checked = !!pinned;
+  $("#image-reuse-hint").textContent = pinned ? "LM Studio is skipped. Your draft stays unchanged."
+    : available ? "Use the previous result without running LM Studio again." : "Generate with Enhance to unlock this option.";
+  const preview = $("#image-reuse-text");
+  preview.hidden = !pinned;
+  if (preview.value !== (pinned || "")) preview.value = pinned || "";
+  $("#lm-body").hidden = !enabled || !!pinned;
+  return !!pinned;
+}
+
 function syncControls() {
+  const reusing = syncImagePrompt();
   videoTemplates?.sync();
   if (panel === "video" || panel === "generation" || panel === "i2i") {
     const preset = $(panel === "video" ? "#video-resolution-preset" : "#resolution-preset");
@@ -1332,7 +1364,7 @@ function syncControls() {
     if (heading.nextElementSibling !== output.parentElement) heading.after(output.parentElement);
     output.parentElement.hidden = panel === "video" && settings.scaleMode !== "dimensions";
   }
-  if (!promptFields.hidden) promptParts[0].field.setCustomValidity(settings.prompt.trim() ? "" : "Fill in at least one prompt field.");
+  if (!promptFields.hidden) promptParts[0].field.setCustomValidity(reusing || settings.prompt.trim() ? "" : "Fill in at least one prompt field.");
   const enhancementEnabled = panel === "video" ? settings[videoEnhanceSetting(settings)] === true
     : isImageEnhanceWorkspace() && settings.lmEnabled === true;
   setTabEnabled("enhance", enhancementEnabled, "Prompt enhancement");
@@ -1415,9 +1447,8 @@ function syncControls() {
     $("#prompt").required = false;
     postMedia.refresh(); syncButtons(); return;
   }
-  $("#lm-body").hidden = !settings.lmEnabled;
   if (isImageEnhanceWorkspace()) {
-    $(".enhance-connection-fields").disabled = !settings.lmEnabled;
+    $(".enhance-connection-fields").disabled = !settings.lmEnabled || reusing;
     $("#enhance-connection-note").hidden = true;
     syncEnhancePresetActions();
   }
@@ -1427,7 +1458,7 @@ function syncControls() {
   const describeImage = isCharacter && settings.describeImage;
   const characterTextOnly = isCharacter && !characterUsesImage(settings);
   $("#character-body").hidden = !characterEnabled;
-  $("#prompt").required = promptFields.hidden && !characterEnabled && !isCharacter;
+  $("#prompt").required = promptFields.hidden && !characterEnabled && !isCharacter && !reusing;
   if (isCharacter) {
     $("#prompt").placeholder = "Describe what you’d like to change (optional)…";
     $("#character-use-image-options").hidden = !describeImage;
@@ -1440,7 +1471,7 @@ function syncControls() {
     element.disabled = !!element.closest("[data-panel-only]")?.hidden
       || (path.startsWith("mask") && !["maskEnabled", "maskModel"].includes(path) && !settings.maskEnabled)
       || (path === "maskTarget" && !settings.maskAuto)
-      || (path.startsWith("lm.") && !settings.lmEnabled)
+      || (path.startsWith("lm.") && (!settings.lmEnabled || (reusing && path !== "lm.triggerWord")))
       || (path.startsWith("finish.") && !settings.finishEnabled)
       || (path.startsWith("character.") && !characterEnabled)
       || (element.closest("#character-use-image-options") && !describeImage)
@@ -1907,7 +1938,7 @@ function renderImageModels() {
 }
 
 async function loadImageModels() {
-  if (!bootstrap || !settings?.lmEnabled || !isImageEnhanceWorkspace()) return;
+  if (!bootstrap || !settings?.lmEnabled || !isImageEnhanceWorkspace() || pinnedImagePrompts.has(workspace.id)) return;
   const key = imageModelKey(settings.lm);
   if (imageModelDiscovery?.loading && imageModelDiscovery.key === key) return;
   const discovery = { key, loading: true };
@@ -2627,6 +2658,12 @@ async function poll() {
         continue;
       }
       let state = result.value;
+      if (typeof state.enhancedPrompt === "string" && state.enhancedPrompt.trim() && !entry.enhancementCaptured && entry.workspaceId) {
+        entry.enhancementCaptured = true;
+        workspaceState.set(storageKey("lastEnhancedPrompt", entry.workspaceId), state.enhancedPrompt, rememberInputs);
+        if (entry.workspaceId === workspace.id && settings) syncImagePrompt();
+      }
+      delete state.enhancedPrompt;
       if (entry.cancelRequested && ["missing", "discarded"].includes(state.status)) state = { status: "canceled" };
       if (state.status === "approval" && entry.state.status !== "approval" && !reviewPhase(entry)) nextApproval ??= entry;
       if (state.status === "saved") saved = entry;
@@ -2755,6 +2792,11 @@ async function generate(event) {
   try {
     const origin = workspace, profile = settings, submittedPost = profile.post;
     const values = structuredClone(profile);
+    const pinned = pinnedImagePrompts.get(origin.id);
+    if (pinned && values.lmEnabled && isImageEnhanceWorkspace()) {
+      values.prompt = pinned;
+      values.reuseEnhancedPrompt = true;
+    }
     const takes = origin.panel === "video" ? videoDirector.takes() : 1;
     values.panel = origin.panel;
     if (autoApprovalSupported && canAutoApprove(origin.task, profile) && read(AUTO_APPROVE_KEY) === true) values.autoApprove = true;
@@ -3906,6 +3948,7 @@ document.addEventListener("input", (event) => {
   if (isTemperatureNumber(element) && !element.validity.valid) return;
   const value = element.type === "checkbox" ? element.checked : ["number", "range"].includes(element.type) || path === "processingMP" || path === "post.targetFps" ? Number(element.value) : element.value;
   set(path, value);
+  if (path === "lmEnabled" && !value) pinnedImagePrompts.delete(workspace.id);
   if (panel === "post" && path.startsWith("post.")) postMedia.changed(path);
   if (path === "lm.preset" && value !== "custom") {
     const preset = [...bootstrap.presets, ...(savedPresets["image-enhance"] || [])].find((item) => item.id === value);
@@ -3971,6 +4014,7 @@ $("#swap-ratio").addEventListener("click", () => {
   ratio.dispatchEvent(new Event("input", { bubbles: true }));
 });
 $("#reset-settings").addEventListener("click", () => {
+  pinnedImagePrompts.delete(workspace.id);
   const { prompt, animationDraftId } = settings;
   const reset = { ...restoreProfile(bootstrap.defaults), prompt };
   if (["character", "character-swap", "video"].includes(panel)) {

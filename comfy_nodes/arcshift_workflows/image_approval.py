@@ -31,6 +31,7 @@ class _PendingApproval:
         client_id,
         loop,
         future,
+        enhanced_prompt=None,
     ):
         self.request_id = request_id
         self.node_id = str(node_id)
@@ -39,6 +40,7 @@ class _PendingApproval:
         self.client_id = client_id
         self.loop = loop
         self.future = future
+        self.enhanced_prompt = enhanced_prompt
         self.decision = None
 
     def payload(self):
@@ -47,6 +49,7 @@ class _PendingApproval:
             "node_id": self.node_id,
             "prompt_id": self.prompt_id,
             "images": self.images,
+            **({"enhanced_prompt": self.enhanced_prompt} if self.enhanced_prompt else {}),
         }
 
 
@@ -163,6 +166,7 @@ class ArcshiftImageApproval:
     def INPUT_TYPES(cls):
         return {
             "required": {"images": ("IMAGE",)},
+            "optional": {"enhanced_prompt": ("STRING", {"forceInput": True})},
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
 
@@ -187,6 +191,7 @@ class ArcshiftImageApproval:
         images,
         unique_id=None,
         preview_images=None,
+        enhanced_prompt=None,
     ):
         prompt_server = getattr(PromptServer, "instance", None)
         if prompt_server is None:
@@ -211,6 +216,7 @@ class ArcshiftImageApproval:
             client_id=prompt_server.client_id,
             loop=loop,
             future=future,
+            enhanced_prompt=enhanced_prompt,
         )
         with _PENDING_APPROVALS_LOCK:
             _PENDING_APPROVALS[request_id] = approval
@@ -250,6 +256,9 @@ class ArcshiftImageApproval:
                     pass
 
         if decision == "accept":
+            # Auto-approved jobs may finish before the browser sees the review.
+            if enhanced_prompt:
+                return {"ui": {"enhanced_prompt": [enhanced_prompt]}, "result": (images,)}
             return (images,)
 
         # Raising ComfyUI's own interruption type stops this prompt cleanly and

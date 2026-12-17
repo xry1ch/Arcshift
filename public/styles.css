@@ -1460,6 +1460,10 @@ h3 { font-size: 12px; font-weight: 500; margin: 0; }
 .enhance-body { margin-top: 20px; }
 .enhance-group { display: grid; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
 .enhance-group .input-hint { margin: 0; }
+#image-reuse-group { margin-top: 16px; gap: 8px; }
+#image-reuse-group + #lm-body { margin-top: 0; }
+#image-reuse-text { resize: vertical; line-height: 1.5; }
+#prompt-reuse-notice { margin: 0 0 10px; }
 .enhance-model-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .enhance-model-label + select { margin-top: -4px; }
 .enhance-model-label .text-button { min-height: 28px; }
