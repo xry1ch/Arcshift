@@ -32,7 +32,7 @@ const draftLimits = {
   "i2i-source": MAX_IMAGE_BYTES,
   "post-image": MAX_IMAGE_BYTES, "post-video": MAX_POST_BYTES,
   "video-first-frame": MAX_IMAGE_BYTES, "video-enhance-reference": MAX_IMAGE_BYTES,
-  "video-last-frame": MAX_IMAGE_BYTES, "video-references": MAX_POST_BYTES,
+  "video-last-frame": MAX_IMAGE_BYTES, "video-ref-first-frame": MAX_IMAGE_BYTES, "video-references": MAX_POST_BYTES,
 };
 
 function validValues(value) {
@@ -159,6 +159,11 @@ export function createWorkspaceStore(directory, remembersInputs) {
         ...clip, ...(source.profile && { width: source.profile.width, height: source.profile.height, loras: source.loras ?? source.profile.loras }),
       }));
       return persistedWorkspace(values, await remembersInputs());
+    },
+    async approvedVideo(id) {
+      const values = await readState();
+      const saved = imageHistory(values).find(item => item.id === id && item.panel === "video" && !item.originalVideo);
+      return saved?.image ?? values[clipsKey]?.find(clip => clip.id === id)?.image;
     },
     async videoSource(id) {
       return (await readState())[clipsKey]?.find((clip) => clip.id === id)?.source;

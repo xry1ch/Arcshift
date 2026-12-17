@@ -2,6 +2,7 @@ import { createEditMedia } from "./edit-media.js";
 import { createCompletionSound } from "./completion-sound.js";
 import { createI2iMedia } from "./i2i-media.js";
 import { createPostMedia, usesPostSeed, postUpscaler } from "./post-media.js";
+import { setupSoundtrack } from "./soundtrack.js";
 import { createVideoMedia } from "./video-media.js";
 import { videoEnhanceSetting, videoEnhanceFields } from "./video-size.js";
 import { setupVideoTemplates } from "./video-templates.js";
@@ -431,7 +432,7 @@ function renderSavedImages() {
     open.title = title + "\n" + workflow + " · " + entry.image.filename;
     open.setAttribute("aria-label", (video ? "View saved video · " : "View saved image · ") + title);
     const output = { ...entry.image, url: savedImageUrl(entry.image), media_type: video ? "video" : "image" };
-    open.addEventListener("click", () => selectPreview({ ...entry, fromHistory: true, state: { status: "saved", images: [output] } }));
+    open.addEventListener("click", () => selectPreview({ ...entry, fromHistory: true, state: { status: "saved", images: [output], originalVideo: entry.originalVideo } }));
     const thumb = row.querySelector("img");
     if (video) {
       row.querySelector(".queue-history-thumb use").setAttribute("href", "#heading-video");
@@ -1099,7 +1100,7 @@ function setControl(element, value) {
   if (element.id === "steps-slider") element.max = Math.max(64, Math.min(Number(value) || 0, Number($("#steps").max)));
   if (element.type === "checkbox") element.checked = value;
   else if (element.type === "radio") {
-    element.checked = element.value === value;
+    element.checked = element.value === String(value);
     if (element.checked) syncSelectionIndicator(element.closest(".segment-options"));
   }
   else element.value = value ?? "";
@@ -1527,6 +1528,10 @@ function syncButtons() {
   $("#animate").disabled = reviewBusy;
   $("#animate-label").textContent = animatingJob && job === animatingJob ? "Copying first frame…" : "Animate";
   const preview = transferablePreview();
+  const savedVideo = panel === "video" && job?.panel === "video" && jobState === "saved" && preview?.media_type === "video";
+  $("#open-soundtrack").hidden = !savedVideo || !!job?.state.originalVideo;
+  $("#open-soundtrack").disabled = reviewBusy;
+  $("#compare-audio").hidden = !savedVideo || !job?.state.originalVideo;
   $("#send-preview").hidden = !preview;
   $("#send-preview").disabled = reviewBusy;
   $("#send-preview-label").textContent = sendingPreview ? "Sending…" : "Send to";
@@ -2353,6 +2358,8 @@ function showPreviewMediaInfo(width, height) {
 
 function transferablePreview() {
   if (!previewUrl || !["approval", "saved"].includes(jobState)) return null;
+  const original = job?.state.originalVideo;
+  if (original && previewUrl === savedImageUrl(original)) return { ...original, url: previewUrl };
   return [approval?.images?.[0], job?.state?.images?.[0]].find((image) => image?.url === previewUrl && ["image", "video"].includes(image.media_type)) || null;
 }
 
@@ -2527,6 +2534,7 @@ function updateStatus(state) {
   jobState = state.status;
   if (job && state.sourceImage) job.sourceImage = state.sourceImage;
   const stageLabels = {
+    features: "Loading audio features", sound_model: "Loading MMAudio",
     "19:1": "Loading model", "19:13": "Loading text encoder", "19:4": "Loading VAE",
     "55": "Applying LoRAs", "36": "LM Studio is enhancing the prompt", "6": "Preparing prompt",
     "17": "Preparing negative prompt", "16": "Preparing KREA 2", "2": "Generating image",
@@ -2534,7 +2542,7 @@ function updateStatus(state) {
     "51": "LM Studio is describing the source", character_describe: "LM Studio is describing the source", resize: "Resizing source image", encode: "Encoding source image",
     dit: "Loading SeedVR2", upscale_vae: "Loading SeedVR2 VAE", upscale: "Upscaling", components: "Reading video frames",
     upscale_model: "Loading upscale model", upscale_resize: "Resizing upscaled image",
-    scaled_video: "Reassembling video", colors: "Adjusting image", processed: "Processing media",
+    scaled_video: "Reassembling video", video_effects: "Applying video effects", colors: "Adjusting image", processed: "Processing media",
     h3_model: "Loading MiniMax H3", h3_clip: "Loading text encoder", h3_vae: "Loading video VAE", h3_audio_vae: "Loading audio VAE", h3_enhance: "Enhancing prompt…", h3_conditioning: "Preparing H3 prompt and first frame", h3_refmod_apply: "Applying visual RefMod", h3_sample: "Generating video and audio", h3_decode: "Decoding video", h3_audio: "Decoding audio", h3_loras: "Applying H3 LoRAs",
     h3_load_state: "Loading previous video and audio latents", h3_continue: "Preparing H3 continuation", h3_trim: "Removing repeated frames", h3_save_state: "Saving continuation state",
     h3_upscale_loader: "Loading H3 latent upscaler", h3_upscale: "Upscaling video latents",
@@ -2547,6 +2555,7 @@ function updateStatus(state) {
     refmod_vae: "Loading H3 video VAE", refmod_extract: "Encoding photos", refmod_save: "Saving RefMod",
     source: "Loading source image", reference: "Loading reference image", reference_encode: "Encoding source image", reference_2_encode: "Encoding reference image", crop: "Preparing edit area", composite: "Blending edit area",
   };
+  const audioJob = job?.label === "Enhance audio";
   const identityStage = /^swap_identity_/.test(state.node ?? "") ? "Preparing character references" : "";
   const referenceStage = /^h3_ref_image_\d+_detect$/.test(state.node) ? "Isolating the person with SAM3"
     : /^h3_ref_video_/.test(state.node) ? "Preparing video reference" : "";
@@ -2554,10 +2563,10 @@ function updateStatus(state) {
   const labels = {
     idle: "",
     queued: state.position > 0 ? `Queued · position ${state.position}` : "Queued",
-    running: state.steps ? `${job?.refmodCreation || identityStage ? "Encoding photos" : "Generating"} · ${state.step} of ${state.steps} steps`
+    running: audioJob ? (state.steps ? `Enhancing audio · ${state.step} of ${state.steps}` : "Enhancing audio…") : state.steps ? `${job?.refmodCreation || identityStage ? "Encoding photos" : "Generating"} · ${state.step} of ${state.steps} steps`
       : identityStage || referenceStage || stageLabels[state.node] || (job?.refmodCreation ? "Preparing RefMod…" : "Preparing image…"),
     approval: "Awaiting approval",
-    saved: voice ? "Voice preview ready" : state.refmod ? "RefMod saved" : "Saved",
+    saved: state.originalVideo ? "Enhanced copy saved" : voice ? "Voice preview ready" : state.refmod ? "RefMod saved" : "Saved",
     discarded: "Discarded",
     canceled: "Canceled",
     failed: state.error || "Could not complete the image.",
@@ -2570,7 +2579,10 @@ function updateStatus(state) {
   $("#job-status").className = `job-status ${display}`;
   approval = state.approval || null;
   if (approval?.images?.[0]) showImage(approval.images[0].url, approval.images[0].media_type);
-  if (state.images?.[0]) showImage(state.images[0].url, state.images[0].media_type);
+  if (state.images?.[0]) {
+    $("#compare-audio [value=enhanced]").checked = true;
+    showImage(state.images[0].url, state.images[0].media_type);
+  }
   const running = display === "running";
   const waiting = display === "queued";
   $("#working-overlay").hidden = !!previewUrl || !(running || waiting || display === "saving" || display === "canceling");
@@ -3873,7 +3885,7 @@ document.addEventListener("input", (event) => {
   const path = element.dataset.setting;
   if (!path || !settings || (element.type === "radio" && !element.checked)) return;
   if (isTemperatureNumber(element) && !element.validity.valid) return;
-  const value = element.type === "checkbox" ? element.checked : ["number", "range"].includes(element.type) || path === "processingMP" ? Number(element.value) : element.value;
+  const value = element.type === "checkbox" ? element.checked : ["number", "range"].includes(element.type) || path === "processingMP" || path === "post.targetFps" ? Number(element.value) : element.value;
   set(path, value);
   if (panel === "post" && path.startsWith("post.")) postMedia.changed(path);
   if (path === "lm.preset" && value !== "custom") {
@@ -4058,6 +4070,19 @@ const videoDirector = createVideoDirector({
   async renderSequence(id) {
     try { queueJob(await api("/api/video/sequence", { id })); }
     catch (failure) { error(failure.message, "#result-error"); }
+  },
+});
+setupSoundtrack({
+  api, queueJob, current: () => job,
+  switchVersion(original) {
+    const player = $("#preview-video");
+    const time = player.ended ? 0 : player.currentTime, playing = !player.paused;
+    const image = original ? job.state.originalVideo : job.state.images[0];
+    showImage(savedImageUrl(image), "video");
+    player.currentTime = time;
+    if (playing) player.play().catch(() => {});
+    $("#result-note").textContent = image.filename;
+    syncButtons();
   },
 });
 videoMedia = createVideoMedia({ getSettings: () => panel === "video" ? settings : profileSettings.get("video"), isActive: () => panelActive("video"), onBusyChange: syncButtons, fillSelect, setControl,

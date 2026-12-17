@@ -44,7 +44,8 @@ export function insertDirection(text) {
 export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange, fillSelect, setControl, previewVoice }) {
   let source, busy = false, version = 0, loading;
   let reference, referenceBusy = false, referenceVersion = 0;
-  let ending, references = [], mediaBusy = false, catalog;
+  const frames = { "last-frame": null, "ref-first-frame": null };
+  let references = [], mediaBusy = false, catalog;
   const config = () => getSettings();
   const profileControls = $("#video-profiles");
   profileControls.onchange = (event) => {
@@ -61,6 +62,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   function referenceProblem() {
     if (!catalog?.nodes.includes("MiniMaxH3ReferenceToVideo")) return "Update ComfyUI to use REF2VA.";
     if (!config()?.refModel) return "Add a MiniMax H3 REF2VA model and refresh the connection.";
+    if (frames["ref-first-frame"] && !catalog.nodes.includes("MiniMaxH3AddGuide")) return "Update ComfyUI or remove the first frame to use REF2VA.";
     if (references.some((item) => item.kind === "video" && (!catalog.nodes.includes("ArcshiftH3VideoReference") || !supportsQuality(item.quality ?? "native")))) {
       return "Restart ComfyUI through Arcshift to use these video settings.";
     }
@@ -108,10 +110,10 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     megapixels.setAttribute("aria-valuetext", `${megapixelsLabel}${megapixelsOutput.title ? `. ${megapixelsOutput.title}` : ""}`);
     megapixels.style.setProperty("--range-fill", `${(megapixels.valueAsNumber - minMP) / (maxMP - minMP) * 100}%`);
     $("#video-dimensions").classList.toggle("sr-only", value.scaleMode === "dimensions");
-    const size = videoDimensions(value, source?.bitmap);
+    const size = videoDimensions(value, value.mode === "ref2va" ? frames["ref-first-frame"] : source?.bitmap);
     $("#video-dimensions").textContent = value.mode === "i2va" && !source && value.scaleMode === "mp" ? "Attach a first frame to use its aspect ratio." : size && Number.isFinite(size.width + size.height) ? `${size.width} × ${size.height} px` : "Choose a valid video size.";
-    const frames = videoFrames(value.duration);
-    $("#video-timing").textContent = Number.isFinite(frames) ? `Output: ~${(frames / 24).toFixed(2)} s at 24 fps` : "";
+    const frameCount = videoFrames(value.duration);
+    $("#video-timing").textContent = Number.isFinite(frameCount) ? `Output: ~${(frameCount / 24).toFixed(2)} s at 24 fps` : "";
     onBusyChange();
   }
   async function readAttachment(file) {
@@ -123,14 +125,14 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     return { ...image, name: file.name || "Image" };
   }
   const refError = (message = "") => error(message, "#video-ref-error");
-  const framePicker = $("#last-frame-pick"), refPicker = $("#video-ref-pick");
-  function showEnding(image) {
-    if (ending) URL.revokeObjectURL(ending.url);
-    ending = image;
+  function showFrame(slot, image) {
+    if (frames[slot]) URL.revokeObjectURL(frames[slot].url);
+    frames[slot] = image && { ...image, url: URL.createObjectURL(image.blob) };
+    const framePicker = $("#" + slot + "-pick");
     const thumbnail = framePicker.querySelector("img");
-    thumbnail.hidden = $("#last-frame-remove").hidden = !ending;
-    framePicker.querySelector("span").hidden = !!ending;
-    if (ending) thumbnail.src = ending.url;
+    thumbnail.hidden = $("#" + slot + "-remove").hidden = !image;
+    framePicker.querySelector("span").hidden = !!image;
+    if (image) thumbnail.src = frames[slot].url;
     else thumbnail.removeAttribute("src");
   }
   function referenceControls(row, item, index) {
@@ -232,17 +234,25 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     try { await writeDraftAsset("video-references", references.map(({ url, ...item }) => item)); }
     catch { refError("Could not save references. They are available for this session."); }
   }
-  async function addMedia(files, last) {
+  async function addMedia(files, slot) {
     if (mediaBusy || !files.length) return;
     mediaBusy = true; onBusyChange();
-    const report = last ? error : refError;
+    const report = slot === "last-frame" ? error : refError;
     report();
     try {
-      const pending = last ? [] : [...references];
+      if (slot) {
+        if (!isImageFile(files[0])) throw new Error("Choose an image for this frame.");
+        const { blob, name, bitmap } = await readAttachment(files[0]);
+        const frame = { blob, name, width: bitmap.width, height: bitmap.height };
+        bitmap.close();
+        showFrame(slot, frame);
+        await writeDraftAsset("video-" + slot, frame);
+        return;
+      }
+      const pending = [...references];
       let total = pending.reduce((size, item) => size + item.blob.size, 0);
-      for (const file of last ? files.slice(0, 1) : files) {
+      for (const file of files) {
         const kind = isImageFile(file) ? "image" : /\.(wav|mp3|flac)$/i.test(file.name) ? "audio" : "video";
-        if (last && kind !== "image") throw new Error("Choose an image for the last frame.");
         if (pending.filter((item) => item.kind === kind).length >= REFERENCE_LIMITS[kind]) throw new Error(`Use up to ${REFERENCE_LIMITS[kind]} ${kind} references.`);
         if (kind === "video" && !/\.(mp4|mov|webm|mkv|avi)$/i.test(file.name)) throw new Error("Choose an image, MP4, MOV, WebM, MKV, AVI, MP3, FLAC or WAV.");
         if (kind === "audio" && file.size > 64 * 1024 ** 2) throw new Error("Use audio files up to 64 MB.");
@@ -255,14 +265,9 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
         if (total > 256 * 1024 ** 2) throw new Error("Keep all references together under 256 MB.");
         pending.push({ kind, blob, name: file.name });
       }
-      if (last) {
-        showEnding({ ...pending[0], url: URL.createObjectURL(pending[0].blob) });
-        await writeDraftAsset("video-last-frame", pending[0]);
-      } else {
-        references = pending.map((item) => item.url ? item : { ...item, url: URL.createObjectURL(item.blob) });
-        renderReferences(); await saveReferences();
-        return true;
-      }
+      references = pending.map((item) => item.url ? item : { ...item, url: URL.createObjectURL(item.blob) });
+      renderReferences(); await saveReferences();
+      return true;
     } catch (failure) { report(failure.message); }
     finally { mediaBusy = false; refresh(); }
   }
@@ -336,7 +341,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
         dialogue.close();
       } else {
         const prompt = dialogueText(tag);
-        if (upload && !await addMedia([blob], false)) throw new Error("Could not add the recording. Check your reference limits.");
+        if (upload && !await addMedia([blob])) throw new Error("Could not add the recording. Check your reference limits.");
         if (tag) $('#video-mode [value="ref2va"]').click();
         dialogue.close();
         insertDirection(prompt);
@@ -347,24 +352,30 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   };
   async function restoreMedia() {
     try {
-      const last = await readDraftAsset("video-last-frame");
-      if (last) showEnding({ ...last, url: URL.createObjectURL(last.blob) });
+      for (const slot of Object.keys(frames)) {
+        const image = await readDraftAsset("video-" + slot);
+        if (image) showFrame(slot, image);
+      }
       references = ((await readDraftAsset("video-references")) || []).map((item) => ({ ...item, url: URL.createObjectURL(item.blob) }));
-      renderReferences();
+      renderReferences(); refresh();
     } catch { refError("Could not restore the video references."); }
   }
-  $("#last-frame-remove").onclick = async () => {
-    showEnding(null);
-    try { await writeDraftAsset("video-last-frame", null); } catch { error("Could not remove the stored last frame."); }
-  };
-  for (const [picker, field, last] of [[framePicker, $("#last-frame-file"), true], [refPicker, $("#video-ref-files"), false]]) {
+  for (const slot of [...Object.keys(frames), null]) {
+    const picker = slot ? $("#" + slot + "-pick") : $("#video-ref-pick");
+    const field = slot ? $("#" + slot + "-file") : $("#video-ref-files");
+    if (slot) $("#" + slot + "-remove").onclick = async () => {
+      if (mediaBusy) return;
+      const report = slot === "last-frame" ? error : refError;
+      showFrame(slot, null); report(); refresh();
+      try { await writeDraftAsset("video-" + slot, null); } catch { report("Could not remove the stored frame."); }
+    };
     picker.onclick = () => field.click();
-    field.onchange = () => { addMedia([...field.files], last); field.value = ""; };
+    field.onchange = () => { addMedia([...field.files], slot); field.value = ""; };
     picker.ondragover = (event) => { event.preventDefault(); picker.classList.add("drag-over"); };
     picker.ondragleave = () => picker.classList.remove("drag-over");
-    picker.ondrop = (event) => { event.preventDefault(); picker.classList.remove("drag-over"); addMedia([...event.dataTransfer.files], last); };
+    picker.ondrop = (event) => { event.preventDefault(); picker.classList.remove("drag-over"); addMedia([...event.dataTransfer.files], slot); };
     picker.onpaste = (event) => {
-      if (event.clipboardData.files.length) { event.preventDefault(); event.stopPropagation(); addMedia([...event.clipboardData.files], last); }
+      if (event.clipboardData.files.length) { event.preventDefault(); event.stopPropagation(); addMedia([...event.clipboardData.files], slot); }
     };
   }
   async function uploadStill(item, label, purpose) {
@@ -513,15 +524,17 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
         return { enhanceReference: context.name };
       }
       if (snapshot.mode === "ref2va") {
+        const first = frames["ref-first-frame"];
         const items = [];
         for (const { kind, blob, soundtrack, identityOnly, quality } of structuredClone(references)) {
           const asset = kind === "image" ? await uploadStill({ blob }, kind, "reference") : await uploadVideoAsset(blob, kind, kind, "reference");
           items.push({ kind, name: asset.name, soundtrack, identityOnly, quality });
         }
-        return { references: items };
+        const frame = first && await uploadStill(first, "first frame");
+        return { references: items, source: frame?.name, sourceType: frame?.type, sourceLabel: first?.name };
       }
       if (!source || busy) throw new Error("Attach a first-frame image.");
-      const firstFrame = source, last = ending;
+      const firstFrame = source, last = frames["last-frame"];
       const frame = await uploadImage(firstFrame, "first frame");
       const end = last && await uploadStill(last, "last frame");
       return { source: frame.name, sourceType: frame.type, sourceLabel: firstFrame.name,

@@ -24,9 +24,40 @@ export const VIDEO_CLASSES = ["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoad
 export const VIDEO_CONTINUATION_CLASSES = ["ArcshiftH3LoadAVState", "ArcshiftH3ContinueAV", "ArcshiftH3TrimContinuation", "ArcshiftH3SaveAVState"];
 export const DEROPE_CLASSES = ["H3JerkOracle", "H3TimeSmear", "H3V2VInit", "H3InjectSchedule", "H3ExactRecover", "H3AudioSmear", "VAEEncode", "VAEEncodeAudio"];
 export const VIDEO_OPTIONAL_CLASSES = [...VIDEO_CONTINUATION_CLASSES, "MiniMaxH3ReferenceToVideo", "ArcshiftH3VideoReference", "ArcshiftH3MaskedContext", "ArcshiftH3RenderSequence", "ArcshiftH3ImportClip", "ArcshiftH3UnloadTextEncoder", "ArcshiftH3UnloadModel", "ArcshiftH3SamplingHeadroom",
-  "CheckpointLoaderSimple", "CLIPTextEncode", "SAM3_Detect", "ArcshiftH3Identity", "ArcshiftH3EncoderHeadroom",
+  "MiniMaxH3AddGuide", "CheckpointLoaderSimple", "CLIPTextEncode", "SAM3_Detect", "ArcshiftH3Identity", "ArcshiftH3EncoderHeadroom",
   "LatentUpscaleModelLoader", "MiniMaxH3LatentUpscaleWithModel", "ArcshiftH3TakeTiming", "ArcshiftH3DialoguePreview",
-  ...DEROPE_CLASSES, "RIFE VFI", "ArcshiftH3RifeTiming"];
+  ...DEROPE_CLASSES, "RIFE VFI", "ArcshiftH3RifeTiming", "ArcshiftEnhanceAudio",
+  "MMAudioModelLoader", "MMAudioFeatureUtilsLoader", "MMAudioSampler"];
+
+export function buildSoundtrack(settings, catalog, original) {
+  if (!original || original.type !== "output" || !/\.mp4$/i.test(original.filename)) throw new InputError("Choose an approved H3 video.");
+  if (!catalog.nodes.includes("ArcshiftEnhanceAudio")) throw new InputError("Restart ComfyUI with the updated Arcshift audio node.");
+  const level = number(settings.level, "Background level", 0, 1);
+  const follow_motion = boolean(settings.followMotion, "Follow motion");
+  const description = text(settings.description, "Background sounds", 500).trim();
+  const usedSeed = seed(0, true, "Effects seed");
+  const inputs = {
+    filename: original.filename, subfolder: original.subfolder || "", level, follow_motion, seed: usedSeed,
+    description: description || (follow_motion ? "" : "Quiet natural ambience, soft background room tone"),
+    filename_prefix: "EnhancedAudio", metadata: true,
+  };
+  const graph = { "69": { class_type: "ArcshiftEnhanceAudio", inputs } };
+  if (level) {
+    if (!catalog.nodes.includes("MMAudioSampler")) throw new InputError("Install ComfyUI-MMAudio or set the background level to zero.");
+    const model = name => file(name + ".safetensors", catalog.mmaudio ?? [], "MMAudio " + name);
+    graph.sound_model = { class_type: "MMAudioModelLoader", inputs: {
+      mmaudio_model: model("mmaudio_large_44k_v2_fp16"), base_precision: "fp16",
+    } };
+    graph.features = { class_type: "MMAudioFeatureUtilsLoader", inputs: {
+      vae_model: model("mmaudio_vae_44k_fp16"), synchformer_model: model("mmaudio_synchformer_fp16"),
+      clip_model: model("apple_DFN5B-CLIP-ViT-H-14-384_fp16"), mode: "44k", precision: "fp16",
+    } };
+    inputs.model = ["sound_model", 0];
+    inputs.features = ["features", 0];
+  }
+  return { ...checkedVideo(graph, catalog, usedSeed), originalVideo: original };
+}
+
 const CONTEXT_FRAMES = 39;
 const STATE_PREFIX = "arcshift-h3";
 const LEGACY_STATE_PREFIX = "workflow-studio-h3";
@@ -218,11 +249,13 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
   const enhanceWithFirstFrame = enhance && mode === "i2va" && boolean(settings.enhanceUseFirstFrame ?? true, "Send input image to LM Studio");
   if (!enhanceWithFirstFrame && !prompt.trim()) throw new InputError("Describe the video you want to generate.");
   if (mode === "i2va" && !inputAssetReference(asset?.name)) throw new InputError("Attach a first-frame image for I2VA.");
+  const firstFrame = mode === "i2va" || (references && !checkpoint && !take && !options.dialogue) ? asset : null;
+  if (firstFrame && !inputAssetReference(firstFrame.name)) throw new InputError("Attach a valid first frame.");
   if (settings.scaleMode === "mp") {
     number(settings.megapixels, "Megapixels", 0.1, 16);
-    if (mode !== "i2va") { number(settings.width, "Canvas width", 32, 4096, true); number(settings.height, "Canvas height", 32, 4096, true); }
+    if (!firstFrame) { number(settings.width, "Canvas width", 32, 4096, true); number(settings.height, "Canvas height", 32, 4096, true); }
   }
-  const dimensions = videoDimensions(settings, mode === "i2va" ? asset : null);
+  const dimensions = videoDimensions(settings, firstFrame);
   if (!dimensions) throw new InputError("Choose a valid video size.");
   const { width, height } = dimensions;
   number(width, "Video width", 32, 4096, true); number(height, "Video height", 32, 4096, true);
@@ -256,13 +289,13 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
   }
   add("h3_lora_fix", "H3AdaLNLoRAFix", { model, mode: workflow.patches.loraFix }); model = ["h3_lora_fix", 0];
   const conditioning = { clip: ["h3_clip", 0], vae: ["h3_vae", 0], prompt, width, height, length };
-  if (mode === "i2va") {
+  if (firstFrame) {
     // WebcamCapture loads an existing still without enumerating ComfyUI's input folder.
     if (asset.type === "temp") loadTemporaryImage("source", asset.name);
     else add("source", "LoadImage", { image: asset.name });
     add("h3_first_frame", "ImageScale", { image: ["source", 0], width, height, upscale_method: "lanczos", crop: "center" });
-    conditioning.first_frame = ["h3_first_frame", 0];
-    if (options.lastFrame) {
+    if (!references) conditioning.first_frame = ["h3_first_frame", 0];
+    if (!references && options.lastFrame) {
       const last = options.lastFrame;
       if (!inputAssetReference(last.name)) throw new InputError("Attach a valid last frame.");
       if (last.type === "temp") loadTemporaryImage("h3_last_frame", last.name);
@@ -319,6 +352,10 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
   add("h3_conditioning", references ? "MiniMaxH3ReferenceToVideo" : "MiniMaxH3ImageToVideo", conditioning);
   let positive = applyVisualRefmod(graph, settings, catalog, ["h3_conditioning", 0], "h3");
   let target = ["h3_conditioning", 1];
+  if (references && firstFrame) {
+    add("h3_first_guide", "MiniMaxH3AddGuide", { positive, latent: target, vae: ["h3_vae", 0], image: ["h3_first_frame", 0], frame_idx: 0 });
+    positive = ["h3_first_guide", 0];
+  }
   const canCapture = !take && !options.dialogue && length >= CONTEXT_FRAMES && VIDEO_CONTINUATION_CLASSES.every((name) => catalog.nodes.includes(name));
   if (checkpoint && !canCapture) throw new InputError("Continuing this clip requires the H3 continuation nodes.");
   const steps = number(settings.steps, "Steps", 1, 10000, true);

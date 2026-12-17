@@ -21,11 +21,13 @@ const REPOST_LOOK = "Social Media Repost";
 const COMFY_REPOST_LOOK = "Twitter repost";
 export const LOW_PRESETS = { [REPOST_LOOK]: [25, 55, 10, 15], "Old phone": [50, 35, 35, 25], "Heavily reposted": [45, 85, 20, 35] };
 export const UPSCALE_SCALES = Array.from({ length: 13 }, (_, index) => 1 + index / 4);
-const DEFAULT_EFFECTS = { upscale: false, colors: false, finish: false, downgrade: false };
+const VIDEO_EFFECTS = ["deflicker", "interpolation", "motionBlur", "filmGrain"];
+const DEFAULT_EFFECTS = Object.fromEntries(["upscale", "colors", "finish", ...VIDEO_EFFECTS, "downgrade"].map(key => [key, false]));
 const EFFECTS = Object.keys(DEFAULT_EFFECTS);
 export const POST_DEFAULTS = { post: {
   effects: DEFAULT_EFFECTS, mediaType: "image", seed: up.seed, randomSeed: true,
   scale: 2, videoUpscaler: "seedvr2", rtxQuality: "HIGH",
+  deflickerStrength: 60, targetFps: 48, shutterAngle: 180, grainAmount: 20,
   imageUpscaler: "seedvr2", upscaleModel: "",
   videoBatch: 5, colorCorrection: up.color_correction,
   temporalOverlap: 0, inputNoise: 0, latentNoise: 0,
@@ -77,6 +79,9 @@ export function buildPostPrompt(settings, catalog, asset) {
   if (!config || typeof config !== "object") throw new InputError("Post Processing settings are missing.");
   const media = choice(config.mediaType, ["image", "video"], "Media type");
   const effects = postEffects(config);
+  const videoEffects = VIDEO_EFFECTS.some(key => effects[key]);
+  if (videoEffects && media !== "video") throw new InputError("These effects require a video.");
+  if (effects.interpolation && !catalog.rife) throw new InputError("Install ComfyUI Frame Interpolation with RIFE VFI and rife49.pth, then restart ComfyUI.");
   if (media === "video" && effects.colors) throw new InputError("Image Processing accepts images.");
   if (media === "video" && effects.finish) throw new InputError("Photo Finish accepts images.");
   if (!inputAssetReference(asset?.name, POST_INPUT) || asset.mediaType !== media || (media === "image") !== asset.name.endsWith(".png")) throw new InputError("Attach a source for this media type.");
@@ -92,7 +97,7 @@ export function buildPostPrompt(settings, catalog, asset) {
     return ["alpha", 0];
   }
   if (media === "image" && engine !== "model") output = joinAlpha(output);
-  const usesSharedSeed = engine === "seedvr2" || effects.downgrade;
+  const usesSharedSeed = engine === "seedvr2" || effects.downgrade || effects.filmGrain;
   let usedSeed = 0;
   if (usesSharedSeed) {
     usedSeed = config.randomSeed === true ? randomInt(0, 2 ** 32) : seed(config.seed, config.randomSeed, "Post Processing seed");
@@ -132,10 +137,21 @@ export function buildPostPrompt(settings, catalog, asset) {
       output = joinAlpha(["upscale_resize", 0]);
     }
     if (media === "video") {
-      const id = effects.downgrade ? "scaled_video" : "processed";
+      const id = effects.downgrade || videoEffects ? "scaled_video" : "processed";
       add(id, "CreateVideo", { images: output, audio: ["components", 1], fps: ["components", 2], bit_depth: ["components", 3], color_space: ["components", 4] });
       output = [id, 0];
     }
+  }
+  if (videoEffects) {
+    add("video_effects", "ArcshiftVideoEffects", {
+      video: output,
+      deflicker: effects.deflicker ? number(config.deflickerStrength, "Deflicker strength", 1, 100, true) : 0,
+      fps: effects.interpolation ? choice(config.targetFps, [30, 48, 60], "Target frame rate") : 0,
+      shutter: effects.motionBlur ? number(config.shutterAngle, "Shutter angle", 1, 360, true) : 0,
+      grain: effects.filmGrain ? number(config.grainAmount, "Film grain", 1, 100, true) : 0,
+      seed: effects.filmGrain ? usedSeed : 0,
+    });
+    output = ["video_effects", 0];
   }
   if (effects.colors) {
     if (!config.colors || typeof config.colors !== "object") throw new InputError("Color settings are missing.");

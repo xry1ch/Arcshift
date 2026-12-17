@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { buildVideoPrompt, buildVideoFinish, buildSequencePrompt, buildVideoImport, trackVideoTime, VIDEO_CONTINUATION_CLASSES, VIDEO_OPTIONAL_CLASSES, VIDEO_DEFAULTS, VIDEO_ENHANCE_NODE, VIDEO_ENHANCE_INSTRUCTIONS } from "../video.mjs";
+import { buildVideoPrompt, buildVideoFinish, buildSequencePrompt, buildVideoImport, buildSoundtrack, trackVideoTime, VIDEO_CONTINUATION_CLASSES, VIDEO_OPTIONAL_CLASSES, VIDEO_DEFAULTS, VIDEO_ENHANCE_NODE, VIDEO_ENHANCE_INSTRUCTIONS } from "../video.mjs";
 import { maxExtension, promptReferenceTags, referenceTags, videoDimensions, videoFrames, VIDEO_CONTEXTS } from "../public/video-size.js";
 import { postAsset } from "../post.mjs";
 import { createApp } from "../server.mjs";
@@ -13,6 +13,28 @@ import { makePng } from "./png.mjs";
 const imageBytes = makePng(321, 481), asset = postAsset(imageBytes, "image");
 const values = (extra = {}) => ({ ...structuredClone(VIDEO_DEFAULTS), prompt: "A paper boat floats across a quiet pond. Birds sing nearby.", ...extra });
 const director = { ...CATALOG, nodes: [...CATALOG.nodes, ...VIDEO_OPTIONAL_CLASSES, "LoadAudio"] };
+
+test("audio enhancement keeps the approved source and skips MMAudio at zero background level", () => {
+  const settings = { level: 0, followMotion: false, description: "" };
+  const original = { filename: "VideoSequence_00001_.mp4", subfolder: "Cuts", type: "output" };
+  const { prompt, originalVideo } = buildSoundtrack(settings, director, original);
+  assert.deepEqual(originalVideo, original);
+  assert.deepEqual(Object.keys(prompt), ["69"]);
+  assert.equal(prompt["69"].class_type, "ArcshiftEnhanceAudio");
+  assert.equal(prompt["69"].inputs.subfolder, "Cuts");
+  assert.equal(prompt["69"].inputs.follow_motion, false);
+  assert.throws(() => buildSoundtrack(settings, director, { ...original, type: "temp" }), /approved/);
+  assert.throws(() => buildSoundtrack({ ...settings, level: 1.1 }, director, original), /level/);
+  assert.throws(() => buildSoundtrack({ ...settings, level: 0.3 }, director, original), /MMAudio/);
+  const mmaudio = ["mmaudio_large_44k_v2_fp16", "mmaudio_vae_44k_fp16", "mmaudio_synchformer_fp16",
+    "apple_DFN5B-CLIP-ViT-H-14-384_fp16"].map(name => name + ".safetensors");
+  const full = buildSoundtrack({ ...settings, followMotion: true, description: "Rain", level: 0.3 }, { ...director, mmaudio }, original).prompt;
+  assert.deepEqual(full["69"].inputs.model, ["sound_model", 0]);
+  assert.deepEqual(full["69"].inputs.features, ["features", 0]);
+  assert.equal(full["69"].inputs.follow_motion, true);
+  assert.equal(full["69"].inputs.description, "Rain");
+  assert.equal(full.h3_sample, undefined);
+});
 
 test("video templates use the same reference numbering and prompts as the H3 graph", async () => {
   const catalog = JSON.parse(await readFile(new URL("../public/video-templates.json", import.meta.url), "utf8"));
@@ -33,6 +55,25 @@ test("video templates use the same reference numbering and prompts as the H3 gra
       assert.equal(graph.h3_conditioning.inputs.prompt, prompt);
     }
   }
+});
+
+test("REF2VA anchors an optional first frame without renumbering references or repeating it on continuation", () => {
+  const references = [{ kind: "image", name: asset.name }];
+  const settings = values({ mode: "ref2va", references, prompt: "The woman from <Picture 1> turns.", scaleMode: "mp", width: 960, height: 640 });
+  const frame = { ...asset, type: "temp" };
+  const graph = buildVideoPrompt(settings, director, frame).prompt;
+  assert.equal(graph.source.class_type, "WebcamCapture");
+  assert.equal(graph.h3_first_guide.class_type, "MiniMaxH3AddGuide");
+  assert.deepEqual(graph.h3_first_guide.inputs, { positive: ["h3_conditioning", 0], latent: ["h3_conditioning", 1],
+    vae: ["h3_vae", 0], image: ["h3_first_frame", 0], frame_idx: 0 });
+  assert.deepEqual(graph.h3_continue.inputs.positive, ["h3_first_guide", 0]);
+  assert.equal(graph.h3_conditioning.inputs.first_frame, undefined);
+  assert.deepEqual(graph.h3_conditioning.inputs["ref_images.ref_image_0"], ["h3_ref_image_0", 0]);
+  assert.ok(graph.h3_conditioning.inputs.width < graph.h3_conditioning.inputs.height);
+  assert.equal(buildVideoPrompt(settings, director, frame, null, "previous").prompt.h3_first_guide, undefined);
+  const legacy = { ...director, nodes: director.nodes.filter(name => name !== "MiniMaxH3AddGuide") };
+  assert.equal(buildVideoPrompt(settings, legacy).prompt.h3_first_guide, undefined);
+  assert.throws(() => buildVideoPrompt(settings, legacy, frame), /MiniMaxH3AddGuide/);
 });
 
 test("REF2VA pairs video soundtracks by slot and numbers them before standalone audio", () => {
@@ -342,11 +383,22 @@ test("H3 API shares visual RefMods with Pruna and applies them in both video mod
     mock.jobs.get(image.data.id).status = "approval";
     const state = (await call(`/api/jobs/${image.data.id}`)).data; assert.equal(state.approval.images[0].media_type, "video");
     const continuation = { id: image.data.id, prompt: "The boat keeps drifting and the camera follows.", duration: 4 };
+    const enhanceAudio = { id: image.data.id, level: 0, followMotion: false, description: "" };
+    assert.equal((await call("/api/video/enhance-audio", enhanceAudio)).status, 400);
     assert.equal((await call("/api/video/continue", continuation)).status, 404);
     await call("/api/decision", { id: image.data.id, requestId: state.approval.request_id, decision: "accept" });
     const saved = (await call(`/api/jobs/${image.data.id}`)).data;
     assert.equal(saved.status, "saved");
     assert.equal(saved.canContinueVideo, true);
+    const enhanced = await call("/api/video/enhance-audio", { ...enhanceAudio, filename: "untrusted.mp4" });
+    assert.equal(enhanced.status, 200, JSON.stringify(enhanced.data));
+    const audioJob = mock.jobs.get(enhanced.data.id);
+    assert.equal(audioJob.graph["69"].inputs.filename, saved.images[0].filename);
+    audioJob.status = "saved";
+    const copy = (await call("/api/jobs/" + enhanced.data.id)).data;
+    assert.equal(copy.originalVideo.filename, saved.images[0].filename);
+    assert.equal(copy.canContinueVideo, undefined);
+    assert.equal((await call("/api/video/enhance-audio", { ...enhanceAudio, id: enhanced.data.id })).status, 400);
     assert.equal((await call("/api/video/continue", { ...continuation, duration: 15 })).status, 400);
     const extension = await call("/api/video/continue", { ...continuation, refmod: "Voice", refmodStrength: 0, width: 32 });
     assert.equal(extension.status, 200, JSON.stringify(extension.data));

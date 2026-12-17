@@ -36,7 +36,7 @@ export function referenceTags(references) {
 
 export function videoDimensions(settings, source) {
   if (settings.scaleMode === "dimensions") return { width: settings.width, height: settings.height };
-  const ratio = settings.mode === "i2va" && source ? source.width / source.height : settings.width / settings.height;
+  const ratio = settings.mode !== "t2va" && source ? source.width / source.height : settings.width / settings.height;
   const pixels = settings.megapixels * 1_000_000;
   if (!Number.isFinite(ratio) || ratio <= 0 || !Number.isFinite(pixels) || pixels <= 0) return null;
   return { width: Math.max(32, Math.floor(Math.sqrt(pixels * ratio) / 32) * 32), height: Math.max(32, Math.floor(Math.sqrt(pixels / ratio) / 32) * 32) };

@@ -545,6 +545,7 @@ h1 .heading-icon { width: 22px; height: 22px; }
 .post-effect-body .segment-control .input-hint { margin-top: 8px; }
 .post-effect-body .segment-options span { min-height: 32px; padding-inline: 4px; font-size: 12px; }
 #post-rtx-options .segment-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+[data-post-effect="interpolation"] .segment-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #post-seedvr-options, #post-model-options { display: grid; gap: 12px; min-width: 0; }
 #post-model-presets .segment-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #post-model-presets .segment-options:not(:has(:checked))::before { display: none; }
@@ -565,8 +566,8 @@ h1 .heading-icon { width: 22px; height: 22px; }
 #video-profiles span { min-height: 32px; padding-inline: 2px; font-size: 12px; }
 #video-mode .video-mode-label { padding-inline: 2px; font-size: 12px; }
 .video-source .last-frame-heading { margin: 20px 0 8px; }
-#last-frame-pick { height: 48px; }
-#last-frame-pick:has(img:not([hidden])) { height: 112px; }
+#last-frame-pick, #ref-first-frame-pick { height: 48px; }
+#last-frame-pick:has(img:not([hidden])), #ref-first-frame-pick:has(img:not([hidden])) { height: 112px; }
 #video-ref-pick { height: 76px; margin-top: 12px; }
 #video-ref-list { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr)); gap: 8px; align-items: start; }
 .video-ref-row:has(img) { order: -1; }
@@ -658,6 +659,9 @@ dialog.director-dialog { width: 540px; max-height: 90dvh; overflow-y: auto; }
 .director-dialog form h2 { margin: 0; }
 .director-dialog form .preset-dialog-actions { margin-top: 0; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .director-dialog form .preset-cancel { margin-left: 0; }
+#soundtrack-source { overflow-wrap: anywhere; font-family: var(--mono-font); }
+#soundtrack-form fieldset { gap: 12px; }
+#compare-audio { font-size: 13px; }
 #dialogue-text { white-space: pre-wrap; line-height: 1.5; margin: 12px 0 0; }
 #dialogue-preview { display: grid; justify-items: center; gap: 12px; max-width: 100%; padding: 16px; }
 #preview-audio { width: min(320px, 100%); }

@@ -495,6 +495,10 @@
                     <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>References</h2><span class="quiet">REF2VA</span></div>
                     <label>Reference model<select id="video-ref-model" data-setting="refModel"></select></label>
                     <p class="input-hint" id="video-ref-hint"></p>
+                    <div class="section-heading last-frame-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>First frame <small class="quiet">Optional</small></h2><button id="ref-first-frame-remove" type="button" class="text-button" hidden>Remove</button></div>
+                    <input type="file" id="ref-first-frame-file" accept="image/*,.heic,.heif,.hif" hidden>
+                    <button id="ref-first-frame-pick" class="image-input" type="button" aria-label="Choose REF2VA first frame" aria-describedby="ref-first-frame-help"><span>Attach starting image</span><img alt="REF2VA first frame" hidden></button>
+                    <p class="input-hint" id="ref-first-frame-help">Guides the opening shot. Add separate references below for identity, motion or sound.</p>
                     <input type="file" id="video-ref-files" multiple accept="image/*,.heic,.heif,.hif,.mp4,.mov,.webm,.mkv,.avi,.mp3,.flac,.wav" hidden>
                     <button type="button" class="image-input" id="video-ref-pick"><span class="video-drop-content"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg><span><strong>Add references</strong><small>9 images, 3 videos and 3 audio files</small></span></span></button>
                     <div id="video-ref-error" class="error-message" role="alert" hidden></div>
@@ -616,6 +620,69 @@
                         </section>
                       </div>
                     </div>
+                    <section class="post-effect" data-post-effect="deflicker" data-post-video hidden>
+                      <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Deflicker" data-setting="post.effects.deflicker"><span></span></label>
+                      <details class="post-effect-details">
+                        <summary>
+                          <svg class="heading-icon post-effect-icon" aria-hidden="true"><use href="#heading-tone"/></svg>
+                          <span class="post-effect-caption"><strong>Deflicker</strong><small>Smooth exposure changes</small></span>
+                          <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                        </summary>
+                        <div class="post-effect-body" data-post-effect-options="deflicker">
+                          <div id="post-deflicker" class="post-sliders"></div>
+                          <p class="input-hint">Reduce rapid brightness changes within each shot. Intentional flashes may soften.</p>
+                        </div>
+                      </details>
+                    </section>
+                    <section class="post-effect" data-post-effect="interpolation" data-post-video hidden>
+                      <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Frame Interpolation" data-setting="post.effects.interpolation"><span></span></label>
+                      <details class="post-effect-details">
+                        <summary>
+                          <svg class="heading-icon post-effect-icon" aria-hidden="true"><use href="#heading-timing"/></svg>
+                          <span class="post-effect-caption"><strong>Frame Interpolation</strong><small>RIFE · 48 fps</small></span>
+                          <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                        </summary>
+                        <div class="post-effect-body" data-post-effect-options="interpolation">
+                          <fieldset class="segment-control">
+                            <legend>Output frame rate</legend>
+                            <div class="segment-options">
+                              <label><input type="radio" name="post-fps" data-setting="post.targetFps" value="30"><span>30 fps</span></label>
+                              <label><input type="radio" name="post-fps" data-setting="post.targetFps" value="48"><span>48 fps</span></label>
+                              <label><input type="radio" name="post-fps" data-setting="post.targetFps" value="60"><span>60 fps</span></label>
+                            </div>
+                          </fieldset>
+                          <p class="input-hint">RIFE adds frames without slowing playback. Choose a rate above the source. For 24 fps footage, try 48 fps.</p>
+                        </div>
+                      </details>
+                    </section>
+                    <section class="post-effect" data-post-effect="motionBlur" data-post-video hidden>
+                      <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Motion Blur" data-setting="post.effects.motionBlur"><span></span></label>
+                      <details class="post-effect-details">
+                        <summary>
+                          <svg class="heading-icon post-effect-icon" aria-hidden="true"><use href="#heading-performance"/></svg>
+                          <span class="post-effect-caption"><strong>Motion Blur</strong><small>Soften movement</small></span>
+                          <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                        </summary>
+                        <div class="post-effect-body" data-post-effect-options="motionBlur">
+                          <div id="post-motionBlur" class="post-sliders"></div>
+                          <p class="input-hint">Shutter angle controls the length of the blur. Try 180° for natural motion.</p>
+                        </div>
+                      </details>
+                    </section>
+                    <section class="post-effect" data-post-effect="filmGrain" data-post-video hidden>
+                      <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Film Grain" data-setting="post.effects.filmGrain"><span></span></label>
+                      <details class="post-effect-details">
+                        <summary>
+                          <svg class="heading-icon post-effect-icon" aria-hidden="true"><use href="#heading-finish"/></svg>
+                          <span class="post-effect-caption"><strong>Film Grain</strong><small>Fine monochrome texture</small></span>
+                          <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                        </summary>
+                        <div class="post-effect-body" data-post-effect-options="filmGrain">
+                          <div id="post-filmGrain" class="post-sliders"></div>
+                          <p class="input-hint">Add subtle, changing texture. Lock the seed below to repeat the pattern.</p>
+                        </div>
+                      </details>
+                    </section>
                     <section class="post-effect" data-post-effect="downgrade">
                       <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Low quality" data-setting="post.effects.downgrade"><span></span></label>
                       <details class="post-effect-details">
@@ -1155,6 +1222,11 @@
             <div class="progress-track" id="progress-track" hidden><div id="progress-fill"></div></div>
             <div class="review-toolbar" id="review-toolbar" role="group" aria-label="Preview actions" hidden>
               <button type="button" class="accept-button" id="continue-video" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 4v12l9-6zM16 5v10"/></svg>Continue video</button>
+              <button type="button" class="preview-secondary" id="open-soundtrack" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 8v4m4-8v12m4-14v16m4-12v8m4-6v4"/></svg>Enhance audio</button>
+              <div class="segment-options" id="compare-audio" role="radiogroup" aria-label="Compare audio" hidden>
+                <label><input type="radio" name="audio-version" value="original"><span>Original</span></label>
+                <label><input type="radio" name="audio-version" value="enhanced" checked><span>Enhanced</span></label>
+              </div>
               <div class="approval-actions" id="approval-actions" hidden>
                 <button type="button" class="accept-button" id="accept"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m4 10 4 4 8-8"/></svg>Approve and save</button>
                 <button type="button" class="preview-secondary" id="plan-regenerate" hidden>Regenerate clip</button>
@@ -1660,6 +1732,25 @@
       <p class="input-hint" id="import-clip-summary"></p>
       <div id="import-clip-error" class="error-message" role="alert" hidden></div>
       <div class="preset-dialog-actions"><button type="button" class="preset-cancel" data-close="import-clip-dialog">Cancel</button><button type="submit" class="accept-button" disabled>Prepare clip</button></div>
+    </form>
+  </dialog>
+  <dialog id="soundtrack-dialog" class="preset-dialog director-dialog" aria-labelledby="soundtrack-title">
+    <form id="soundtrack-form">
+      <h2 id="soundtrack-title">Enhance audio</h2>
+      <p class="input-hint" id="soundtrack-source"></p>
+      <p class="input-hint">ClearVoice cleans up speech. MMAudio replaces the background. The original video stays untouched.</p>
+      <fieldset>
+        <legend>Background sound</legend>
+        <div class="segment-options" role="radiogroup" aria-label="Background sound">
+          <label><input type="radio" name="mode" value="dialogue" checked><span>Dialogue</span></label>
+          <label><input type="radio" name="mode" value="motion"><span>Follow action</span></label>
+        </div>
+        <p id="soundtrack-hint" class="input-hint"></p>
+        <label>Describe the sounds (optional)<textarea name="description" rows="2" maxlength="500" placeholder="Soft wind, distant train wheels…"></textarea></label>
+        <div class="slider-field"><label for="mix-level">Background level</label><input id="mix-level" type="range" min="0" max="100" value="30" name="level"><output for="mix-level"></output></div>
+      </fieldset>
+      <div class="error-message" id="soundtrack-error" role="alert" hidden></div>
+      <div class="preset-dialog-actions"><button type="button" class="preset-cancel" data-close="soundtrack-dialog">Cancel</button><button type="submit" class="accept-button">Save enhanced copy</button></div>
     </form>
   </dialog>
   <dialog id="dialogue-dialog" class="preset-dialog director-dialog" aria-labelledby="dialogue-title">

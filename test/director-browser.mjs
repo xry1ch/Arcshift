@@ -122,6 +122,9 @@ try {
   await page.click("#inspector-tab-input");
   assert.equal(await page.inputValue("#video-ref-model"), model);
   assert.equal(await page.isDisabled("#generate"), true);
+  await page.setInputFiles("#ref-first-frame-file", { name: "opening.png", mimeType: "image/png", buffer: makePng(192, 128) });
+  await page.locator("#ref-first-frame-pick img").waitFor();
+  assert.equal(await page.isDisabled("#generate"), true);
   await openTemplates();
   await option("Replace person").hover();
   assert.match(await page.textContent("#template-needs"), /Needs <Video 1> <Picture 1>/);
@@ -209,6 +212,9 @@ try {
     mock.send({ type: "executing", data: { prompt_id: first, node, timestamp: mock.jobs.get(first).generationStarted + offset } });
   }
   assert.equal(graph.h3_conditioning.class_type, "MiniMaxH3ReferenceToVideo");
+  assert.equal(graph.h3_first_guide.class_type, "MiniMaxH3AddGuide");
+  assert.equal(graph.h3_first_guide.inputs.frame_idx, 0);
+  assert.equal(graph.source.class_type, "WebcamCapture");
   assert.equal(graph.h3_ref_image_0.class_type, "ArcshiftH3Identity");
   assert.equal(graph.h3_ref_video_0.inputs.quality, "balanced");
   assert.deepEqual(graph.h3_conditioning.inputs["ref_video_audios.ref_video_audio_0"], ["h3_ref_video_0", 1]);
@@ -219,6 +225,9 @@ try {
   await page.click("#video-timings summary");
   assert.match(await page.textContent("#video-timings p"), /Decode 1.3 s/);
   assert.equal(await page.locator(".video-ref-row").count(), 2);
+  await page.locator("#ref-first-frame-pick img").waitFor();
+  await page.click("#ref-first-frame-remove");
+  assert.equal(await page.isVisible("#ref-first-frame-pick img"), false);
   assert.ok(await identity.isChecked() && await balanced.isChecked() && await soundtrack.isChecked());
   assert.equal(await page.inputValue("#prompt"), prompt);
   await openTemplates();

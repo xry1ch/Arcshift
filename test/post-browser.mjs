@@ -87,7 +87,7 @@ try {
   await media("Image").check();
   assert.equal(await effect("upscale").isChecked(), false);
   assert.deepEqual(await page.locator("[data-post-effect]").evaluateAll((modules) => modules.map((module) => module.dataset.postEffect)),
-    ["upscale", "colors", "finish", "downgrade"], "The visible order matches the processing order");
+    ["upscale", "colors", "finish", "deflicker", "interpolation", "motionBlur", "filmGrain", "downgrade"], "The order matches the processing order");
   const postSeed = page.locator('[data-setting="post.seed"]');
   const randomPostSeed = page.getByRole("switch", { name: "Randomize seed", exact: true });
   const legacySettings = await page.request.post(origin + "/api/workspace/state", { data: {
@@ -297,7 +297,7 @@ try {
   });
   assert.equal(await page.locator("#generate").isDisabled(), true);
   assert.deepEqual(await page.locator("[data-post-effect]:visible").evaluateAll((modules) => modules.map((module) => module.dataset.postEffect)),
-    ["upscale", "downgrade"], "Video only displays compatible effects");
+    ["upscale", "deflicker", "interpolation", "motionBlur", "filmGrain", "downgrade"], "Video only displays compatible effects");
   assert.equal(await postFinish.isVisible(), false);
   await media("Image").check();
   assert.equal(await effect("finish").isChecked(), true);
@@ -330,6 +330,11 @@ try {
   assert.equal(await quality.isVisible(), false);
   assert.equal(await page.locator("#post-seedvr-options").isVisible(), true);
   await rtx.check();
+  for (const key of ["deflicker", "interpolation", "motionBlur", "filmGrain"]) await effect(key).check();
+  const rates = page.getByRole("group", { name: "Output frame rate" });
+  assert.ok(await rates.getByRole("radio", { name: "48 fps" }).isChecked());
+  await rates.getByRole("radio", { name: "60 fps" }).check();
+  assert.equal(await page.locator("#post-seed-row").isVisible(), true);
   await effect("downgrade").check();
   assert.equal(await page.locator("#post-seed-row").isVisible(), true);
   await openEffect("downgrade");
@@ -343,7 +348,9 @@ try {
   assert.equal(mock.jobs.get(videoLow).graph.processed.class_type, "ArcshiftLowQualityVideo");
   assert.equal(mock.jobs.get(videoLow).graph.processed.inputs.motion_smearing, 25);
   assert.equal(mock.jobs.get(videoLow).graph.processed.inputs.seed, upscaleSeed);
-  assert.deepEqual(mock.jobs.get(videoLow).graph.processed.inputs.video, [jobNode(videoLow, "CreateVideo")[0], 0]);
+  const combined = mock.jobs.get(videoLow).graph.video_effects;
+  assert.deepEqual(combined.inputs, { video: [jobNode(videoLow, "CreateVideo")[0], 0], deflicker: 60, fps: 60, shutter: 180, grain: 20, seed: upscaleSeed });
+  assert.deepEqual(mock.jobs.get(videoLow).graph.processed.inputs.video, ["video_effects", 0]);
   assert.equal(Object.values(mock.jobs.get(videoLow).graph).some((node) => node.class_type === "ArcshiftPhotoFinish"), false);
   mock.jobs.get(videoUpscale).status = "approval";
   await page.locator("#preview-video").waitFor({ state: "visible" });
