@@ -1,4 +1,4 @@
-import { videoFrames } from "./video-size.js";
+import { videoFrames, videoEnhanceSetting } from "./video-size.js";
 
 const limit = 4 * 1024 * 1024;
 const utf8 = new TextDecoder();
@@ -108,7 +108,7 @@ function graphSettings(graph) {
         prompt: enhance?.prompt ?? prompt, audioVae: get("audio_vae")?.vae_name, refImageSize: video.ref_image_size,
         steps: get("scheduler")?.steps, scheduler: get("scheduler")?.scheduler, sparseRatio: get("sparse")?.sparsity_ratio ?? 0,
         lowVram: !!get("low_attention"), h3Cache: !!get("cache"), unloadH3: !!get("unload_model"), unloadTextEncoder: !!get("unload_encoder"),
-        [mode === "i2va" ? "enhanceEnabled" : mode === "ref2va" ? "enhanceRefEnabled" : "enhanceTextEnabled"]: !!enhance,
+        [videoEnhanceSetting({ mode })]: !!enhance,
         enhanceModel: enhance?.model, enhanceTemperature: enhance?.temperature, enhanceUseFirstFrame: !!enhance?.image,
         loras: Array.isArray(stack) ? stack.map((l) => ({ name: l?.lora, strength: l?.str, enabled: l?.on })) : undefined,
       } };

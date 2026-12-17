@@ -4,6 +4,33 @@ export function isImageFile(file) {
   return file.type?.startsWith("image/") || /\.(png|jpe?g|webp|avif|gif|bmp|svg|tiff?|hei[cf]|hif)$/i.test(file.name || "");
 }
 
+const jpegPrefixLength = "data:image/jpeg;base64,".length;
+
+export function encodeCover(canvas, maxKiB) {
+  for (const quality of [0.86, 0.7, 0.52, 0.36]) {
+    const uri = canvas.toDataURL("image/jpeg", quality);
+    if (uri.length <= jpegPrefixLength + maxKiB * 1024 * 4 / 3) return uri;
+  }
+  throw new Error("Could not save this cover. Choose a different image.");
+}
+
+export async function prepareCover(file) {
+  const { bitmap } = await openImage(file);
+  try {
+    const scale = Math.min(1, 640 / Math.max(bitmap.width, bitmap.height));
+    const canvas = Object.assign(document.createElement("canvas"), {
+      width: Math.max(1, Math.round(bitmap.width * scale)),
+      height: Math.max(1, Math.round(bitmap.height * scale)),
+    });
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#131418";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return encodeCover(canvas, 96);
+  } finally { bitmap.close(); }
+}
+
 export async function clipboardImage() {
   let items;
   try { items = await navigator.clipboard?.read(); } catch {

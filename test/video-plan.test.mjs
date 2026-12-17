@@ -47,12 +47,32 @@ const start = { action: "start", mode: "auto", contextFrames: 39, transition: "b
   clips: [{ prompt: "Walk.", duration: 4 }, { prompt: "Turn.", duration: 2, loras: [] }, { prompt: "Stop.", duration: 3 }],
 };
 
+test("Enhance follows a sequence, can be switched off on resume, and works for standalone continuations", async (t) => {
+  const { call, jobs, waitFor } = await studio(t);
+  const enhance = { enabled: true, enhanceModel: "other-vision-model", enhanceTemperature: 0.28, enhanceSystemPrompt: "Keep it short." };
+  const { plan } = await call({ ...start, settings: { ...start.settings, ...enhance, enhanceTextEnabled: true } });
+  const first = jobs.get(plan.job.id);
+  assert.equal(first.graph.h3_enhance.inputs.prompt, "Walk.");
+  first.status = "approval";
+  const next = await waitFor((p) => p.completed.length === 1 && p.job);
+  const second = jobs.get(next.job.id);
+  assert.deepEqual(second.graph.h3_enhance.inputs, { model: enhance.enhanceModel, prompt: "Turn.", temperature: 0.28, system_prompt: "Keep it short." });
+  await call({ action: "pause", version: next.version });
+  second.status = "approval";
+  const paused = await waitFor((p) => p.completed.length === 2);
+  const { plan: last } = await call({ action: "resume", version: paused.version, enhance: { enabled: false } });
+  assert.equal(jobs.get(last.job.id).graph.h3_enhance, undefined);
+  const job = await call({ id: plan.job.id, prompt: "Jump.", duration: 3, enhance }, "/api/video/continue");
+  assert.equal(jobs.get(job.id).graph.h3_enhance.inputs.prompt, "Jump.");
+  assert.deepEqual(jobs.get(job.id).graph.h3_conditioning.inputs.prompt, ["h3_enhance", 0]);
+});
+
 test("Sequence reference tags are checked before submission and references follow the next shot", async (t) => {
   const { origin, call, jobs, waitFor } = await studio(t);
   const { name } = await fetch(origin + "/api/post-upload?kind=image&panel=video&purpose=reference", {
     method: "POST", headers: { "Content-Type": "image/png" }, body: makePng(256, 256),
   }).then((response) => response.json());
-  const settings = { ...start.settings, mode: "ref2va", refModel, references: [{ kind: "image", name }] };
+  const settings = { ...start.settings, mode: "ref2va", enhanceRefEnabled: true, refModel, references: [{ kind: "image", name }] };
   const clips = [{ prompt: "Look at <Picture 1>.", duration: 4 }, { prompt: "Turn to <Picture 2>.", duration: 4 }];
   await assert.rejects(call({ ...start, clips, settings }), /Clip 2.*Picture 2/);
   assert.equal(jobs.size, 0);
@@ -63,6 +83,7 @@ test("Sequence reference tags are checked before submission and references follo
   const next = await waitFor((p) => p.completed.length === 1 && p.job);
   const second = jobs.get(next.job.id);
   assert.deepEqual(second.graph.h3_ref_image_0, first.graph.h3_ref_image_0);
+  assert.equal(second.graph.h3_enhance.inputs.prompt, "Turn to <Picture 1>.");
   assert.equal(second.graph.h3_continue.inputs.transition, "lock");
 });
 

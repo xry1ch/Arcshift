@@ -253,6 +253,7 @@ try {
     await page.selectOption("#continuation-transition", transition);
     await page.fill("#continuation-seed", String(seed));
     if (seed === 12) {
+      await page.check("#continuation-enhance");
       await page.click("#continuation-add");
       await page.fill("#lora-search", "other H3/");
       await page.click("#lora-options button");
@@ -290,6 +291,7 @@ try {
     assert.deepEqual(extended.h3_encoder_headroom, graph.h3_encoder_headroom);
     assert.equal(extended.h3_continue.inputs.model_id, graph.h3_continue.inputs.model_id);
     if (seed === 12) {
+      assert.deepEqual(extended.h3_conditioning.inputs.prompt, ["h3_enhance", 0]);
       const [lora] = JSON.parse(extended.h3_loras.inputs.stack_data);
       assert.equal(lora.lora, "H3/other.safetensors");
       assert.equal(lora.str, 0.65);

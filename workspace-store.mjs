@@ -86,7 +86,7 @@ function persistedWorkspace(values, rememberInputs) {
   return stored;
 }
 
-async function ordinaryDirectory(path, create = false) {
+export async function ordinaryDirectory(path, create = false) {
   const stat = await lstat(path).catch((error) => {
     if (error.code !== "ENOENT") throw error;
   });

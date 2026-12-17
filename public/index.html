@@ -1197,7 +1197,67 @@
     </main>
   </div>
 
-  <dialog id="lora-dialog" class="lora-dialog" aria-labelledby="lora-dialog-title"><div class="dialog-heading"><div><h2 id="lora-dialog-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg><span class="heading-label">Add LoRA</span></h2></div><button type="button" class="icon-button" data-close="lora-dialog" aria-label="Close">×</button></div><label class="sr-only" for="lora-search">Search LoRAs</label><input type="search" id="lora-search" placeholder="Search by name or folder…" autocomplete="off"><div id="lora-options" class="lora-options"></div></dialog>
+  <dialog id="lora-dialog" class="lora-dialog" aria-labelledby="lora-dialog-title">
+    <div class="dialog-heading">
+      <h2 id="lora-dialog-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg><span class="heading-label">Add LoRA</span></h2>
+      <button type="button" class="icon-button" data-close="lora-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="lora-search-bar">
+      <svg class="heading-icon" aria-hidden="true" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.75"/><path d="m13 13 4.5 4.5"/></svg>
+      <input type="search" id="lora-search" aria-label="Search LoRAs" aria-controls="lora-options" placeholder="Search by name or folder…" autocomplete="off" autofocus>
+      <output id="lora-results" for="lora-search"></output>
+    </div>
+    <div id="lora-library-error" class="error-message" role="alert" hidden></div>
+    <div id="lora-options" class="lora-options"></div>
+  </dialog>
+  <template id="lora-card">
+    <div class="lora-card">
+      <button type="button" class="lora-option">
+        <span class="lora-art"><span aria-hidden="true"></span><img loading="lazy" alt="" hidden></span>
+        <strong></strong><small></small><span class="sr-only"></span>
+      </button>
+      <button type="button" class="lora-favorite"><svg class="heading-icon" aria-hidden="true"><use href="#template-star"/></svg></button>
+      <a target="_blank" rel="noopener noreferrer" hidden><svg class="heading-icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M8 4H4v12h12v-4M10 10l7-7m-6 0h6v6"/></svg></a>
+      <button type="button" class="lora-manage" aria-haspopup="dialog"><svg class="heading-icon" aria-hidden="true"><use href="#heading-edit"/></svg></button>
+    </div>
+  </template>
+  <dialog class="preset-dialog" id="lora-editor" aria-labelledby="lora-editor-title">
+    <form>
+      <h2 id="lora-editor-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-edit"/></svg>Manage LoRA</h2>
+      <p id="lora-editor-name"></p>
+      <div class="lora-cover-fields">
+        <input type="file" id="lora-file" accept="image/*" hidden>
+        <button type="button" id="lora-cover" title="Choose cover image" aria-label="Choose cover image">
+          <span><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Choose cover</span>
+          <img alt="" hidden>
+        </button>
+        <div>
+          <button type="button" class="character-media-button" id="lora-paste"><svg class="heading-icon" aria-hidden="true"><use href="#character-paste-icon"/></svg>Paste cover</button>
+          <button type="button" class="text-button" id="lora-clear">Remove cover</button>
+          <span class="input-hint">Or press Ctrl+V</span>
+        </div>
+      </div>
+      <label>Source URL<input id="lora-url" type="url" maxlength="2048" placeholder="https://civitai.com/models/…" autocomplete="off"></label>
+      <div class="error-message" role="alert" hidden></div>
+      <div class="preset-dialog-actions">
+        <button type="button" id="lora-delete" class="deny-button heading-with-icon" aria-haspopup="dialog"><svg class="heading-icon" aria-hidden="true"><use href="#heading-trash"/></svg>Delete</button>
+        <button type="button" class="preset-cancel" data-close="lora-editor">Cancel</button>
+        <button type="submit" class="accept-button">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="preset-dialog" id="lora-confirm" aria-labelledby="lora-confirm-title">
+    <form>
+      <h2 id="lora-confirm-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-trash"/></svg>Delete LoRA from disk?</h2>
+      <p id="lora-delete-path"></p>
+      <p>This permanently deletes the file for all workflows and ComfyUI. Presets and characters that use it will need a replacement.</p>
+      <div class="error-message" role="alert" hidden></div>
+      <div class="preset-dialog-actions">
+        <button type="button" class="preset-cancel" data-close="lora-confirm" autofocus>Cancel</button>
+        <button type="submit" class="deny-button">Delete file</button>
+      </div>
+    </form>
+  </dialog>
   <template id="pruna-image-slot-template">
     <div class="pruna-image-slot">
       <input type="file" accept="image/*,.heic,.heif,.hif" hidden>
@@ -1503,6 +1563,11 @@
             <label>Previous frames<select id="plan-context"></select></label>
           </div>
           <p id="plan-method" class="input-hint"></p>
+          <div class="director-enhance">
+            <label for="plan-enhance" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-enhance"/></svg>Enhance prompts</label>
+            <label class="switch"><input id="plan-enhance" type="checkbox" aria-describedby="plan-enhance-hint"><span></span></label>
+            <p class="input-hint" id="plan-enhance-hint">Use LM Studio and your Enhance preset for each pending clip.</p>
+          </div>
           <section id="plan-global">
             <h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>Global LoRAs <span class="count-badge"></span></h3>
             <p class="input-hint">Shared by all clips unless customized.</p>
@@ -1655,6 +1720,11 @@
             <div class="module-heading"><label for="continue-video-prompt">What happens next?</label><button class="template-trigger" id="continuation-templates" type="button" popovertarget="video-templates">Templates<svg class="heading-icon" aria-hidden="true"><use href="#template-chevron"/></svg></button></div>
             <textarea id="continue-video-prompt" rows="5" maxlength="10000" required autofocus></textarea>
             <div class="template-applied" id="continuation-applied" hidden><span role="status"></span><button type="button" class="text-button">Undo</button></div>
+          </div>
+          <div class="director-enhance">
+            <label for="continuation-enhance" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-enhance"/></svg>Enhance prompt</label>
+            <label class="switch"><input id="continuation-enhance" type="checkbox" aria-describedby="continuation-enhance-hint"><span></span></label>
+            <p class="input-hint" id="continuation-enhance-hint">Use LM Studio and your Enhance preset for this continuation.</p>
           </div>
           <div class="slider-field"><label for="continue-video-duration">New footage</label><input id="continue-video-duration" type="range" min="1" max="14" step="1" value="4"><output for="continue-video-duration"></output></div>
           <div id="continuation-options">
@@ -1845,10 +1915,7 @@
             <label>Name<input id="character-profile-name-input" type="text" maxlength="80" autocomplete="off" required autofocus></label>
             <div class="character-lora-field">
               <label for="character-profile-lora">Character LoRA</label>
-              <label class="sr-only" for="character-profile-lora-search">Search LoRAs</label>
-              <input id="character-profile-lora-search" type="search" placeholder="Search by name or folder…" autocomplete="off" aria-controls="character-profile-lora">
-              <select id="character-profile-lora" required><option value="">Select a LoRA</option></select>
-              <p class="input-hint" id="character-profile-lora-status" role="status" hidden></p>
+              <button type="button" id="character-profile-lora" aria-haspopup="dialog"><span>Select a LoRA</span><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg></button>
             </div>
             <label>
               <span>Trigger word <span class="quiet">Optional</span></span>

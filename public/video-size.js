@@ -4,6 +4,12 @@ export const VIDEO_CONTEXTS = [22, 39, 56, 73, 90];
 export const REFERENCE_LIMITS = { image: 9, video: 3, audio: 3 };
 export const REFERENCE_QUALITIES = ["fast", "balanced", "quality", "native"];
 
+export const videoEnhanceSetting = ({ mode }) => mode === "ref2va" ? "enhanceRefEnabled" : mode === "t2va" ? "enhanceTextEnabled" : "enhanceEnabled";
+
+export function videoEnhanceFields({ enhanceModel, enhanceTemperature, enhanceSystemPrompt, lm }) {
+  return { enhanceModel, enhanceTemperature, enhanceSystemPrompt, lm };
+}
+
 export function maxExtension(context) {
   return Math.floor((videoFrames(MAX_VIDEO_SECONDS) - context) / 24);
 }

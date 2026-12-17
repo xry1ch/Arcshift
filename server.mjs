@@ -25,6 +25,7 @@ import { createCharacterProfileStore } from "./character-profile-store.mjs";
 import { buildCharacterSwapPrompt, CHARACTER_SWAP_CLASSES, CHARACTER_SWAP_DEFAULTS, CHARACTER_SWAP_MODELS, CHARACTER_SWAP_OUTPUT, CHARACTER_SWAP_UPSAMPLER_CLASSES, characterSwapInput, characterSwapModels, characterSwapUpsampler } from "./character-swap.mjs";
 import { createCharacterSwapStore } from "./character-swap-store.mjs";
 import { createImageLibrary } from "./image-library.mjs";
+import { createLoraLibrary } from "./lora-library.mjs";
 import { buildPostPrompt, POST_DEFAULTS, POST_CLASSES, POST_INPUT, AUDIO_INPUT, POST_OUTPUT, MAX_POST_BYTES, COLOR_FIELDS, LOW_FIELDS, LOW_PRESETS, postAsset } from "./post.mjs";
 import { APP_ID, APP_NAME, APP_REPOSITORY, APP_VERSION, SERVER_VERSION } from "./server-version.mjs";
 import { createGitHubReleaseCheck } from "./github-releases.mjs";
@@ -34,6 +35,7 @@ import { REFMOD_NODES, STUDIO_REFMODS_DIRECTORY, checkUserRefmodDirectory, delet
 import { createPresetStore } from "./preset-store.mjs";
 import { createWorkspaceStore } from "./workspace-store.mjs";
 import { createVideoPlan } from "./video-plan.mjs";
+import { videoEnhanceSetting, videoEnhanceFields } from "./public/video-size.js";
 import { captureSavedImage, historySettingsWithoutInputs, savedImageEntry } from "./saved-images.mjs";
 import { setupGenerationModels, setupHardware, setupLoraDirectories } from "./onboarding-generation.mjs";
 import { createOnboardingDownloads } from "./onboarding-downloads.mjs";
@@ -108,6 +110,7 @@ const queueTitles = {
   i2i: "Image 2 Image", character: "Character", "character-swap": "Character Swap", video: "Video Generation", post: "Post Processing",
 };
 const onboardingPreviewReads = new Set([
+  "/api/loras", "/api/loras/cover",
   "/api/health", "/api/update", "/github", "/api/setup", "/api/setup/installations", "/api/bootstrap", "/api/presets", "/api/workspace/state", "/api/character/profiles",
   "/api/character-swap/profiles", "/api/pasted-images", "/api/setup/hardware", "/api/setup/image-models", "/api/setup/lora-folders", "/api/setup/storage",
 ]);
@@ -203,9 +206,13 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   const releases = createGitHubReleaseCheck({ repository: APP_REPOSITORY, version: APP_VERSION, fetchRelease: releaseFetch });
   const presets = createPresetStore(presetsFile);
   const workspaceParentFile = presetsFile ?? setupProgressFile;
-  const workspaceStore = createWorkspaceStore(workspaceDirectory ??
-    (workspaceParentFile ? dirname(workspaceParentFile) : join(tmpdir(), `arcshift-workspace-${clientId}`)),
-  async () => (await setupProgress())?.rememberInputs !== false);
+  workspaceDirectory ??= workspaceParentFile ? dirname(workspaceParentFile) : join(tmpdir(), `arcshift-workspace-${clientId}`);
+  const workspaceStore = createWorkspaceStore(workspaceDirectory, async () => (await setupProgress())?.rememberInputs !== false);
+  const loraLibrary = createLoraLibrary(workspaceDirectory, setupModelsDirectory, async () => {
+    const loaders = ["LoraLoader", "LoraLoaderModelOnly"];
+    return (await Promise.all(loaders.map(async (loader) =>
+      nodeOptions((await comfy("/object_info/" + loader).catch(() => ({})))[loader], "lora_name")))).flat();
+  });
   const characterProfiles = createCharacterProfileStore(characterProfilesFile);
   const characterSwapProfiles = createCharacterSwapStore(characterSwapDirectory);
   // Normal sessions keep using the configured ComfyUI roots. Preview scans must stay local.
@@ -948,6 +955,33 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     return { status: "missing" };
   }
 
+  async function prepareVideoEnhance(settings, currentCatalog) {
+    let enhanceReference;
+    if (settings[videoEnhanceSetting(settings)] === true) {
+      const { node, models, visionModels, optional, temperatureSupported, connectionOptionsSupported } =
+        await videoEnhanceOptions({ connection: settings.lm });
+      if (!models.length) throw new InputError("Start the LM Studio Local Server and make a language model available.");
+      if (settings.enhanceModel === "" || settings.enhanceModel === undefined) settings.enhanceModel = models[0];
+      const vision = visionModels.includes(settings.enhanceModel);
+      if (!vision) settings.enhanceUseFirstFrame = false;
+      const withReference = vision && settings.mode === "t2va" && settings.enhanceReference != null;
+      if (((settings.mode !== "i2va" || settings.enhanceUseFirstFrame === false) && !optional?.image)
+        || (withReference && !optional?.reference_image)) {
+        throw new InputError("Restart ComfyUI using Start Arcshift.bat to load Arcshift's Video Enhance node.", 502);
+      }
+      currentCatalog.videoEnhanceModels = models;
+      currentCatalog.videoEnhanceTemperature = temperatureSupported;
+      currentCatalog.videoEnhanceConnection = connectionOptionsSupported;
+      currentCatalog.nodes.push(node);
+      if (withReference) {
+        const name = settings.enhanceReference;
+        if (inputAssetReference(name)?.subfolder !== "") throw new InputError("Attach an Enhance reference image.");
+        enhanceReference = await postInput(name, "image", "temp");
+      }
+    }
+    return enhanceReference;
+  }
+
   async function queueVideo(settings, clientResponse) {
     const generate = async () => {
       const currentCatalog = await catalog("video");
@@ -960,29 +994,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         settings.references = videoReferences(settings.references);
         for (const { name, kind } of settings.references) await postInput(name, kind);
       }
-      let enhanceReference;
-      if ((settings.mode === "ref2va" ? settings.enhanceRefEnabled : settings.mode === "t2va" ? settings.enhanceTextEnabled : settings.enhanceEnabled) === true) {
-        const { node, models, visionModels, optional, temperatureSupported, connectionOptionsSupported } =
-          await videoEnhanceOptions({ connection: settings.lm });
-        if (!models.length) throw new InputError("Start the LM Studio Local Server and make a language model available.");
-        if (settings.enhanceModel === "" || settings.enhanceModel === undefined) settings.enhanceModel = models[0];
-        const vision = visionModels.includes(settings.enhanceModel);
-        if (!vision) settings.enhanceUseFirstFrame = false;
-        const withReference = vision && settings.mode === "t2va" && settings.enhanceReference != null;
-        if (((settings.mode !== "i2va" || settings.enhanceUseFirstFrame === false) && !optional?.image)
-          || (withReference && !optional?.reference_image)) {
-          throw new InputError("Restart ComfyUI using Start Arcshift.bat to load Arcshift's Video Enhance node.", 502);
-        }
-        currentCatalog.videoEnhanceModels = models;
-        currentCatalog.videoEnhanceTemperature = temperatureSupported;
-        currentCatalog.videoEnhanceConnection = connectionOptionsSupported;
-        currentCatalog.nodes.push(node);
-        if (withReference) {
-          const name = settings.enhanceReference;
-          if (inputAssetReference(name)?.subfolder !== "") throw new InputError("Attach an Enhance reference image.");
-          enhanceReference = await postInput(name, "image", "temp");
-        }
-      }
+      const enhanceReference = await prepareVideoEnhance(settings, currentCatalog);
       const dialogue = settings.dialoguePreview === true;
       return submit(buildVideoPrompt(settings, currentCatalog, asset, enhanceReference, "", { lastFrame, dialogue }),
         { clientResponse, panel: "video", settings, ...(dialogue && { fallbackLabel: "Voice preview" }) });
@@ -998,18 +1010,22 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     return source;
   }
 
-  async function continueVideo({ id, prompt, duration, queueLabel, contextFrames = 39, transition, seed, loras,
+  async function continueVideo({ id, prompt, duration, queueLabel, contextFrames = 39, transition, seed, loras, enhance,
     unloadTextEncoder = VIDEO_DEFAULTS.unloadTextEncoder, unloadH3 = VIDEO_DEFAULTS.unloadH3 }, clientResponse) {
     const source = await videoSource(id);
     if (contextFrames > source.frames) throw new InputError("Select a shorter context for this clip.");
     const settings = { ...VIDEO_DEFAULTS, ...source.profile, mode: source.profile.references ? "ref2va" : "t2va",
       loras: loras === undefined ? source.loras ?? source.profile.loras : loras,
-      enhanceTextEnabled: false, enhanceRefEnabled: false, prompt, duration, randomSeed: seed == null, seed, unloadTextEncoder, unloadH3 };
-    const generate = async () => submit(buildVideoPrompt(settings, await catalog("video"), null, null, source.checkpoint, {
-      contextFrames, transition, chainLoras: source.profile.loras,
-    }), {
-      clientResponse, panel: "video", settings, queueLabel, fallbackLabel: "Continue video",
-    });
+      prompt, duration, randomSeed: seed == null, seed, unloadTextEncoder, unloadH3 };
+    settings[videoEnhanceSetting(settings)] = enhance?.enabled === true;
+    if (enhance?.enabled === true) Object.assign(settings, videoEnhanceFields(enhance));
+    const generate = async () => {
+      const models = await catalog("video");
+      await prepareVideoEnhance(settings, models);
+      return submit(buildVideoPrompt(settings, models, null, null, source.checkpoint, {
+        contextFrames, transition, chainLoras: source.profile.loras,
+      }), { clientResponse, panel: "video", settings, queueLabel, fallbackLabel: "Continue video" });
+    };
     return typeof settings.refmod === "string" && settings.refmod ? withRefmod(settings.refmod, generate) : generate();
   }
 
@@ -1424,6 +1440,14 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           clientResponse: response, panel: "video", fallbackLabel: "Finish clip",
         });
         json(await (take.profile.refmod && options.method !== "rife" ? withRefmod(take.profile.refmod, finish) : finish()));
+      } else if (request.method === "GET" && url.pathname === "/api/loras") {
+        json(await loraLibrary.read());
+      } else if (request.method === "POST" && url.pathname === "/api/loras") {
+        json(await loraLibrary.update(await body(request, 150_000)));
+      } else if (request.method === "GET" && url.pathname === "/api/loras/cover") {
+        const bytes = await loraLibrary.cover(url.searchParams.get("id"));
+        response.writeHead(200, { "Content-Type": "image/jpeg" });
+        response.end(bytes);
       } else if (request.method === "GET" && url.pathname === "/api/video/plan") {
         json(videoPlan.read(url.searchParams.get("version")));
       } else if (request.method === "POST" && url.pathname === "/api/video/plan") {

@@ -3,11 +3,12 @@ import { createCompletionSound } from "./completion-sound.js";
 import { createI2iMedia } from "./i2i-media.js";
 import { createPostMedia } from "./post-media.js";
 import { createVideoMedia } from "./video-media.js";
+import { videoEnhanceSetting, videoEnhanceFields } from "./video-size.js";
 import { setupVideoTemplates } from "./video-templates.js";
 import { createVideoDirector } from "./video-director.js";
 import { setupSequenceBuilder } from "./sequence-builder.js";
 import { setupSizePicker } from "./size-picker.js";
-import { pickLora } from "./lora-picker.js";
+import { pickLora, setupLoraPicker } from "./lora-picker.js";
 import { readMediaSettings } from "./media-settings.js";
 import { createPrunaMedia } from "./pruna-media.js";
 import { createCharacterMedia } from "./character-media.js";
@@ -168,7 +169,6 @@ let sendingPreview = false;
 let lastContinuableVideo = read("lastContinuableVideo", "video");
 let animatingJob;
 let videoModelDiscovery, imageModelDiscovery, characterModelDiscovery;
-const videoEnhanceSetting = (values) => values.mode === "ref2va" ? "enhanceRefEnabled" : values.mode === "t2va" ? "enhanceTextEnabled" : "enhanceEnabled";
 const isTemperatureNumber = (element) => element.type === "number" && ["lm.temperature", "enhanceTemperature"].includes(element.dataset.setting);
 let pollTimer;
 let queueSaveTimer;
@@ -2207,6 +2207,20 @@ function selectSavedPreset(character, name) {
   else { loraPresetName = name; store("loraPreset", name); renderLoraPresets(); }
 }
 
+setupLoraPicker(api, (name) => {
+  const { loras, loraChoices } = bootstrap.catalog;
+  for (const list of [loras, loraChoices]) {
+    const index = list?.indexOf(name);
+    if (index >= 0) list.splice(index, 1);
+  }
+  for (const row of $$(".adapter-row")) {
+    if (row.dataset.name === name) row.querySelector(".adapter-name span").textContent = "Missing · " + basename(name);
+  }
+  if (panel === "character") characterProfiles.refreshLoras();
+  renderLoras();
+  syncButtons();
+});
+
 function openLoraPicker(lora = null) {
   if (!bootstrap?.catalog) { error("Connect to ComfyUI to view available LoRAs."); return; }
   pickLora(bootstrap.catalog.loraChoices ?? bootstrap.catalog.loras ?? [], lora?.name, (name) => {
@@ -2691,11 +2705,16 @@ function clearQueueFeedback() {
   queueFeedbackTimer = undefined;
 }
 
+function videoEnhancement(enabled) {
+  if (!enabled) return { enabled };
+  return { enabled, ...videoEnhanceFields(settings),
+    enhanceSystemPrompt: videoPresets().find((item) => item.id === settings.enhancePreset)?.text };
+}
+
 async function prepareVideo(values) {
   const enhance = values[videoEnhanceSetting(values)] === true;
-  if (enhance) values.enhanceSystemPrompt = videoPresets().find((item) => item.id === values.enhancePreset)?.text;
+  if (enhance) values.enhanceSystemPrompt ??= videoEnhancement(true).enhanceSystemPrompt;
   const useVision = enhance && videoModelHasVision(values);
-  if (enhance && !useVision) values.enhanceUseFirstFrame = false;
   Object.assign(values, await videoMedia.prepare(values, useVision));
 }
 
@@ -2761,6 +2780,7 @@ const continueDuration = $("#continue-video-duration");
 const continueClose = $("#continue-video-close");
 function openContinuation(id, filename) {
   videoDirector.configure(id, bootstrap?.catalog?.nodes);
+  $("#continuation-enhance").checked = settings[videoEnhanceSetting(settings)];
   continueDialog.dataset.source = id;
   $("#continue-video-source").textContent = filename;
   continuePrompt.value = "";
@@ -2782,6 +2802,7 @@ $("#continue-video-form").addEventListener("submit", async (event) => {
   try {
     const queueLabel = rememberInputs ? `Continue · ${prompt.replace(/\s+/g, " ").slice(0, 89)}` : undefined;
     queueJob(await api("/api/video/continue", { id: continueDialog.dataset.source, prompt, duration: continueDuration.valueAsNumber,
+      enhance: videoEnhancement($("#continuation-enhance").checked),
       queueLabel, unloadTextEncoder: settings.unloadTextEncoder, unloadH3: settings.unloadH3, ...videoDirector.continuation() }));
     continueDialog.close();
   } catch (failure) { presetError("#continue-video-error", failure.message); }
@@ -4041,7 +4062,7 @@ videoMedia = createVideoMedia({ getSettings: () => panel === "video" ? settings 
   if (panel === "video") { syncControls(); saveSettings(); }
 } });
 const sequenceBuilder = setupSequenceBuilder({
-  api, prepareVideo, getSettings: () => structuredClone(settings), getCatalog: () => bootstrap?.catalog,
+  api, prepareVideo, videoEnhancement, getSettings: () => structuredClone(settings), getCatalog: () => bootstrap?.catalog,
   path: videoDirector.path, currentId: () => job?.id, stopped: () => shuttingDown || stopped,
   onChange(plan) {
     if (plan) videoDirector.restoreClips(plan.completed);

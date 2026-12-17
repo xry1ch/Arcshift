@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DEFAULTS, InputError, number, choice, file, seed, text, boolean, lmNodeOptions } from "./workflow.mjs";
-import { videoDimensions, videoFrames, extensionFrames, MAX_VIDEO_SECONDS, VIDEO_CONTEXTS, maxExtension, REFERENCE_LIMITS, REFERENCE_QUALITIES, referenceTags, promptReferenceTags } from "./public/video-size.js";
+import { videoDimensions, videoFrames, extensionFrames, MAX_VIDEO_SECONDS, VIDEO_CONTEXTS, maxExtension, REFERENCE_LIMITS, REFERENCE_QUALITIES, referenceTags, promptReferenceTags, videoEnhanceSetting } from "./public/video-size.js";
 import { saveVideoInputs } from "./video-output.mjs";
 import { REFMOD_DEFAULTS, applyVisualRefmod } from "./refmod-library.mjs";
 import { inputAssetReference } from "./images.mjs";
@@ -214,7 +214,7 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
   const references = mode === "ref2va" ? videoReferences(settings.references) : null;
   choice(settings.scaleMode, ["mp", "dimensions"], "Scale mode");
   const prompt = videoPromptText(settings.prompt, references);
-  const enhance = (mode === "ref2va" ? settings.enhanceRefEnabled : mode === "t2va" ? settings.enhanceTextEnabled : settings.enhanceEnabled) === true;
+  const enhance = settings[videoEnhanceSetting(settings)] === true;
   const enhanceWithFirstFrame = enhance && mode === "i2va" && boolean(settings.enhanceUseFirstFrame ?? true, "Send input image to LM Studio");
   if (!enhanceWithFirstFrame && !prompt.trim()) throw new InputError("Describe the video you want to generate.");
   if (mode === "i2va" && !inputAssetReference(asset?.name)) throw new InputError("Attach a first-frame image for I2VA.");
