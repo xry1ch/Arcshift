@@ -2202,7 +2202,7 @@ dialog.refmod-modal { padding: 0; overflow: hidden; }
 .lora-option strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; font-weight: 550; line-height: 1.4; }
 .lora-option small { font-size: 11px; color: var(--muted); margin-top: auto; }
 .lora-art {
-  position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1.55; margin-bottom: 8px;
+  position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; margin-bottom: 8px;
   isolation: isolate; overflow: hidden; background: var(--monitor);
 }
 .lora-art:has(img[hidden]) {
@@ -2216,7 +2216,7 @@ dialog.refmod-modal { padding: 0; overflow: hidden; }
   transform: rotate(-16deg) translate(-10%, -5%);
 }
 .lora-art:has(img[hidden])::after { transform: rotate(12deg) translate(9%, 6%); }
-.lora-art img, #lora-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lora-art img, #lora-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .lora-card > :is(button:not(.lora-option), a) {
   position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
   border-radius: var(--field-radius); background: #08090bd1; border: 1px solid #ffffff24; color: #eee;
@@ -2252,7 +2252,6 @@ dialog.refmod-modal { padding: 0; overflow: hidden; }
 @media (max-width: 540px) {
   .lora-dialog, #lora-editor, #lora-confirm { padding: 12px; }
   .lora-options { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
-  .lora-art { aspect-ratio: 1; }
   .lora-art span { font-size: 16px; }
   .lora-search-bar output { display: none; }
   #lora-editor .preset-dialog-actions { gap: 4px; }
