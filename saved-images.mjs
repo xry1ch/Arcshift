@@ -35,7 +35,7 @@ const fixSeed = (target, seed) => {
 export function captureSavedImage(panel, defaults, submitted, built, seeds, rememberInputs) {
   const { prompt: graph } = built;
   const settings = captureProfile(defaults, submitted);
-  const postSeedUsed = graph.upscale || ["ArcshiftLowQualityImage", "ArcshiftLowQualityVideo"].includes(graph.processed?.class_type);
+  const postSeedUsed = graph.upscale || graph.video_effects?.inputs.grain || ["ArcshiftLowQualityImage", "ArcshiftLowQualityVideo"].includes(graph.processed?.class_type);
   if (panel === "post") {
     if (postSeedUsed) fixSeed(settings.post, seeds.seed);
     fixSeed(settings.post?.finish, seeds.finishSeed);

@@ -27,6 +27,27 @@ const oneNode = (graph, classType) => {
   return { id, inputs };
 };
 
+test("video effects work independently and together without an upscaler", () => {
+  const catalog = { ...CATALOG, nodes: [...CATALOG.nodes, "ArcshiftVideoEffects"], rife: true };
+  const effects = { deflicker: true, interpolation: true, motionBlur: true, filmGrain: true };
+  const settings = suite(effects, "video");
+  Object.assign(settings.post, { targetFps: 60, seed: 4821, shutterAngle: 90 });
+  const graph = buildPostPrompt(settings, catalog, video).prompt;
+  assert.deepEqual(graph.video_effects.inputs, { video: ["source", 0], deflicker: 60, fps: 60, shutter: 90, grain: 20, seed: 4821 });
+  assert.deepEqual(graph["47"].inputs.video, ["video_effects", 0]);
+  assert.equal(graph.upscale, undefined);
+  for (const [effect, key] of Object.entries({ deflicker: "deflicker", interpolation: "fps", motionBlur: "shutter", filmGrain: "grain" })) {
+    const single = suite({ [effect]: true }, "video");
+    const inputs = buildPostPrompt(single, { ...catalog, rife: key === "fps" }, video).prompt.video_effects.inputs;
+    for (const control of ["deflicker", "fps", "shutter", "grain"]) assert.equal(inputs[control] > 0, key === control);
+    assert.throws(() => buildPostPrompt(suite({ [effect]: true }), catalog, image), /require a video/);
+  }
+  assert.throws(() => buildPostPrompt(settings, { ...catalog, rife: false }, video), /RIFE VFI/);
+  for (const invalid of [{ targetFps: 80 }, { shutterAngle: -1 }, { grainAmount: 101 }, { deflickerStrength: 1.5 }]) {
+    assert.throws(() => buildPostPrompt({ post: { ...settings.post, ...invalid } }, catalog, video));
+  }
+});
+
 test("the image suite chains all selected effects from the original alpha to a single review and save", () => {
   const settings = suite({ upscale: true, colors: true, finish: true, downgrade: true });
   Object.assign(settings.post, { scale: 1.5, seed: 2468, temporalOverlap: 17 });

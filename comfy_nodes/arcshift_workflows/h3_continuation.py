@@ -251,8 +251,8 @@ def _reference_length(count):
     return count - (count - 5) % 17
 
 
-def _sample_frames(container, begin, count):
-    # Keep only the two source frames bracketing each 24 fps timestamp.
+def _sample_frames(container, begin, count, fps=FPS):
+    # Keep only the two source frames bracketing each requested timestamp.
     stream = container.streams.video[0]
     stream.thread_type = "SLICE"
     interval = 1 / float(stream.average_rate or stream.guessed_rate or FPS)
@@ -271,7 +271,7 @@ def _sample_frames(container, begin, count):
             # At the midpoint the next frame becomes closer, even for variable frame rates.
             next_time = following.time if following.time is not None else time + interval
             boundary = (time + next_time) / 2
-        while begin + index / FPS < boundary:
+        while begin + index / fps < boundary:
             yield current
             index += 1
             if index == count:

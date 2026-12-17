@@ -31,7 +31,7 @@ from comfy_extras.nodes_video import SaveVideo
 from comfy_extras.nodes_minimax_h3 import MiniMaxH3ImageToVideo, MiniMaxH3ReferenceToVideo
 from comfy_nodes.arcshift_output import NODE_CLASS_MAPPINGS as ARCSHIFT_OUTPUT_NODES
 from comfy_nodes.arcshift_workflows import NODE_CLASS_MAPPINGS as ARCSHIFT_WORKFLOW_NODES
-from comfy_nodes.arcshift_workflows import h3_continuation
+from comfy_nodes.arcshift_workflows import h3_continuation, soundtrack
 from comfy_nodes.arcshift_workflows.image_approval import ArcshiftImageApproval, ArcshiftPreviewImage, _save_video_preview
 
 
@@ -310,6 +310,33 @@ async def check(directory):
     with av.open(tagged_path) as source:
         assert tag.keys() <= source.metadata.keys(), source.metadata
     _save_video_preview(InputImpl.VideoFromFile(tagged_path), directory, "review.mp4")
+    from comfy_nodes.arcshift_workflows import video_effects
+    effects = ARCSHIFT_WORKFLOW_NODES["ArcshiftVideoEffects"]().apply
+    def linear_rife(batch, multiplier):
+        samples = [a + (b - a) * (step / multiplier)
+                   for a, b in zip(batch, batch[1:]) for step in range(multiplier)]
+        return [*samples, batch[-1]]
+    with patch.object(video_effects, "_rife", side_effect=linear_rife):
+        for fps in (30, 48, 60):
+            output, = effects(InputImpl.VideoFromFile(tagged_path), 60, fps, 180, 20, 42)
+            parts = output.get_components()
+            assert parts.frame_rate == fps and len(parts.images) == round(6 * fps / 24)
+            assert parts.audio["sample_rate"] == 48000
+        source_video = NativeVideo.execute().result[0]
+        a = effects(source_video, 60, 48, 180, 20, 42)[0].get_components()
+        b = effects(source_video, 60, 48, 180, 20, 42)[0].get_components()
+        assert len(a.images) == 12 and torch.equal(a.images, b.images)
+        assert torch.equal(a.audio["waveform"], source_video.get_components().audio["waveform"])
+        # A hard cut straddling a batch boundary must never dissolve into gray.
+        sequence = [(torch.full((1, 1, 1), float(i >= 25)).numpy(), i in (0, 25)) for i in range(61)]
+        for ratio in (Fraction(5, 2), Fraction(1001, 400), Fraction(2)):
+            samples = list(video_effects._interpolate(sequence, ratio))
+            assert len(samples) == round(61 * ratio)
+            assert all(value.item() in (0, 1) for value, _ in samples)
+            assert sum(cut for _, cut in samples) == 2
+    flicker = [torch.full((32, 48, 3), 0.4 + (i % 2) * 0.1).numpy() for i in range(8)]
+    smoothed = [frame.mean() for frame, _ in video_effects._shots(flicker, 100)]
+    assert abs(smoothed[2] - smoothed[3]) < 0.01
     frames, sound = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3VideoReference"]().prepare(
         InputImpl.VideoFromFile(tagged_path), 124, True)
     assert len(frames) == 5 and sound["waveform"].shape[-1] == 10000
@@ -379,6 +406,17 @@ async def check(directory):
         images=torch.zeros(60, 32, 64, 3), frame_rate=Fraction(30),
         audio={"waveform": torch.zeros(1, 2, 96000), "sample_rate": 48000})).save_to(
         test_clip, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+
+    for length in (24000, 384000, 384001, 992000, 48000 * 600):
+        sections = list(soundtrack.windows(length))
+        assert sections[0][0] == 0 and sections[-1][1] == length
+        assert all(0 < end - start <= 8 * soundtrack.RATE for start, end in sections)
+        assert all(a[1] - b[0] == soundtrack.OVERLAP for a, b in zip(sections, sections[1:]))
+    with patch.object(soundtrack, "clearvoice", return_value=lambda audio: audio["waveform"][0, 0]):
+        mixed = soundtrack.ArcshiftEnhanceAudio().save("import.mp4", "", 0, False, "", 42, "EnhancedAudio", False)
+    with av.open(str(Path(directory) / mixed["ui"]["images"][0]["filename"])) as enhanced:
+        assert enhanced.streams.video[0].frames == 60
+        assert enhanced.streams.audio[0].duration == 96000
 
     def encode_picture(images):
         assert images.shape == (39, 64, 64, 3)

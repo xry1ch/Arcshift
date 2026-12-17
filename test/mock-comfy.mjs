@@ -171,7 +171,7 @@ export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisio
           outputs: { "69": { audio: [{ filename: "voice.flac", subfolder: "", type: "temp" }] } } } });
       }
       if (job?.status === "saved") {
-        const video = ["SaveVideo", "ArcshiftSaveVideoWithoutMetadata", "ArcshiftH3RenderSequence"].includes(job.graph["69"].class_type);
+        const video = ["SaveVideo", "ArcshiftSaveVideoWithoutMetadata", "ArcshiftH3RenderSequence", "ArcshiftEnhanceAudio"].includes(job.graph["69"].class_type);
         const outputs = { "69": { images: [{ filename: video ? "approved.mp4" : "approved.png", subfolder: "", type: "output" }] } };
         if (job.graph.h3_save_state) outputs.h3_save_state = { text: [`Saved H3 candidate: ${job.graph.h3_save_state.inputs.filename_prefix}_20261121_000000_${id.replaceAll("-", "")}.safetensors`] };
         return json({ [id]: { status: { status_str: "success" }, prompt: [0, id, job.graph, job.extra], outputs } });

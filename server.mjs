@@ -29,7 +29,7 @@ import { createLoraLibrary } from "./lora-library.mjs";
 import { buildPostPrompt, POST_DEFAULTS, POST_CLASSES, POST_INPUT, AUDIO_INPUT, POST_OUTPUT, MAX_POST_BYTES, COLOR_FIELDS, LOW_FIELDS, LOW_PRESETS, postAsset } from "./post.mjs";
 import { APP_ID, APP_NAME, APP_REPOSITORY, APP_VERSION, SERVER_VERSION } from "./server-version.mjs";
 import { createGitHubReleaseCheck } from "./github-releases.mjs";
-import { VIDEO_DEFAULTS, VIDEO_CLASSES, VIDEO_OPTIONAL_CLASSES, DEROPE_CLASSES, VIDEO_ENHANCE_NODE, buildVideoPrompt, buildVideoImport, buildVideoFinish, buildSequencePrompt, continuationSource, videoReferences, trackVideoTime } from "./video.mjs";
+import { VIDEO_DEFAULTS, VIDEO_CLASSES, VIDEO_OPTIONAL_CLASSES, DEROPE_CLASSES, VIDEO_ENHANCE_NODE, buildVideoPrompt, buildVideoImport, buildVideoFinish, buildSequencePrompt, buildSoundtrack, continuationSource, videoReferences, trackVideoTime } from "./video.mjs";
 import { PRUNA_DEFAULTS, PRUNA_CLASSES, buildPrunaPrompt, prunaImages, refmodDraft, buildRefmodPrompt, savedRefmod } from "./pruna.mjs";
 import { REFMOD_NODES, STUDIO_REFMODS_DIRECTORY, checkUserRefmodDirectory, deleteLibraryRefmod, refmodIsEnabled, sameRefmodPath } from "./refmod-library.mjs";
 import { createPresetStore } from "./preset-store.mjs";
@@ -90,6 +90,7 @@ const ASSETS = new Map([
   ["/character-swap.js", ["character-swap.js", "text/javascript; charset=utf-8"]],
   ["/post-media.js", ["post-media.js", "text/javascript; charset=utf-8"]],
   ["/video-media.js", ["video-media.js", "text/javascript; charset=utf-8"]],
+  ["/soundtrack.js", ["soundtrack.js", "text/javascript; charset=utf-8"]],
   ["/video-templates.js", ["video-templates.js", "text/javascript; charset=utf-8"]],
   ["/video-templates.json", ["video-templates.json", "application/json; charset=utf-8"]],
   ["/video-director.js", ["video-director.js", "text/javascript; charset=utf-8"]],
@@ -576,7 +577,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }));
     const info = Object.assign({}, ...responses);
     const optionalClasses = panel === "video" ? VIDEO_OPTIONAL_CLASSES
-      : panel === "post" ? ["RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale"]
+      : panel === "post" ? ["RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale", "ArcshiftVideoEffects", "RIFE VFI"]
       : panel === "character-swap" ? CHARACTER_SWAP_UPSAMPLER_CLASSES : [];
     if (optionalClasses.length) {
       const optional = await Promise.all(optionalClasses.map((name) => comfy(`/object_info/${name}`).catch(() => null)));
@@ -592,6 +593,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       }
       return {
         nodes: [...Object.keys(info), "LoadImage", "LoadVideo"], rtxDefaults,
+        rife: options("RIFE VFI", "ckpt_name").includes("rife49.pth"),
         upscaleModels: options("UpscaleModelLoader", "model_name"),
         ditModels: options("SeedVR2LoadDiTModel", "model"), upscaleVaes: options("SeedVR2LoadVAEModel", "model"), devices: options("SeedVR2LoadDiTModel", "device"),
       };
@@ -632,6 +634,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       };
     }
     if (panel === "video") return {
+      mmaudio: options("MMAudioModelLoader", "mmaudio_model"),
       families, nodes: [...h3Nodes, "LoadVideo", "LoadAudio"], refmods, refmodVae, models: videoModels,
       maskModels: info.SAM3_Detect && info.CLIPTextEncode ? maskModels : [],
       referenceQualities: options("ArcshiftH3VideoReference", "quality"),
@@ -754,7 +757,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       const storage = preferences?.storage?.tabs?.[task];
       await validateStorageDestination("output", storage?.outputFolder);
       save.inputs.filename_prefix = storagePrefix(save.inputs.filename_prefix, storage);
-      if (save.class_type === "ArcshiftH3RenderSequence") save.inputs.metadata = preferences?.saveOutputMetadata !== false;
+      if (save.class_type === "ArcshiftH3RenderSequence" || built.originalVideo) save.inputs.metadata = preferences?.saveOutputMetadata !== false;
       else if (preferences?.saveOutputMetadata === false) {
         const node = save.class_type === "SaveVideo" ? "ArcshiftSaveVideoWithoutMetadata" : "ArcshiftSaveImageWithoutMetadata";
         if (!(await comfy(`/object_info/${node}`))[node]) {
@@ -779,7 +782,9 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     const videoJob = built.prompt["47"]?.class_type === "ArcshiftVideoApproval" || save?.class_type === "ArcshiftH3RenderSequence";
     if (videoJob && !inputPolicy) inputPolicy = await workspaceStore.savedImageInputPolicy().catch(() => undefined);
     const defaults = panel === "video" ? VIDEO_DEFAULTS : imageProfiles[panel];
-    const capture = (imageJob || videoJob) && defaults ? {
+    const capture = built.originalVideo ? {
+      panel: "video", workspaceId: "video", settings: {}, originalVideo: built.originalVideo,
+    } : (imageJob || videoJob) && defaults ? {
       ...captureSavedImage(panel, defaults, settings, built, seeds, inputPolicy?.rememberInputs === true),
       inputsRevision: inputPolicy?.revision,
     } : null;
@@ -950,6 +955,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         }
         return { status: "saved", ...timing, ...swap, images, ...imageComparison(record.prompt?.[2], images, panel),
           ...(source && { canContinueVideo: true, clip }),
+          ...(capture?.originalVideo && { originalVideo: capture.originalVideo }),
           ...(savedImage && { savedImage }), ...(savedImageUnavailable && { savedImageUnavailable }) };
       }
       const messages = record.status?.messages ?? [];
@@ -996,10 +1002,10 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   async function queueVideo(settings, clientResponse) {
     const generate = async () => {
       const currentCatalog = await catalog("video");
-      const asset = settings.mode === "i2va"
+      const asset = settings.mode === "i2va" || (settings.mode === "ref2va" && settings.source && !settings.dialoguePreview)
         ? await postInput(settings.source, "image", choice(settings.sourceType ?? "input", ["input", "temp"], "First-frame storage"))
         : null;
-      const lastFrame = asset && settings.lastFrame
+      const lastFrame = settings.mode === "i2va" && asset && settings.lastFrame
         ? await postInput(settings.lastFrame, "image", choice(settings.lastFrameType ?? "input", ["input", "temp"], "Last-frame storage")) : null;
       if (settings.mode === "ref2va") {
         settings.references = videoReferences(settings.references);
@@ -1442,6 +1448,13 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         json(await submit(buildSequencePrompt(sources, await catalog("video")), {
           clientResponse: response, panel: "video", fallbackLabel: `Render sequence · ${sources.length} clips`,
         }));
+      } else if (request.method === "POST" && url.pathname === "/api/video/enhance-audio") {
+        const settings = await body(request);
+        if (typeof settings.id !== "string" || !idPattern.test(settings.id)) throw new InputError("Choose an approved H3 video.");
+        const original = await workspaceStore.approvedVideo(settings.id);
+        if (!original) throw new InputError("Choose an approved clip or saved sequence from Recent saves.");
+        const built = buildSoundtrack(settings, await catalog("video"), original);
+        json(await submit(built, { clientResponse: response, panel: "video", fallbackLabel: "Enhance audio" }));
       } else if (request.method === "POST" && url.pathname === "/api/video/finish") {
         const { id, ...options } = await body(request);
         if (typeof id !== "string" || !idPattern.test(id)) throw new InputError("Select an approved clip.");

@@ -11,10 +11,12 @@ function encodeImage(bitmap, type = "image/png") {
     else reject(new Error("Could not encode the image in the requested format."));
   }, type, 0.96));
 }
-const EFFECTS = { upscale: "Upscale", colors: "Image Processing", finish: "Photo Finish", downgrade: "Low quality" };
-const activeEffects = (value) => Object.keys(EFFECTS).filter((effect) => value?.effects?.[effect] && (value.mediaType === "image" || !["colors", "finish"].includes(effect)));
+const VIDEO_EFFECTS = { deflicker: "Deflicker", interpolation: "Frame Interpolation", motionBlur: "Motion Blur", filmGrain: "Film Grain" };
+const EFFECTS = { upscale: "Upscale", colors: "Image Processing", finish: "Photo Finish", ...VIDEO_EFFECTS, downgrade: "Low quality" };
+const compatible = (effect, media) => media === "image" ? !(effect in VIDEO_EFFECTS) : !["colors", "finish"].includes(effect);
+const activeEffects = (value) => Object.keys(EFFECTS).filter((effect) => value?.effects?.[effect] && compatible(effect, value.mediaType));
 export const postUpscaler = (post) => (post.mediaType === "video" ? post.videoUpscaler : post.imageUpscaler) ?? "seedvr2";
-export const usesPostSeed = (post) => post.effects.downgrade || (post.effects.upscale && postUpscaler(post) === "seedvr2");
+export const usesPostSeed = (post) => post.effects.downgrade || (post.mediaType === "video" && post.effects.filmGrain) || (post.effects.upscale && postUpscaler(post) === "seedvr2");
 const ENGINE_LABELS = { seedvr2: "SeedVR2", rtx: "NVIDIA RTX VSR", model: "Model Upscaler" };
 
 function upscaleSize(width, height, value) {
@@ -230,10 +232,19 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     $("#post-source-name").textContent = $("#post-source-name").title = source?.name ?? "";
     $("#post-source-details").textContent = !source ? "" : source.bitmap ? `${width} × ${height}` : `${(source.blob.size / 1024 / 1024).toFixed(1)} MB`;
     const active = activeEffects(value);
+    const missingRife = video && bootstrap?.catalog && !bootstrap.catalog.rife;
+    const captions = {
+      deflicker: `Exposure smoothing · ${value.deflickerStrength}%`,
+      interpolation: missingRife ? "RIFE · Setup needed" : `RIFE · ${value.targetFps} fps`,
+      motionBlur: `Shutter angle · ${value.shutterAngle}°`,
+      filmGrain: `Monochrome · ${value.grainAmount}%`,
+    };
     imageEffects.inert = video;
     imageEffects.toggleAttribute("data-filtered", video);
     for (const row of effectRows) {
       row.toggleAttribute("data-active", active.includes(row.dataset.postEffect));
+      const caption = captions[row.dataset.postEffect];
+      if (caption) row.querySelector("small").textContent = caption;
     }
     for (const element of $$("[data-post-video]")) element.hidden = !video;
     const engine = postUpscaler(value), rtx = engine === "rtx", model = engine === "model";
@@ -265,17 +276,19 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       colors: ["ArcshiftImageProcessing"],
       finish: ["ArcshiftPhotoFinish"],
     };
-    const required = active.flatMap((effect) => effectNodes[effect]);
+    const required = active.flatMap((effect) => effectNodes[effect] ?? ["ArcshiftVideoEffects"]);
     if (active.length) {
       if (video) {
         required.push("ArcshiftVideoApproval", "SaveVideo");
         if (active.includes("upscale")) required.push("GetVideoComponents", "CreateVideo");
       } else required.push("JoinImageWithAlpha", "ArcshiftImageApproval", "ArcshiftSaveImageMinimal");
     }
-    const missingNodes = bootstrap?.catalog ? required.filter((name) => !bootstrap.catalog.nodes.includes(name)) : [];
-    blocked = missingNodes.length > 0 || (missingModel && active.includes("upscale"));
-    $("#post-node-notice").hidden = !missingNodes.length || missingRtx;
-    $("#post-node-notice").textContent = missingNodes.length ? `Restart ComfyUI to load: ${missingNodes.join(", ")}.` : "";
+    const missingNodes = bootstrap?.catalog ? [...new Set(required)].filter((name) => !bootstrap.catalog.nodes.includes(name) && name !== "RTXVideoSuperResolution") : [];
+    const needRife = missingRife && active.includes("interpolation");
+    blocked = !!needRife || missingNodes.length > 0 || ((missingModel || missingRtx) && active.includes("upscale"));
+    $("#post-node-notice").hidden = !missingNodes.length && !needRife;
+    $("#post-node-notice").textContent = needRife ? "Install ComfyUI Frame Interpolation with RIFE VFI and rife49.pth, then restart ComfyUI."
+      : missingNodes.length ? `Restart ComfyUI to load: ${missingNodes.join(", ")}.` : "";
     onBusyChange();
   }
   async function attach(file, transfer = false, handle = null) {
@@ -394,6 +407,9 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       bootstrap = data;
       if (destination && destination.kind !== config().mediaType) resetOverwrite();
       sliders("#post-colors", data.postFields.colors, "post.colors"); sliders("#post-low", data.postFields.low, "post");
+      sliders("#post-deflicker", [{ key: "deflickerStrength", label: "Strength", min: 1, max: 100, step: 1 }], "post");
+      sliders("#post-motionBlur", [{ key: "shutterAngle", label: "Shutter angle (°)", min: 1, max: 360, step: 1 }], "post");
+      sliders("#post-filmGrain", [{ key: "grainAmount", label: "Amount", min: 1, max: 100, step: 1 }], "post");
       const value = config(), catalog = data.catalog;
       renderUpscaleModels();
       const scale = $("#post-scale"); scale.value = value.scale; value.scale = scale.valueAsNumber;
@@ -411,7 +427,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     async prepare(snapshot) {
       const kind = snapshot.post.mediaType, source = sources[kind];
       if (!source || busy) throw new Error("Attach a source file first.");
-      if (kind === "video") Object.assign(snapshot.post.effects, { colors: false, finish: false });
+      for (const key of Object.keys(EFFECTS)) if (!compatible(key, kind)) snapshot.post.effects[key] = false;
       const blob = kind === "image" ? await encodeImage(source.bitmap) : source.blob;
       const response = await fetch(`/api/post-upload?kind=${kind}&panel=post`, { method: "POST", headers: { "Content-Type": kind === "image" ? "image/png" : blob.type || "application/octet-stream" }, body: blob, signal: AbortSignal.timeout(120_000) });
       const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not upload the source file.");
