@@ -9,7 +9,7 @@ import { setupVideoTemplates } from "./video-templates.js";
 import { createVideoDirector } from "./video-director.js";
 import { setupSequenceBuilder } from "./sequence-builder.js";
 import { setupSizePicker } from "./size-picker.js";
-import { pickLora, setupLoraPicker } from "./lora-picker.js";
+import { pickLora, setupLoraPicker, setNormalizeLoraNames } from "./lora-picker.js";
 import { readMediaSettings } from "./media-settings.js";
 import { createPrunaMedia } from "./pruna-media.js";
 import { createCharacterMedia } from "./character-media.js";
@@ -3146,6 +3146,7 @@ function applyStartupSettings(info) {
   startupWorkspace = info.startupWorkspace === "last" ? "last" : "generation";
   setGenerateShortcut(info.generateShortcut !== false);
   setSimplifyQueue(info.simplifyQueue === true, false);
+  setNormalizeLoraNames(info.normalizeLoraNames !== false);
   if (!location.hash) {
     workspace = workspaceForRoute();
     panel = workspace.panel;
@@ -3752,6 +3753,10 @@ appSettingsButton.addEventListener("click", async ({ currentTarget: button }) =>
         dialog: appSettingsDialog, api, appearance: window.arcshiftTheme,
         animate: animateTabContent, syncSelectionIndicator, refresh: () => refresh(), onRememberInputsChange: setRememberInputs,
         onGenerateShortcutChange: setGenerateShortcut, onSimplifyQueueChange: setSimplifyQueue,
+        onNormalizeLoraNamesChange: (normalizeLoraNames) => {
+          setNormalizeLoraNames(normalizeLoraNames);
+          workspaceEvents.postMessage({ normalizeLoraNames });
+        },
         onStartupWorkspaceChange: (choice) => { startupWorkspace = choice; },
       });
     }
@@ -3995,6 +4000,7 @@ workspaceEvents.addEventListener("message", ({ data }) => {
     void setRememberInputs(data.rememberInputs, false).catch(() => {});
   }
   if (typeof data?.simplifyQueue === "boolean") setSimplifyQueue(data.simplifyQueue, false);
+  if (typeof data?.normalizeLoraNames === "boolean") setNormalizeLoraNames(data.normalizeLoraNames);
   if (data?.savedImagesChanged) void refreshSavedImages();
 });
 window.addEventListener("focus", () => void refreshSavedImages());

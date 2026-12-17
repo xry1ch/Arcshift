@@ -3,7 +3,7 @@ import { createSettingsPreferences } from "./settings-preferences.js";
 
 export function createAppSettings({
   dialog, api, appearance, animate, syncSelectionIndicator, refresh,
-  onRememberInputsChange, onStartupWorkspaceChange, onGenerateShortcutChange, onSimplifyQueueChange,
+  onRememberInputsChange, onStartupWorkspaceChange, onGenerateShortcutChange, onSimplifyQueueChange, onNormalizeLoraNamesChange,
 }) {
   const find = (selector) => dialog.querySelector(selector);
   const nav = find(".app-settings-nav");
@@ -156,6 +156,7 @@ export function createAppSettings({
       if (Object.hasOwn(changes, "startupWorkspace")) onStartupWorkspaceChange(result.startupWorkspace);
       if (Object.hasOwn(changes, "generateShortcut")) onGenerateShortcutChange(result.generateShortcut);
       if (Object.hasOwn(changes, "simplifyQueue")) onSimplifyQueueChange(result.simplifyQueue);
+      if (Object.hasOwn(changes, "normalizeLoraNames")) onNormalizeLoraNamesChange(result.normalizeLoraNames);
       if (changes.loraFolders || changes.storage) void refresh();
       try {
         if (Object.hasOwn(changes, "rememberInputs")) await onRememberInputsChange(result.rememberInputs);
@@ -188,6 +189,7 @@ export function createAppSettings({
           ...storage, theme: info.theme || appearance?.current || "midnight",
           rememberInputs: info.rememberInputs, saveOutputMetadata: info.saveOutputMetadata,
           startupWorkspace: info.startupWorkspace, generateShortcut: info.generateShortcut, simplifyQueue: info.simplifyQueue,
+          normalizeLoraNames: info.normalizeLoraNames,
         };
         preferences.show(saved);
         baseline = preferences.collect();

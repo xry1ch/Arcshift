@@ -6,6 +6,17 @@ export const loraTitle = (name) => name.split(/[\\/]/).pop().replace(/\.(safeten
 const coverUrl = (id) => id && "/api/loras/cover?id=" + encodeURIComponent(id);
 const endpoint = "/api/loras";
 let api, openEditor;
+let normalizeNames = true;
+
+export function setNormalizeLoraNames(enabled) {
+  normalizeNames = enabled;
+}
+
+function libraryTitle(name) {
+  const title = loraTitle(name);
+  if (!normalizeNames) return title;
+  return title.toLowerCase().replace(/[\s_]+/g, " ").trim().replace(/(^| )\p{L}/gu, (letter) => letter.toUpperCase()) || title;
+}
 
 function report(element, message = "") {
   element.textContent = message;
@@ -104,7 +115,10 @@ export async function pickLora(choices, current, onPick) {
   const cards = new Map();
   let sorted;
   function sortChoices() {
-    sorted = choices.map((name) => ({ name, path: normalized(name) }));
+    sorted = choices.map((name) => {
+      const path = normalized(name);
+      return { name, path, searchPath: path.replace(/[\s_]+/g, "_") };
+    });
     const favorite = ({ path }) => entries[path]?.favorite ? 1 : 0;
     sorted.sort((a, b) => favorite(b) - favorite(a));
   }
@@ -113,7 +127,7 @@ export async function pickLora(choices, current, onPick) {
     const card = template.content.firstElementChild.cloneNode(true);
     const button = card.querySelector(".lora-option"), star = card.querySelector(".lora-favorite");
     const manage = card.querySelector(".lora-manage"), link = card.querySelector("a");
-    const entry = entries[normalized(name)] || {}, title = loraTitle(name);
+    const entry = entries[normalized(name)] || {}, title = libraryTitle(name);
     if (current && normalized(name) === normalized(current)) button.setAttribute("aria-current", "true");
     button.title = name;
     button.setAttribute("aria-label", name);
@@ -162,8 +176,8 @@ export async function pickLora(choices, current, onPick) {
     return card;
   }
   function render(focusName, control) {
-    const terms = normalized(search.value.trim()).split(/\s+/);
-    const matches = sorted.filter(({ path }) => terms.every((term) => path.includes(term)));
+    const terms = normalized(search.value.trim()).replace(/_+/g, "_").split(/\s+/);
+    const matches = sorted.filter(({ searchPath }) => terms.every((term) => searchPath.includes(term)));
     const results = document.createDocumentFragment();
     for (const { name } of matches) results.append(cardFor(name));
     const focus = focusName && cards.get(focusName)?.querySelector(control);

@@ -136,6 +136,7 @@ function generalPreferences(state) {
     startupWorkspace: startupWorkspaces.includes(state?.startupWorkspace) ? state.startupWorkspace : startupWorkspaces[0],
     generateShortcut: state?.generateShortcut !== false,
     simplifyQueue: state?.simplifyQueue === true,
+    normalizeLoraNames: state?.normalizeLoraNames !== false,
   };
 }
 
@@ -1236,7 +1237,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       } else if (tracksSetup && request.method === "POST" && url.pathname === "/api/settings") {
         const form = await body(request, 16_384);
         const fields = Object.keys(form);
-        const allowed = ["theme", "loraFolders", "storage", "rememberInputs", "saveOutputMetadata", "startupWorkspace", "generateShortcut", "simplifyQueue"];
+        const allowed = ["theme", "loraFolders", "storage", "rememberInputs", "saveOutputMetadata", "startupWorkspace", "generateShortcut", "simplifyQueue", "normalizeLoraNames"];
         if (fields.some((key) => !allowed.includes(key))) throw new InputError("Unknown general setting.");
         const changes = {};
         if (Object.hasOwn(form, "theme")) changes.theme = choice(form.theme, themes, "Theme");
@@ -1245,6 +1246,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         if (Object.hasOwn(form, "startupWorkspace")) changes.startupWorkspace = choice(form.startupWorkspace, startupWorkspaces, "Startup workspace");
         if (Object.hasOwn(form, "generateShortcut")) changes.generateShortcut = boolean(form.generateShortcut, "Generate shortcut");
         if (Object.hasOwn(form, "simplifyQueue")) changes.simplifyQueue = boolean(form.simplifyQueue, "Simplify queue");
+        if (Object.hasOwn(form, "normalizeLoraNames")) changes.normalizeLoraNames = boolean(form.normalizeLoraNames, "Normalize LoRA names");
         if (Object.hasOwn(form, "loraFolders")) changes.loraFolders = validateLoraFolders(form.loraFolders);
         if (Object.hasOwn(form, "storage")) changes.storage = await checkedStorage(form.storage);
         const saveSettings = () => updateSetupProgress((previous) => fields.length ? { ...previous, ...changes } : previous);
