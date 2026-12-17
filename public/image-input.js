@@ -1,5 +1,10 @@
 export const MAX_INPUT_BYTES = 40 * 1024 * 1024;
 
+export function modelUpscaleSize(width, height, scale) {
+  const factor = Math.min(scale, 16384 / Math.max(width, height));
+  return [Math.round(width * factor), Math.round(height * factor)];
+}
+
 export function isImageFile(file) {
   return file.type?.startsWith("image/") || /\.(png|jpe?g|webp|avif|gif|bmp|svg|tiff?|hei[cf]|hif)$/i.test(file.name || "");
 }

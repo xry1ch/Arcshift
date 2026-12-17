@@ -1,5 +1,5 @@
 const $ = (selector) => document.querySelector(selector);
-const orientation = (w, h) => w === h ? "Square" : w > h ? "Landscape" : "Portrait";
+const orientation = (w, h) => w * 9 === h * 21 ? "21:9" : w === h ? "Square" : w > h ? "Landscape" : "Portrait";
 
 export function setupSizePicker() {
   const dialog = $("#size-picker"), direction = $("#size-direction"), choices = $("#size-choices");
@@ -51,6 +51,12 @@ export function setupSizePicker() {
     control.previousElementSibling.textContent = text.replace(/ \(recommended\)| · Default/, "");
   }
   for (const control of document.querySelectorAll(".canvas-size select, .ratio-size select, #finish-size")) {
+    if (control.closest(".canvas-size")) {
+      for (const width of [672, 896, 1120, 1344, 1568, 1792]) {
+        const height = width * 9 / 21;
+        control.add(new Option(`${width} × ${height}`, `${width},${height}`));
+      }
+    }
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.id = (control.id || "aspect-ratio") + "-open";

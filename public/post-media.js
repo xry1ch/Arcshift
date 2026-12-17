@@ -1,4 +1,4 @@
-import { openImage, isImageFile, MAX_INPUT_BYTES } from "./image-input.js";
+import { openImage, modelUpscaleSize, isImageFile, MAX_INPUT_BYTES } from "./image-input.js";
 import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -13,6 +13,25 @@ function encodeImage(bitmap, type = "image/png") {
 }
 const EFFECTS = { upscale: "Upscale", colors: "Image Processing", finish: "Photo Finish", downgrade: "Low quality" };
 const activeEffects = (value) => Object.keys(EFFECTS).filter((effect) => value?.effects?.[effect] && (value.mediaType === "image" || !["colors", "finish"].includes(effect)));
+export const postUpscaler = (post) => (post.mediaType === "video" ? post.videoUpscaler : post.imageUpscaler) ?? "seedvr2";
+export const usesPostSeed = (post) => post.effects.downgrade || (post.effects.upscale && postUpscaler(post) === "seedvr2");
+const ENGINE_LABELS = { seedvr2: "SeedVR2", rtx: "NVIDIA RTX VSR", model: "Model Upscaler" };
+
+function upscaleSize(width, height, value) {
+  if (postUpscaler(value) === "model") return modelUpscaleSize(width, height, value.scale);
+  if (postUpscaler(value) === "rtx") {
+    // Match the RTX node's integer truncation and Python's round-to-even on the 8 px grid.
+    return [width, height].map((edge) => {
+      const units = Math.floor(edge * value.scale) / 8;
+      return Math.max(8, 8 * (units % 2 === 0.5 ? Math.floor(units) : Math.round(units)));
+    });
+  }
+  const short = Math.min(width, height), factor = Math.min(value.scale, 16384 / Math.max(width, height));
+  const resolution = Math.max(16, 2 * Math.round(short * factor / 2));
+  let w = Math.floor(width * resolution / short), h = Math.floor(height * resolution / short);
+  if (Math.max(w, h) > 16384) { const cap = 16384 / Math.max(w, h); w = Math.round(w * cap); h = Math.round(h * cap); }
+  return [w, h];
+}
 
 async function isVideoContainer(file) {
   const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
@@ -88,6 +107,30 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
   const imageEffects = $("#post-image-effects");
   let busy = false, loaded = false, loadPromise, bootstrap;
   const config = () => getSettings()?.post;
+  const presets = $$("#post-model-presets input");
+  const modelSelect = $("#post-upscale-model");
+  let blocked = false;
+
+  function renderUpscaleModels() {
+    const models = bootstrap.catalog?.upscaleModels || [];
+    const key = (name = "") => name.toLowerCase().replaceAll("\\", "/");
+    const modelId = (name) => key(name).split("/").pop().replace(/\.[^.]+$/, "").replace(/[-_ ]/g, "");
+    for (const preset of presets) {
+      preset.value = models.find((name) => modelId(name) === modelId(preset.dataset.model)) || "";
+      preset.parentElement.title = preset.value || `${preset.dataset.model} is not installed`;
+    }
+    const value = config();
+    value.upscaleModel = models.find((name) => key(name) === key(value.upscaleModel))
+      || value.upscaleModel || presets.find((preset) => preset.value)?.value || models[0] || "";
+    modelSelect.replaceChildren(...models.map((name) => new Option(name, name)));
+    if (!models.includes(value.upscaleModel)) {
+      const label = value.upscaleModel ? `${value.upscaleModel} · unavailable` : "No models installed";
+      const unavailable = new Option(label, value.upscaleModel);
+      unavailable.disabled = true;
+      modelSelect.prepend(unavailable);
+    }
+    $("#post-model-presets").hidden = !presets.some((preset) => preset.value);
+  }
   const overwrite = $("#post-replace-original");
   let destination;
   function resetOverwrite() {
@@ -179,11 +222,9 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     if (!video) $("#post-source-video").pause();
     const width = video ? $("#post-source-video").videoWidth : source?.bitmap?.width, height = video ? $("#post-source-video").videoHeight : source?.bitmap?.height;
     if (source && width && height) {
-      const short = Math.min(width, height), factor = Math.min(value.scale, 16384 / Math.max(width, height));
-      const resolution = Math.max(16, 2 * Math.round(short * factor / 2));
-      let w = Math.floor(width * resolution / short), h = Math.floor(height * resolution / short);
-      if (Math.max(w, h) > 16384) { const cap = 16384 / Math.max(w, h); w = Math.round(w * cap); h = Math.round(h * cap); }
-      $("#post-output-size").textContent = `${width} × ${height} → ≈ ${w} × ${h} px`;
+      const [w, h] = upscaleSize(width, height, value);
+      const prefix = postUpscaler(value) === "model" ? "" : "≈ ";
+      $("#post-output-size").textContent = `${width} × ${height} → ${prefix}${w} × ${h} px`;
     } else $("#post-output-size").textContent = source ? "Output size is calculated from the source when processing." : "Attach a source to see the output size.";
     $("#post-source-info").hidden = !source;
     $("#post-source-name").textContent = $("#post-source-name").title = source?.name ?? "";
@@ -195,11 +236,31 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       row.toggleAttribute("data-active", active.includes(row.dataset.postEffect));
     }
     for (const element of $$("[data-post-video]")) element.hidden = !video;
-    $("#post-seed-row").hidden = !active.some((effect) => effect === "upscale" || effect === "downgrade");
+    const engine = postUpscaler(value), rtx = engine === "rtx", model = engine === "model";
+    const missingRtx = rtx && bootstrap?.catalog && !bootstrap.catalog.nodes.includes("RTXVideoSuperResolution");
+    const models = bootstrap?.catalog?.upscaleModels || [];
+    const missingModel = model && !models.includes(value.upscaleModel);
+    $("#post-image-engine").hidden = video;
+    $("#post-model-options").hidden = !model;
+    if (model) {
+      const preset = presets.find((item) => item.value === value.upscaleModel);
+      modelSelect.title = value.upscaleModel;
+      $("#post-model-hint").textContent = !models.length ? "Add a model to ComfyUI/models/upscale_models and refresh the model list."
+        : missingModel ? "This model is unavailable. Choose another model or refresh the list."
+        : preset?.dataset.hint || "The model runs at its native scale, then resizes to the selected output.";
+    }
+    const detail = missingRtx || missingModel ? "Setup needed" : `×${value.scale}`;
+    $("#post-upscale-caption").textContent = `${ENGINE_LABELS[engine]} · ${detail}`;
+    $("#post-upscaler-hint").textContent = missingRtx ? "Install ComfyUI_NVIDIA_RTX_Nodes in ComfyUI Manager and restart ComfyUI, or choose SeedVR2."
+      : rtx ? "Fast video enhancement on an NVIDIA RTX GPU." : "Restore fine detail with a generative model.";
+    $("#post-seedvr-options").hidden = engine !== "seedvr2";
+    $("#post-rtx-options").hidden = !rtx || missingRtx;
+    $("#post-seed-row").hidden = !usesPostSeed(value);
     const status = active.length ? `${active.length} ${active.length === 1 ? "effect" : "effects"} enabled · One job` : `Enable an effect to process this ${value.mediaType}.`;
     if ($("#post-stack-status").textContent !== status) $("#post-stack-status").textContent = status;
     const effectNodes = {
-      upscale: ["SeedVR2VideoUpscaler", "SeedVR2LoadDiTModel", "SeedVR2LoadVAEModel", "GetImageSize", "ComfyMathExpression"],
+      upscale: rtx ? ["RTXVideoSuperResolution"] : model ? ["UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale"]
+        : ["SeedVR2VideoUpscaler", "SeedVR2LoadDiTModel", "SeedVR2LoadVAEModel", "GetImageSize", "ComfyMathExpression"],
       downgrade: [video ? "ArcshiftLowQualityVideo" : "ArcshiftLowQualityImage"],
       colors: ["ArcshiftImageProcessing"],
       finish: ["ArcshiftPhotoFinish"],
@@ -211,9 +272,10 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
         if (active.includes("upscale")) required.push("GetVideoComponents", "CreateVideo");
       } else required.push("JoinImageWithAlpha", "ArcshiftImageApproval", "ArcshiftSaveImageMinimal");
     }
-    const missing = bootstrap?.catalog ? required.filter((name) => !bootstrap.catalog.nodes.includes(name)) : [];
-    $("#post-node-notice").hidden = !missing.length;
-    $("#post-node-notice").textContent = missing.length ? `Restart ComfyUI to load: ${missing.join(", ")}.` : "";
+    const missingNodes = bootstrap?.catalog ? required.filter((name) => !bootstrap.catalog.nodes.includes(name)) : [];
+    blocked = missingNodes.length > 0 || (missingModel && active.includes("upscale"));
+    $("#post-node-notice").hidden = !missingNodes.length || missingRtx;
+    $("#post-node-notice").textContent = missingNodes.length ? `Restart ComfyUI to load: ${missingNodes.join(", ")}.` : "";
     onBusyChange();
   }
   async function attach(file, transfer = false, handle = null) {
@@ -275,10 +337,11 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     resetOverwrite();
     getSettings().post = { ...structuredClone(bootstrap.defaults.post), mediaType: config().mediaType };
     for (const row of effectRows) row.querySelector("details").open = false;
+    renderUpscaleModels();
     syncValues(); refresh(); onChange();
   });
   return {
-    refresh, canProcess: () => !busy && (!overwrite.checked || !!destination) && !!sources[config()?.mediaType] && activeEffects(config()).length > 0,
+    refresh, canProcess: () => !busy && !blocked && (!overwrite.checked || !!destination) && !!sources[config()?.mediaType] && activeEffects(config()).length > 0,
     pauseSource: () => $("#post-source-video").pause(),
     replacement() {
       $("#post-replace-result").hidden = true;
@@ -305,9 +368,12 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
         catch { error("Original replaced. Could not update the stored draft."); }
       };
     },
-    label: ({ post }) => `${post.mediaType === "video" ? "Video" : "Image"} · ${activeEffects(post).map((effect) => EFFECTS[effect]).join(" + ")}`,
+    label: ({ post }) => `${post.mediaType === "video" ? "Video" : "Image"} · ${activeEffects(post).map((effect) => effect === "upscale" ? ENGINE_LABELS[postUpscaler(post)] : EFFECTS[effect]).join(" + ")}`,
     disabled: (element) => (config().mediaType === "video" && !!element.closest("[data-post-image-effect]"))
       || (config().mediaType !== "video" && !!element.closest("[data-post-video]"))
+      || !!element.closest("#post-seedvr-options, #post-rtx-options, #post-image-engine, #post-model-options")?.hidden
+      || (element.name === "post-model-preset" && !element.value)
+      || (element === modelSelect && !bootstrap?.catalog?.upscaleModels?.length)
       || (element.dataset.setting === "post.seed" && config().randomSeed) || !!element.closest("#post-seed-row")?.hidden
       || (element.dataset.setting === "post.finish.seed" && config().finish.randomSeed),
     reportValidity() {
@@ -329,6 +395,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       if (destination && destination.kind !== config().mediaType) resetOverwrite();
       sliders("#post-colors", data.postFields.colors, "post.colors"); sliders("#post-low", data.postFields.low, "post");
       const value = config(), catalog = data.catalog;
+      renderUpscaleModels();
       const scale = $("#post-scale"); scale.value = value.scale; value.scale = scale.valueAsNumber;
       for (const [id, options, selected] of [["#post-dit", catalog?.ditModels, value.ditModel], ["#post-vae", catalog?.upscaleVaes, value.vaeModel], ["#post-device", catalog?.devices, value.device], ["#post-look", Object.keys(data.postFields.looks), value.look]]) fillSelect(id, options || [], selected);
       syncValues(); refresh();

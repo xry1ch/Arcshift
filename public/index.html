@@ -523,24 +523,67 @@
                       <details class="post-effect-details">
                         <summary>
                           <svg class="heading-icon post-effect-icon" aria-hidden="true"><use href="#heading-expand"/></svg>
-                          <span class="post-effect-caption"><strong>Upscale</strong><small>Enlarge with SeedVR2</small></span>
+                          <span class="post-effect-caption"><strong>Upscale</strong><small id="post-upscale-caption">Enlarge with SeedVR2</small></span>
                           <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
                         </summary>
                         <div class="post-effect-body" data-post-effect-options="upscale">
+                          <fieldset class="segment-control" id="post-image-engine">
+                            <legend>Image upscaler</legend>
+                            <div class="segment-options">
+                              <label><input type="radio" name="post-image-upscaler" data-setting="post.imageUpscaler" value="seedvr2"><span>SeedVR2</span></label>
+                              <label><input type="radio" name="post-image-upscaler" data-setting="post.imageUpscaler" value="model"><span>Model Upscaler</span></label>
+                            </div>
+                          </fieldset>
+                          <div id="post-model-options" hidden>
+                            <fieldset class="segment-control" id="post-model-presets">
+                              <legend>Model presets</legend>
+                              <div class="segment-options">
+                                <label><input type="radio" name="post-model-preset" data-setting="post.upscaleModel" data-model="4xNomos8kHAT-L_otf" data-hint="For realistic portraits and fine photographic detail."><span>Realistic</span></label>
+                                <label><input type="radio" name="post-model-preset" data-setting="post.upscaleModel" data-model="4x-UltraSharpV2" data-hint="For crisp edges and well-defined textures."><span>Sharp</span></label>
+                                <label><input type="radio" name="post-model-preset" data-setting="post.upscaleModel" data-model="4x_foolhardy_Remacri" data-hint="For softer edges and natural skin texture."><span>Natural</span></label>
+                              </div>
+                            </fieldset>
+                            <div class="enhance-model-label">
+                              <label for="post-upscale-model">Upscale model</label>
+                              <button type="button" class="text-button" id="post-model-refresh"><span>Refresh models</span></button>
+                            </div>
+                            <select id="post-upscale-model" data-setting="post.upscaleModel" aria-describedby="post-model-hint"></select>
+                            <p id="post-model-hint" class="input-hint" role="status"></p>
+                          </div>
+                          <fieldset class="segment-control" data-post-video hidden>
+                            <legend>Video upscaler</legend>
+                            <div class="segment-options">
+                              <label><input type="radio" name="post-video-upscaler" data-setting="post.videoUpscaler" value="seedvr2"><span>SeedVR2</span></label>
+                              <label><input type="radio" name="post-video-upscaler" data-setting="post.videoUpscaler" value="rtx"><span>NVIDIA RTX VSR</span></label>
+                            </div>
+                            <p id="post-upscaler-hint" class="input-hint" role="status"></p>
+                          </fieldset>
                           <div class="slider-field"><label for="post-scale">Upscale factor</label><div class="scale-slider"><input id="post-scale" type="range" data-setting="post.scale" min="1" max="4" step="0.25" list="post-scale-stops" aria-describedby="post-output-size"><datalist id="post-scale-stops"><option value="1"></option><option value="1.25"></option><option value="1.5"></option><option value="1.75"></option><option value="2"></option><option value="2.25"></option><option value="2.5"></option><option value="2.75"></option><option value="3"></option><option value="3.25"></option><option value="3.5"></option><option value="3.75"></option><option value="4"></option></datalist><div class="scale-labels" aria-hidden="true"><span>×1</span><span>×2</span><span>×3</span><span>×4</span></div></div><output id="post-scale-value" for="post-scale">×2</output></div>
                           <p id="post-output-size" class="input-hint" aria-live="polite">Attach a source to see the output size.</p>
-                          <p class="input-hint">Keeps the aspect ratio. Maximum output edge is 16,384 px.</p>
-                          <label>Color correction<select data-setting="post.colorCorrection"><option value="lab">Lab</option><option value="wavelet">Wavelet</option><option value="wavelet_adaptive">Adaptive wavelet</option><option value="hsv">HSV</option><option value="adain">AdaIN</option><option value="none">None</option></select></label>
-                          <div class="fields two" data-post-video hidden><label>Frames per batch<input type="number" data-setting="post.videoBatch" min="1" max="61" step="4"></label><label>Temporal overlap<input type="number" data-setting="post.temporalOverlap" min="0" max="16" step="1"></label></div>
-                          <p class="input-hint" data-post-video hidden>Video retains its audio and frame rate. Smaller batches reduce VRAM use. Larger batches improve temporal consistency.</p>
-                          <details class="subdetails"><summary><span class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>SeedVR2 model and memory</span> <span aria-hidden="true">⌄</span></summary><div class="subdetails-content">
-                            <label>DiT model<select id="post-dit" data-setting="post.ditModel"></select></label>
-                            <label>VAE model<select id="post-vae" data-setting="post.vaeModel"></select></label>
-                            <label>Device<select id="post-device" data-setting="post.device"></select></label>
-                            <label>Blocks to swap to CPU<input type="number" data-setting="post.blocksToSwap" min="0" max="36" step="1"></label>
-                            <div class="fields two"><label>VAE tile size<input type="number" data-setting="post.tileSize" min="64" max="4096" step="32"></label><label>Tile overlap<input type="number" data-setting="post.tileOverlap" min="0" max="2048" step="32"></label></div>
-                            <div class="fields two"><label>Input noise<input type="number" data-setting="post.inputNoise" min="0" max="1" step="0.001"></label><label>Latent noise<input type="number" data-setting="post.latentNoise" min="0" max="1" step="0.001"></label></div>
-                          </div></details>
+                          <fieldset class="segment-control" id="post-rtx-options" hidden>
+                            <legend>RTX quality</legend>
+                            <div class="segment-options">
+                              <label><input type="radio" name="post-rtx-quality" data-setting="post.rtxQuality" value="LOW"><span>Low</span></label>
+                              <label><input type="radio" name="post-rtx-quality" data-setting="post.rtxQuality" value="MEDIUM"><span>Medium</span></label>
+                              <label><input type="radio" name="post-rtx-quality" data-setting="post.rtxQuality" value="HIGH"><span>High</span></label>
+                              <label><input type="radio" name="post-rtx-quality" data-setting="post.rtxQuality" value="ULTRA"><span>Ultra</span></label>
+                            </div>
+                            <p class="input-hint">Lower quality favors speed. Audio and frame rate are preserved.</p>
+                          </fieldset>
+                          <div id="post-seedvr-options">
+                            <p class="input-hint">Keeps the aspect ratio. Maximum output edge is 16,384 px.</p>
+                            <label>Color correction<select data-setting="post.colorCorrection"><option value="lab">Lab</option><option value="wavelet">Wavelet</option><option value="wavelet_adaptive">Adaptive wavelet</option><option value="hsv">HSV</option><option value="adain">AdaIN</option><option value="none">None</option></select></label>
+                            <div class="fields two" data-post-video hidden><label>Frames per batch<input type="number" data-setting="post.videoBatch" min="1" max="61" step="4"></label><label>Temporal overlap<input type="number" data-setting="post.temporalOverlap" min="0" max="16" step="1"></label></div>
+                            <p class="input-hint" data-post-video hidden>Video retains its audio and frame rate. Smaller batches reduce VRAM use. Larger batches improve temporal consistency.</p>
+                            <details class="subdetails"><summary><span class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>SeedVR2 model and memory</span> <span aria-hidden="true">⌄</span></summary><div class="subdetails-content">
+                              <label>DiT model<select id="post-dit" data-setting="post.ditModel"></select></label>
+                              <label>VAE model<select id="post-vae" data-setting="post.vaeModel"></select></label>
+                              <label>Device<select id="post-device" data-setting="post.device"></select></label>
+                              <label>Blocks to swap to CPU<input type="number" data-setting="post.blocksToSwap" min="0" max="36" step="1"></label>
+                              <div class="fields two"><label>VAE tile size<input type="number" data-setting="post.tileSize" min="64" max="4096" step="32"></label><label>Tile overlap<input type="number" data-setting="post.tileOverlap" min="0" max="2048" step="32"></label></div>
+                              <div class="fields two"><label>Input noise<input type="number" data-setting="post.inputNoise" min="0" max="1" step="0.001"></label><label>Latent noise<input type="number" data-setting="post.latentNoise" min="0" max="1" step="0.001"></label></div>
+                            </div></details>
+                          </div>
                         </div>
                       </details>
                     </section>
@@ -1277,6 +1320,7 @@
     <header class="module-heading"><h2 id="size-title">Resolution</h2><button class="preset-cancel" type="button" data-close="size-picker">Close</button></header>
     <div class="segment-options" role="radiogroup" id="size-direction" aria-label="Orientation">
       <label><input type="radio" name="size-direction" value="Landscape"><span>Landscape</span></label>
+      <label><input type="radio" name="size-direction" value="21:9"><span>21:9</span></label>
       <label><input type="radio" name="size-direction" value="Portrait"><span>Portrait</span></label>
       <label><input type="radio" name="size-direction" value="Square"><span>Square</span></label>
     </div>

@@ -159,6 +159,8 @@ try {
     await page.check(`#size-direction [value="${direction}"]`);
     await page.click(`#size-choices [data-value="${size}"]`);
   };
+  await chooseSize("21:9", "896,384");
+  assert.match(await page.locator("#video-dimensions").textContent(), /896 × 384/);
   await chooseSize("Portrait", "704,1280");
   assert.equal(await page.locator("#video-width").inputValue(), "704"); assert.equal(await page.locator("#video-height").inputValue(), "1280");
   assert.match(await page.locator("#video-dimensions").textContent(), /704 × 1280/);

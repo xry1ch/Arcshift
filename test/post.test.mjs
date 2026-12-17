@@ -82,6 +82,75 @@ test("the video suite restores original audio, FPS and color metadata before the
   assert.throws(() => buildPostPrompt(suite({ upscale: true, unknown: true }), CATALOG, image), /effect/i);
 });
 
+test("RTX VSR scales video frames without SeedVR2, then restores audio and video metadata", () => {
+  const settings = suite({ upscale: true }, "video");
+  const catalog = { nodes: CATALOG.nodes.filter((name) => !name.startsWith("SeedVR2")) };
+  Object.assign(settings.post, { videoUpscaler: "rtx", scale: 1.75, rtxQuality: "MEDIUM", seed: -1, videoBatch: 3 });
+  const { prompt, seed } = buildPostPrompt(settings, catalog, video);
+  assert.equal(seed, 0);
+  assert.deepEqual(oneNode(prompt, "RTXVideoSuperResolution").inputs, {
+    images: ["components", 0], resize_type: "scale by multiplier", "resize_type.scale": 1.75, quality: "MEDIUM",
+  });
+  assert.deepEqual(oneNode(prompt, "CreateVideo").inputs, {
+    images: ["upscale", 0], audio: ["components", 1], fps: ["components", 2], bit_depth: ["components", 3], color_space: ["components", 4],
+  });
+  assert.deepEqual(prompt["47"].inputs.video, ["processed", 0]);
+  assert.deepEqual(prompt["69"].inputs.video, ["47", 0]);
+  settings.post.effects.downgrade = true;
+  settings.post.seed = 123;
+  const combined = buildPostPrompt(settings, catalog, video).prompt;
+  assert.deepEqual(combined.processed.inputs.video, ["scaled_video", 0]);
+  assert.equal(combined.processed.inputs.seed, 123);
+  assert.throws(() => buildPostPrompt(settings, { nodes: [] }, video), /NVIDIA RTX VSR/);
+  settings.post.rtxQuality = "invalid";
+  assert.throws(() => buildPostPrompt(settings, catalog, video), /RTX VSR quality/);
+  settings.post.videoUpscaler = "unknown";
+  assert.throws(() => buildPostPrompt(settings, catalog, video), /Video upscaler/);
+});
+
+test("Model Upscaler uses only the selected RGB model, scales from verified dimensions and restores the original mask", () => {
+  const settings = suite({ upscale: true, colors: true, finish: true });
+  Object.assign(settings.post, { imageUpscaler: "model", upscaleModel: "Photo/4xNomos8kHAT-L_otf.pth", scale: 1.5, seed: -1, tileSize: 1 });
+  const catalog = { upscaleModels: CATALOG.upscaleModels, nodes: CATALOG.nodes.filter((name) => !name.startsWith("SeedVR2")) };
+  const { prompt, seed } = buildPostPrompt(settings, catalog, image);
+  assert.equal(seed, settings.post.finish.seed);
+  assert.equal(oneNode(prompt, "UpscaleModelLoader").inputs.model_name, "Photo\\4xNomos8kHAT-L_otf.pth");
+  assert.deepEqual(oneNode(prompt, "ImageUpscaleWithModel").inputs, { image: ["source", 0], upscale_model: ["upscale_model", 0] });
+  assert.deepEqual(oneNode(prompt, "ImageScale").inputs, { image: ["upscale", 0], width: 482, height: 722, upscale_method: "lanczos", crop: "disabled" });
+  assert.deepEqual(prompt.alpha.inputs, { image: ["upscale_resize", 0], alpha: ["source", 1] });
+  assert.deepEqual(prompt.colors.inputs.image, ["alpha", 0]);
+  assert.deepEqual(prompt["48"].inputs.image, ["colors", 0]);
+  assert.deepEqual(prompt["47"].inputs.images, ["48", 0]);
+  settings.post.effects = { upscale: true };
+  settings.post.scale = 4;
+  const wide = buildPostPrompt(settings, catalog, { ...image, width: 8192, height: 512 });
+  assert.equal(wide.seed, 0);
+  assert.equal(wide.prompt.upscale_resize.inputs.width, 16384);
+  assert.equal(wide.prompt.upscale_resize.inputs.height, 1024);
+  settings.post.effects.downgrade = true;
+  settings.post.seed = 246;
+  assert.equal(buildPostPrompt(settings, catalog, image).prompt.processed.inputs.seed, 246);
+  assert.throws(() => buildPostPrompt(settings, { ...catalog, upscaleModels: [] }, image), /not available/);
+  assert.throws(() => buildPostPrompt(settings, { ...catalog, nodes: [] }, image), /UpscaleModelLoader/);
+  settings.post.upscaleModel = "../wrong.pth";
+  assert.throws(() => buildPostPrompt(settings, catalog, image), /Upscale model/);
+  settings.post.imageUpscaler = "rtx";
+  assert.throws(() => buildPostPrompt(settings, catalog, image), /Image upscaler/);
+  settings.post.mediaType = "video";
+  settings.post.tileSize = POST_DEFAULTS.post.tileSize;
+  assert.equal(buildPostPrompt(settings, CATALOG, video).prompt.upscale.class_type, "SeedVR2VideoUpscaler");
+});
+
+test("legacy image and video settings keep SeedVR2", () => {
+  const settings = values("upscale");
+  delete settings.post.imageUpscaler;
+  settings.post.videoUpscaler = "rtx";
+  assert.equal(buildPostPrompt(settings, CATALOG, image).prompt.upscale.class_type, "SeedVR2VideoUpscaler");
+  settings.post.mediaType = "video";
+  delete settings.post.videoUpscaler;
+  assert.equal(buildPostPrompt(settings, CATALOG, video).prompt.upscale.class_type, "SeedVR2VideoUpscaler");
+});
+
 test("post graphs support photo finishing, preserve alpha and video audio/FPS, and approve before saving", () => {
   for (const operation of ["upscale", "downgrade", "colors", "finish"]) for (const mediaType of ["image", "video"]) {
     if (["colors", "finish"].includes(operation) && mediaType === "video") continue;
@@ -158,6 +227,13 @@ test("post API uploads untouched image dimensions and videos, verifies content, 
     const bootstrap = await call("/api/bootstrap?panel=post"); assert.equal(bootstrap.data.connectionError, null); assert.deepEqual(bootstrap.data.catalog.ditModels, CATALOG.ditModels);
     assert.deepEqual(bootstrap.data.catalog.upscaleVaes, CATALOG.upscaleVaes); assert.deepEqual(bootstrap.data.catalog.devices, CATALOG.devices);
     assert.deepEqual(bootstrap.data.finishPresets, FINISH_PRESETS);
+    assert.deepEqual(bootstrap.data.catalog.rtxDefaults, { strength: 1, image_encoding: "8-bit RGB" });
+    assert.deepEqual(bootstrap.data.catalog.upscaleModels, CATALOG.upscaleModels);
+    mock.setNodeError("RTXVideoSuperResolution", 404);
+    const withoutRtx = (await call("/api/bootstrap?panel=post")).data;
+    assert.equal(withoutRtx.connectionError, null);
+    assert.ok(!withoutRtx.catalog.nodes.includes("RTXVideoSuperResolution"));
+    mock.setNodeError("RTXVideoSuperResolution", null);
     const source = await upload("image", imageBytes, "image/png"); assert.equal(source.width, 321); assert.equal(source.height, 481);
     const first = await call("/api/generate", { ...values("colors"), source: source.name, panel: "post" }); assert.equal(first.status, 200);
     await call("/api/cancel", { id: first.data.id });

@@ -1,7 +1,7 @@
 import { createEditMedia } from "./edit-media.js";
 import { createCompletionSound } from "./completion-sound.js";
 import { createI2iMedia } from "./i2i-media.js";
-import { createPostMedia } from "./post-media.js";
+import { createPostMedia, usesPostSeed, postUpscaler } from "./post-media.js";
 import { createVideoMedia } from "./video-media.js";
 import { videoEnhanceSetting, videoEnhanceFields } from "./video-size.js";
 import { setupVideoTemplates } from "./video-templates.js";
@@ -911,7 +911,9 @@ function isModelBlocked() { return Boolean(currentModelSetup()); }
 
 function optionalNodeSetup(packageId) {
   if (currentModelSetup() === undefined) return undefined;
-  const nodePacks = (bootstrap.nodeDependencies || []).filter(({ id, required, installed }) => !required && !installed && (!packageId || id === packageId));
+  const nodePacks = (bootstrap.nodeDependencies || []).filter(({ id, required, installed }) =>
+    !required && !installed && (!packageId || id === packageId)
+    && !(id === "seedvr2_videoupscaler" && settings?.post && postUpscaler(settings.post) !== "seedvr2"));
   return nodePacks.length ? { name: workspace.name, nodePacks } : null;
 }
 
@@ -926,7 +928,7 @@ function renderOptionalNodeNotice() {
   setupButton.textContent = needsKJNodes ? "Set up KJNodes" : "Set up nodes";
   let warning = "";
   if (panel === "post" && settings?.post?.effects?.upscale && missing("seedvr2_videoupscaler")) {
-    warning = "Upscale needs SeedVR2. Install its nodes or turn off Upscale.";
+    warning = settings.post.mediaType === "video" ? "Install SeedVR2 or choose NVIDIA RTX VSR in Upscale." : "Install SeedVR2 or choose Model Upscaler in Upscale.";
   } else if (needsKJNodes) {
     warning = "Low VRAM needs KJNodes. Install its nodes or turn off Low VRAM.";
   }
@@ -2531,6 +2533,7 @@ function updateStatus(state) {
     "3": "Decoding image", "48": "Applying photo finish", "47": "Preparing review", "69": "Saving output",
     "51": "LM Studio is describing the source", character_describe: "LM Studio is describing the source", resize: "Resizing source image", encode: "Encoding source image",
     dit: "Loading SeedVR2", upscale_vae: "Loading SeedVR2 VAE", upscale: "Upscaling", components: "Reading video frames",
+    upscale_model: "Loading upscale model", upscale_resize: "Resizing upscaled image",
     scaled_video: "Reassembling video", colors: "Adjusting image", processed: "Processing media",
     h3_model: "Loading MiniMax H3", h3_clip: "Loading text encoder", h3_vae: "Loading video VAE", h3_audio_vae: "Loading audio VAE", h3_enhance: "Enhancing prompt…", h3_conditioning: "Preparing H3 prompt and first frame", h3_refmod_apply: "Applying visual RefMod", h3_sample: "Generating video and audio", h3_decode: "Decoding video", h3_audio: "Decoding audio", h3_loras: "Applying H3 LoRAs",
     h3_load_state: "Loading previous video and audio latents", h3_continue: "Preparing H3 continuation", h3_trim: "Removing repeated frames", h3_save_state: "Saving continuation state",
@@ -2690,7 +2693,7 @@ function rememberSubmittedSeeds(origin, profile, submittedPost, values, result) 
   if (values.panel === "post") {
     if (profile.post !== submittedPost) return;
     const { effects } = values.post;
-    if (effects.upscale || effects.downgrade) remember("post.seed", profile.post, values.post, result.seed);
+    if (usesPostSeed(values.post)) remember("post.seed", profile.post, values.post, result.seed);
     if (effects.finish) remember("post.finish.seed", profile.post.finish, values.post.finish, result.finishSeed);
   } else {
     remember("seed", profile, values, result.seed);
@@ -3987,7 +3990,7 @@ $("#deny").addEventListener("click", () => decide("deny"));
 $("#cancel").addEventListener("click", () => cancelJob(job));
 workspaceModelButton.addEventListener("click", () => void openModelSetup());
 $("#workspace-node-setup").addEventListener("click", () => void openModelSetup(true));
-$("#swap-model-refresh").addEventListener("click", async ({ currentTarget: button }) => {
+for (const button of $$("#swap-model-refresh, #post-model-refresh")) button.addEventListener("click", async () => {
   const label = button.querySelector("span");
   button.disabled = true;
   label.textContent = "Checking models…";
