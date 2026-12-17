@@ -77,6 +77,8 @@ Arcshift keeps custom LoRA, Character, Enhance, and Photo Finish presets in `Use
 
 Choose **Add LoRA** or click a LoRA name to open the shared library. Search by name or folder, then select a card. Replacing a LoRA keeps its position, enabled state and strengths. Star a card to move it to the front wherever it appears. Each workflow still uses its own folder filter from **Settings**.
 
+Library cards show `Cinematic_trnT_int8` as **Cinematic Trnt Int8**. Turn off **Settings → LoRA folders → Normalize LoRA names** to display the original names. Both forms work in search either way. The model files and paths stay unchanged.
+
 Use the pencil on a card to paste a cover with **Ctrl+V**, choose an image file or add a source URL. Save to show the cover and a shortcut to the linked page. Arcshift stores favorites and links in `User/loras.json` and images in `User/lora-covers/`.
 
 Removing a row only changes the stack. **Manage LoRA → Delete → Delete file** permanently removes the selected file from ComfyUI’s local `models/loras` folder. Check the path before confirming. Presets and characters that use that file will need a replacement.

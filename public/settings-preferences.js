@@ -24,8 +24,16 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
 
   loraPanel.innerHTML = `
     <h3 class="app-settings-section-title">LoRA folders</h3>
-    <p class="app-settings-help">Choose which folders appear in each model’s LoRA picker.</p>
-    <label class="setup-lora-mode">
+    <p class="app-settings-help">Choose how names appear in the library and which folders each model can use.</p>
+    <label class="app-settings-option">
+      <svg class="heading-icon" aria-hidden="true"><use href="#heading-text"/></svg>
+      <span class="app-settings-option-label">
+        <strong id="app-settings-lora-names-label">Normalize LoRA names</strong>
+        <span id="app-settings-lora-names-description">Show cinematic_light as Cinematic Light. Search works with either name.</span>
+      </span>
+      <span class="switch"><input id="app-settings-lora-names" type="checkbox" role="switch" aria-labelledby="app-settings-lora-names-label" aria-describedby="app-settings-lora-names-description" checked><span aria-hidden="true"></span></span>
+    </label>
+    <label class="setup-lora-mode app-settings-option">
       <svg class="heading-icon" aria-hidden="true"><use href="#heading-folder"/></svg>
       <span class="setup-lora-mode-label"><strong id="app-settings-lora-label">Search all LoRA folders</strong><code>models/loras</code></span>
       <span class="switch"><input id="app-settings-lora-global" type="checkbox" role="switch" aria-labelledby="app-settings-lora-label" aria-controls="app-settings-lora-custom" checked><span aria-hidden="true"></span></span>
@@ -85,6 +93,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
   const themeInputs = [...appearancePanel.querySelectorAll('input[type="radio"]')];
   const selectedTheme = () => themeInputs.find((input) => input.checked)?.value || "midnight";
   const loraGlobal = loraPanel.querySelector("#app-settings-lora-global");
+  const loraNames = loraPanel.querySelector("#app-settings-lora-names");
   const loraCustom = loraPanel.querySelector("#app-settings-lora-custom");
   const loraSuggestions = loraPanel.querySelector("#app-settings-lora-suggestions");
   const loraStatus = loraPanel.querySelector("#app-settings-lora-status");
@@ -135,6 +144,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
     previewTheme(selectedTheme());
     onChange();
   });
+  loraNames.addEventListener("change", onChange);
   loraGlobal.addEventListener("change", () => {
     loraCustom.hidden = loraGlobal.checked;
     if (!loraCustom.hidden) void loadLoRAs();
@@ -171,7 +181,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
     }
   });
 
-  function show({ theme, rememberInputs, saveOutputMetadata, startupWorkspace, generateShortcut, simplifyQueue, loraFolders, storage, input, output, inputFolders = [], outputFolders = [], galleryDefault }) {
+  function show({ theme, rememberInputs, saveOutputMetadata, startupWorkspace, generateShortcut, simplifyQueue, normalizeLoraNames, loraFolders, storage, input, output, inputFolders = [], outputFolders = [], galleryDefault }) {
     version++;
     rememberInputsSwitch.checked = rememberInputs !== false;
     saveOutputMetadataSwitch.checked = saveOutputMetadata !== false;
@@ -181,6 +191,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
     const themeInput = themeInputs.find((option) => option.value === theme) || themeInputs[0];
     themeInput.checked = true;
     loraGlobal.checked = loraFolders?.global !== false;
+    loraNames.checked = normalizeLoraNames !== false;
     loraCustom.hidden = loraGlobal.checked;
     for (const field of loraFields) {
       const folder = loraFolders?.folders?.[field.dataset.appSettingsLora];
@@ -216,6 +227,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
       startupWorkspace: startupWorkspaceSelect.value,
       generateShortcut: generateShortcutSwitch.checked,
       simplifyQueue: simplifyQueueSwitch.checked,
+      normalizeLoraNames: loraNames.checked,
       theme: selectedTheme(),
       loraFolders: { global: loraGlobal.checked, folders },
       storage: { tabs: { ...tabs }, galleryFolder: gallery.value.trim() },

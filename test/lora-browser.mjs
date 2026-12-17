@@ -13,11 +13,18 @@ const models = join(fixture.directory, "models"), name = MOTION_LORAS[1];
 const path = join(models, "loras", name);
 await mkdir(join(models, "loras", "H3", "Motion"), { recursive: true });
 await writeFile(path, "fixture");
-const mock = createMockComfy({ extraLoras: MOTION_LORAS });
+const cinematic = "H3/Motion/Cinematic_trnT_int8.safetensors";
+const setupProgressFile = join(fixture.directory, "onboarding.json");
+await writeFile(setupProgressFile, JSON.stringify({
+  stage: "complete", theme: "midnight",
+  steps: { models: { files: [] }, edit: { files: [] }, video: { files: [] } },
+  loraFolders: { global: true, folders: {} }, storage: { tabs: {}, galleryFolder: "" },
+}));
+const mock = createMockComfy({ extraLoras: [...MOTION_LORAS, cinematic] });
 mock.server.listen(0, "127.0.0.1");
 await once(mock.server, "listening");
 const app = createApp({ comfyUrl: "http://127.0.0.1:" + mock.server.address().port,
-  workspaceDirectory: fixture.directory, resolveStoragePaths: async () => ({ models }) });
+  setupProgressFile, workspaceDirectory: fixture.directory, resolveStoragePaths: async () => ({ models }) });
 app.listen(0, "127.0.0.1");
 await once(app, "listening");
 let browser;
@@ -40,6 +47,40 @@ try {
   await page.goto(origin);
   await open();
   const card = page.locator(".lora-card").filter({ hasText: name });
+  const search = page.locator("#lora-search");
+  const checkNames = async (display) => {
+    for (const query of ["Cinematic_trnT_int8", "Cinematic Trnt Int8", "H3/Motion trnt", cinematic]) {
+      await search.fill(query);
+      assert.equal(await page.locator(".lora-option strong").textContent(), display);
+      assert.equal(await page.locator(".lora-option").getAttribute("title"), cinematic);
+    }
+    await search.fill("soft_light");
+    assert.ok(await card.isVisible());
+    await search.clear();
+  };
+  const toggleNames = async (enabled) => {
+    await page.keyboard.press("Escape");
+    await page.click("#app-settings-open");
+    await page.click("#app-settings-tab-loras");
+    const toggle = page.getByRole("switch", { name: "Normalize LoRA names" });
+    await page.locator("#app-settings-loras:not([inert])").waitFor();
+    assert.equal(await toggle.isChecked(), !enabled);
+    await toggle.setChecked(enabled);
+    await shot("#app-settings-dialog", "lora-names");
+    await page.click("#app-settings-save");
+    await page.getByText("Changes saved.", { exact: true }).waitFor();
+    await page.click("#app-settings-cancel");
+    await open();
+  };
+  assert.equal(await card.locator("strong").textContent(), "Soft Light");
+  await checkNames("Cinematic Trnt Int8");
+  await toggleNames(false);
+  await checkNames("Cinematic_trnT_int8");
+  await page.reload();
+  await open();
+  await checkNames("Cinematic_trnT_int8");
+  await toggleNames(true);
+  await checkNames("Cinematic Trnt Int8");
   await card.locator(".lora-favorite").click();
   await card.locator('[aria-pressed=true]').waitFor();
   assert.equal(await page.locator(".lora-option").first().getAttribute("title"), name);
