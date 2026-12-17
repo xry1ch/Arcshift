@@ -1,16 +1,17 @@
 import { addAdapter, chooseAdapter, readAdapters } from "./video-director.js";
-import { MAX_PLAN_CLIPS, MAX_VIDEO_SECONDS, VIDEO_CONTEXTS, extensionFrames, maxExtension, videoFrames } from "./video-size.js";
+import { MAX_PLAN_CLIPS, MAX_VIDEO_SECONDS, VIDEO_CONTEXTS, extensionFrames, maxExtension, videoFrames, videoEnhanceSetting } from "./video-size.js";
 
 const $ = (selector) => document.querySelector(selector);
 const endpoint = "/api/video/plan";
 const indexLabel = (index) => String(index + 1).padStart(2, "0");
 
-export function setupSequenceBuilder({ api, getSettings, getCatalog, path, currentId, prepareVideo, stopped, onChange, report }) {
+export function setupSequenceBuilder({ api, getSettings, getCatalog, path, currentId, prepareVideo, videoEnhancement, stopped, onChange, report }) {
   const dialog = $("#plan-dialog"), form = $("#plan-form"), open = $("#plan-open");
   const source = $("#plan-source"), context = $("#plan-context"), transition = $("#plan-transition");
   const count = $("#plan-count"), duration = $("#plan-duration"), rows = $("#plan-rows"), add = $("#plan-add");
   const submit = $("#plan-submit"), end = $("#plan-end"), pause = $("#plan-pause"), resume = $("#plan-resume");
   const global = $("#plan-global"), alert = $("#plan-error");
+  const enhance = $("#plan-enhance");
   let plan, editing, timer, request = 0, busy = false, profile, from, globalStack, reconnecting = false;
   const trimmed = [];
   count.max = MAX_PLAN_CLIPS;
@@ -258,6 +259,7 @@ export function setupSequenceBuilder({ api, getSettings, getCatalog, path, curre
     form.reset();
     editing = plan;
     profile = getSettings();
+    enhance.checked = plan?.enhanceEnabled ?? profile[videoEnhanceSetting(profile)];
     alert.hidden = true;
     const mode = { t2va: "Text", i2va: "Image", ref2va: "References" }[profile.mode];
     source.replaceChildren(new Option(plan ? "Original input" : "Current input · " + mode, ""), ...path().map((clip, i) => new Option(`Clip ${i + 1} · ${clip.image.filename}`, clip.id)));
@@ -309,8 +311,10 @@ export function setupSequenceBuilder({ api, getSettings, getCatalog, path, curre
       // A paused shot may finish while its pending rows are being edited.
       const saved = editing?.paused && editing.job && plan?.completed.at(-1)?.id === editing.job.id && !plan.job;
       if (editing?.version !== plan?.version && !saved) throw new Error("Sequence changed. Reopen Sequence Builder.");
-      if (plan) await command(plan.paused || !plan.job ? "resume" : "update", { from, clips, loras: globalStack.read() });
-      else await command("start", { mode: form.elements.execution.value, sourceId: source.value || null, settings: profile,
+      const enhancement = videoEnhancement(enhance.checked);
+      if (plan) await command(plan.paused || !plan.job ? "resume" : "update", { from, clips, loras: globalStack.read(), enhance: enhancement });
+      else await command("start", { mode: form.elements.execution.value, sourceId: source.value || null,
+        settings: { ...profile, [videoEnhanceSetting(profile)]: enhance.checked, enhanceSystemPrompt: enhancement.enhanceSystemPrompt },
         transition: transition.value, contextFrames: Number(context.value), loras: globalStack.read(), clips });
       dialog.close();
     } catch (error) { failed(error); }

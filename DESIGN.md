@@ -124,6 +124,10 @@ Show Compare beside Sound for Image Edit and for image results in Post Processin
 
 Give the exact LoRA editor short keyboard guidance and a readable invalid range. Confirm the applied value in its own row.
 
+Use the shared LoRA dialog in every workflow, including the character editor and Director. Keep search above a responsive grid of covers, names and folders. Apply the workflow’s folder scope before sorting favorites first. Select a LoRA from its card and keep Favorite, Manage and Open source separate. Let users paste a cover and edit the source URL in Manage. Show the file path before permanent deletion and focus Cancel.
+
+In Sequence Builder and Continue video, place an Enhance switch beside the prompt settings. Start from the active video mode’s Enhance preference and reuse its model and preset. Apply changes to pending clips or the current continuation without changing the workspace preference.
+
 Separate distinct settings with a visible divider, a short heading, and consistent padding. Give settings groups a disclosure beside their heading. Keep expanded settings open initially and expand optional groups on activation. Allow active groups to fold while their settings remain in effect. Give Enhance its own inspector tab where the workflow supports prompt enhancement. Put model selection, temperature, and preset actions in its main view. Group connection, generation limits, seed and unloading options together. Use the same Photo Finish presets and grouped tone, texture, and seed controls in image workflows and Post Processing.
 
 Give RefMod an independent switch and keep the chosen reference available while it is off. Group library actions below the reference controls. Use a photo grid and a fixed action footer in the creation dialog. Name the selected item in the permanent deletion dialog and give Cancel initial focus.

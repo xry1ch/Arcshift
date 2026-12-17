@@ -1,37 +1,11 @@
-import { openImage } from "./image-input.js";
+import { encodeCover, prepareCover } from "./image-input.js";
+import { loraTitle, pickLora } from "./lora-picker.js";
 
 const endpoint = "/api/character/profiles";
-const jpegPrefixLength = "data:image/jpeg;base64,".length;
 const maxTraits = 24;
 const normalized = (name) => name.replaceAll("\\", "/").toLowerCase();
-const loraLabel = (name) => name.split(/[\\/]/).at(-1).replace(/\.safetensors$/i, "");
 const centerCrop = () => ({ x: 0.5, y: 0.5, zoom: 1 });
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-
-function encodeCover(canvas, maxKiB) {
-  for (const quality of [0.86, 0.7, 0.52, 0.36]) {
-    const uri = canvas.toDataURL("image/jpeg", quality);
-    if (uri.length <= jpegPrefixLength + maxKiB * 1024 * 4 / 3) return uri;
-  }
-  throw new Error("Could not save this cover. Choose a different image.");
-}
-
-async function prepareCover(file) {
-  const { bitmap } = await openImage(file);
-  try {
-    const scale = Math.min(1, 640 / Math.max(bitmap.width, bitmap.height));
-    const canvas = Object.assign(document.createElement("canvas"), {
-      width: Math.max(1, Math.round(bitmap.width * scale)),
-      height: Math.max(1, Math.round(bitmap.height * scale)),
-    });
-    const context = canvas.getContext("2d");
-    context.fillStyle = "#131418";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.imageSmoothingQuality = "high";
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return encodeCover(canvas, 96);
-  } finally { bitmap.close(); }
-}
 
 export function createCoverEditor({ prefix = "character-profile-cover", onChange, onError }) {
   const $ = (id) => document.getElementById(`${prefix}-${id}`);
@@ -178,7 +152,6 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
   const traitList = $("character-traits-list");
   const nameInput = $("character-profile-name-input");
   const loraInput = $("character-profile-lora");
-  const loraSearch = $("character-profile-lora-search");
   const triggerWord = $("character-trigger-word");
   const slider = $("character-profile-weight");
   const weightInput = $("character-profile-weight-value");
@@ -270,7 +243,7 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     const detail = $("character-profile-detail");
     detail.textContent = profiles.length ? "Choose a character to generate" : "Create a character to generate";
     if (profile) {
-      detail.textContent = availableLora(profile.lora) ? `${loraLabel(profile.lora)} · Weight ${profile.weight}` : "LoRA unavailable";
+      detail.textContent = availableLora(profile.lora) ? `${loraTitle(profile.lora)} · Weight ${profile.weight}` : "LoRA unavailable";
     }
     detail.title = profile?.lora || "";
     $("character-profile-edit").hidden = !profile;
@@ -329,20 +302,11 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     $("character-profile-delete-confirm").disabled = !!pending;
   }
 
-  function renderLoraChoices(currentLora) {
-    const query = normalized(loraSearch.value.trim());
-    const matches = loraChoices.filter((lora) => normalized(lora).includes(query));
-    const canonical = availableLora(currentLora);
-    const selection = canonical || currentLora;
-    const options = matches.map((lora) => new Option(lora, lora));
-    if (selection && !matches.includes(selection)) {
-      options.unshift(new Option(canonical ? selection : `${selection} · unavailable`, selection));
-    }
-    loraInput.replaceChildren(new Option("Select a LoRA", ""), ...options);
-    loraInput.value = selection;
-    const status = $("character-profile-lora-status");
-    status.hidden = !query;
-    status.textContent = matches.length ? `${matches.length} matching LoRA${matches.length === 1 ? "" : "s"}` : "No matching LoRAs";
+  function setLora(name) {
+    const available = availableLora(name);
+    loraInput.value = available || name;
+    loraInput.title = loraInput.value;
+    loraInput.querySelector("span").textContent = !name ? "Select a LoRA" : (available ? "" : "Missing · ") + loraTitle(name);
   }
 
   function openEditor(profile) {
@@ -352,8 +316,7 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     saveButton.textContent = profile ? "Save changes" : "Create character";
     deleteButton.hidden = !profile;
     nameInput.value = profile?.name || "";
-    loraSearch.value = "";
-    renderLoraChoices(profile?.lora || "");
+    setLora(profile?.lora || "");
     triggerWord.value = profile?.triggerWord || "";
     slider.value = weightInput.value = profile?.weight ?? 1;
     traits = [...(profile?.traits || [])];
@@ -393,10 +356,7 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     const profile = selected();
     if (profile) openEditor(profile);
   });
-  loraSearch.addEventListener("input", () => renderLoraChoices(loraInput.value));
-  loraSearch.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); loraInput.focus(); }
-  });
+  loraInput.onclick = () => pickLora(loraChoices, loraInput.value, setLora);
   slider.addEventListener("input", () => { weightInput.value = slider.value; });
   weightInput.addEventListener("input", () => { if (weightInput.validity.valid) slider.value = weightInput.value; });
 
@@ -441,6 +401,7 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     if (pending || coverEditor.isLoading() || !isActive()) return;
     const name = nameInput.value.trim();
     if (!name) { selectEditorTab("profile"); showError("character-profile-error", "Enter a character name."); nameInput.focus(); return; }
+    if (!loraInput.value) { selectEditorTab("profile"); showError("character-profile-error", "Select a character LoRA."); loraInput.focus(); return; }
     if (!editorForm.checkValidity()) { selectEditorTab("profile"); editorForm.reportValidity(); return; }
     if (!addTrait()) { selectEditorTab("traits"); traitInput.focus(); return; }
     const id = editingId;
@@ -503,6 +464,10 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
         if (version !== loadRequest) return;
         libraryError = failure.message;
       }
+      renderSummary();
+    },
+    refreshLoras() {
+      if (editor.open) setLora(loraInput.value);
       renderSummary();
     },
     ready() {

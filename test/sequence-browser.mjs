@@ -44,6 +44,7 @@ try {
   await page.setInputFiles("#video-image-file", { name: "still.png", mimeType: "image/png", buffer: makePng(256, 256) });
   await page.fill("#prompt", "A paper boat leaves the shore.");
   await page.click("#plan-open");
+  await page.check("#plan-enhance");
   assert.equal(await prompts.first().inputValue(), "A paper boat leaves the shore.");
   await page.fill("#plan-count", "4");
   await page.press("#plan-count", "Tab");
@@ -68,7 +69,7 @@ try {
   const search = async (target, query) => {
     await page.click(target);
     await page.fill("#lora-search", query);
-    assert.equal(await page.locator("#lora-options button").count(), 1);
+    await page.locator("#lora-options .lora-option").waitFor();
     await page.press("#lora-search", "Enter");
   };
   const addGlobal = "#plan-global .module-heading button";
@@ -111,7 +112,8 @@ try {
   for (let i = 0; i < 6; i++) await firstClip.locator(".adapter-remove").first().click();
   const first = await send("#plan-submit");
   const initial = mock.jobs.get(first.job.id);
-  assert.equal(initial.graph.h3_conditioning.inputs.prompt, "A paper boat leaves the shore.");
+  assert.equal(initial.graph.h3_enhance.inputs.prompt, "A paper boat leaves the shore.");
+  assert.deepEqual(initial.graph.h3_enhance.inputs.image, initial.graph.h3_conditioning.inputs.first_frame);
   assert.equal(initial.graph.source.class_type, "WebcamCapture");
   assert.equal(initial.graph.h3_loras, undefined);
   initial.status = "approval";
@@ -120,6 +122,8 @@ try {
   replacement.status = "approval";
   await page.waitForFunction((id) => document.querySelector("#queue-" + id + " .queue-select") && !document.querySelector("#plan-regenerate").hidden, retry.job.id);
   await page.click("#plan-open");
+  assert.ok(await page.isChecked("#plan-enhance"));
+  await page.uncheck("#plan-enhance");
   await prompts.first().fill("The wind picks up.");
   await send("#plan-submit");
   await page.click("#accept");

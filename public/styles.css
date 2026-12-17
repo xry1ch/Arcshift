@@ -664,6 +664,11 @@ dialog.director-dialog { width: 540px; max-height: 90dvh; overflow-y: auto; }
 .continuation-shot { display: grid; align-content: start; gap: 16px; }
 .continuation-prompt label { font-size: 14px; font-weight: 600; color: var(--text); }
 #continuation-method { margin: 0; }
+.director-enhance { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; }
+.plan-setup .director-enhance { margin-top: 16px; }
+.director-enhance label.heading-with-icon { flex-direction: row; font-weight: 550; color: var(--text); cursor: pointer; }
+.director-enhance:has(:checked) .heading-icon { color: var(--brand-coral); }
+.director-enhance p.input-hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; }
 #continuation-adapters, #plan-global, .plan-loras { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; }
 #continuation-adapters { align-content: start; }
 :is(#continuation-adapters, #plan-global, .plan-loras) > :is(h3, h4) { margin: 0; font-size: 14px; font-weight: 600; }
@@ -2134,17 +2139,83 @@ dialog.refmod-modal { padding: 0; overflow: hidden; }
 }
 @keyframes power-signal { from { opacity: .8; } to { opacity: 0; scale: 1.22; } }
 @keyframes power-dim { from { color: #ff9a9d; filter: drop-shadow(0 0 5px #ff8d9780); } }
-.lora-dialog { width: 680px; max-width: calc(100vw - 32px); }
-.dialog-heading { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; }
-.dialog-heading h2 { font-size: 17px; font-weight: 500; }
-.lora-dialog input[type=search] { font-size: 14px; padding: 12px; }
-.lora-options { margin-top: 12px; height: min(50dvh, 440px); overflow: auto; display: flex; flex-direction: column; gap: 4px; }
-.lora-option { display: flex; flex: none; flex-direction: column; text-align: left; gap: 4px; background: var(--raised); border: 1px solid transparent; border-radius: 6px; padding: 12px 8px; width: 100%; min-height: 48px; }
-.lora-option:hover { background: var(--hover); border-color: var(--border); }
-.lora-option strong { font-size: 13px; font-weight: 550; overflow-wrap: anywhere; color: var(--text); }
-.lora-option small { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.lora-option[aria-current] { border-color: var(--accent-muted); background: var(--accent-surface); }
-.lora-option:focus-visible { outline-offset: -2px; }
+.lora-dialog { width: 1000px; max-width: calc(100vw - 24px); max-height: 92dvh; padding: 20px; }
+.lora-dialog[open] { display: flex; flex-direction: column; gap: 16px; }
+.dialog-heading, #character-profile-lora { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dialog-heading h2 { font-size: 18px; font-weight: 600; margin: 0; }
+.dialog-heading .heading-icon { width: 18px; height: 18px; }
+#character-profile-lora, .lora-search-bar {
+  padding: 0 12px; min-height: 40px; min-width: 0; color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--field-radius); background: var(--input);
+}
+#character-profile-lora span, .lora-option small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lora-search-bar { display: flex; align-items: center; gap: 8px; }
+.lora-search-bar:focus-within { border-color: var(--accent-muted); }
+#lora-search { min-width: 0; flex: 1; background: transparent; padding: 8px 0; border: 0; box-shadow: none; outline: none; }
+.lora-search-bar output { color: var(--muted); font: 12px var(--mono-font); }
+.lora-options {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 164px), 1fr)); gap: 12px;
+  max-height: 64dvh; overflow-y: auto; overscroll-behavior: contain; padding: 2px; align-content: start;
+}
+.lora-options p { grid-column: 1 / -1; margin: 64px auto; color: var(--muted); }
+.lora-card { position: relative; min-width: 0; }
+.lora-option {
+  display: flex; flex-direction: column; gap: 4px; padding: 0 0 12px; overflow: hidden; text-align: left;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 12px; width: 100%; height: 100%; color: var(--text);
+}
+.lora-card:hover .lora-option, #character-profile-lora:hover { border-color: var(--accent-muted); background: var(--hover); }
+.lora-option[aria-current] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+.lora-option:focus-visible { outline-offset: 0; }
+.lora-option strong, .lora-option small { margin-inline: 12px; max-width: calc(100% - 24px); }
+.lora-option strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; font-weight: 550; line-height: 1.4; }
+.lora-option small { font-size: 11px; color: var(--muted); margin-top: auto; }
+.lora-art {
+  position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1.55; margin-bottom: 8px;
+  isolation: isolate; overflow: hidden; background: var(--monitor);
+}
+.lora-art:has(img[hidden]) {
+  color: hsl(var(--hue) 28% 80%);
+  background: radial-gradient(ellipse at 75% 124%, hsl(var(--hue) 23% 30%), transparent 75%), hsl(var(--hue) 15% 11%);
+}
+.lora-art span { font: 550 22px var(--display-font); letter-spacing: -.04em; }
+.lora-art:has(img[hidden])::before, .lora-art:has(img[hidden])::after {
+  content: ""; position: absolute; z-index: -1; width: 30%; aspect-ratio: 1; border-radius: 24%;
+  background: linear-gradient(140deg, #ffffff12, #ffffff02 75%); border: 1px solid #ffffff14;
+  transform: rotate(-16deg) translate(-10%, -5%);
+}
+.lora-art:has(img[hidden])::after { transform: rotate(12deg) translate(9%, 6%); }
+.lora-art img, #lora-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lora-card > :is(button:not(.lora-option), a) {
+  position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+  border-radius: var(--field-radius); background: #08090bd1; border: 1px solid #ffffff24; color: #eee;
+}
+.lora-card > :is(button:not(.lora-option), a):hover { background: #343539; border-color: #ffffff66; color: white; }
+.lora-card .heading-icon { color: inherit; width: 16px; height: 16px; }
+.lora-card > .lora-favorite { left: 8px; }
+.lora-card > a { margin-right: 36px; }
+.lora-favorite[aria-pressed=true] .heading-icon { fill: currentColor; color: #ffce75; }
+#lora-editor { width: 464px; }
+#lora-editor-name, #lora-delete-path { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#lora-delete-path { padding: 12px; background: var(--input); border-radius: var(--field-radius); font-family: var(--mono-font); }
+.lora-cover-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; margin-block: 20px; }
+.lora-cover-fields > div, #lora-cover span { display: grid; justify-items: center; gap: 8px; }
+.lora-cover-fields .input-hint { margin: 0; font-size: 11px; }
+#lora-cover { position: relative; border: 1px dashed var(--border); background: var(--input); border-radius: var(--field-radius); overflow: hidden; aspect-ratio: 1.55; font-size: 12px; color: var(--muted); }
+#lora-cover:hover { border-color: var(--accent-muted); color: var(--text); }
+#lora-cover:has(img:not([hidden])) { border-style: solid; }
+#lora-delete, #lora-delete .heading-icon, #lora-confirm .deny-button { color: var(--brand-coral); }
+@media (max-width: 540px) {
+  .lora-dialog, #lora-editor, #lora-confirm { padding: 12px; }
+  .lora-options { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+  .lora-art { aspect-ratio: 1; }
+  .lora-art span { font-size: 16px; }
+  .lora-search-bar output { display: none; }
+  #lora-editor .preset-dialog-actions { gap: 4px; }
+  #lora-editor .preset-dialog-actions button { padding: 10px 8px; }
+  .lora-cover-fields { grid-template-columns: 1fr; }
+  .lora-cover-fields > div { display: flex; flex-wrap: wrap; }
+  .lora-cover-fields .input-hint { display: none; }
+}
 .image-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; overflow: hidden; }
 .image-dialog::backdrop { background: #030609ed; }
 .image-viewport { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; }

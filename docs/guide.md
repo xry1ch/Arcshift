@@ -73,7 +73,13 @@ The LoRA preset selector saves named combinations, including the list order, ena
 
 Arcshift keeps custom LoRA, Character, Enhance, and Photo Finish presets in `User/presets.json`. Workflow settings, selected LoRAs, queue and interface preferences are saved in `User/workspace.json`. Arcshift starts with its shipped defaults when `User/` is empty. Git ignores the entire `User/` directory.
 
-Click a LoRA name to replace it from the available catalog. Replacement keeps its position, enabled state, model strength, and separate CLIP strength.
+### LoRA library
+
+Choose **Add LoRA** or click a LoRA name to open the shared library. Search by name or folder, then select a card. Replacing a LoRA keeps its position, enabled state and strengths. Star a card to move it to the front wherever it appears. Each workflow still uses its own folder filter from **Settings**.
+
+Use the pencil on a card to paste a cover with **Ctrl+V**, choose an image file or add a source URL. Save to show the cover and a shortcut to the linked page. Arcshift stores favorites and links in `User/loras.json` and images in `User/lora-covers/`.
+
+Removing a row only changes the stack. **Manage LoRA → Delete → Delete file** permanently removes the selected file from ComfyUI’s local `models/loras` folder. Check the path before confirming. Presets and characters that use that file will need a replacement.
 
 ## Image Edit
 
@@ -154,7 +160,9 @@ The **Fast**, **Balanced** and **Quality** profiles adjust steps, sparse attenti
 
 Switch to **Director** to continue clips, insert timed cues, queue up to three takes with seeds 1,000 apart, and work with the timeline. The switch leaves the current draft and queue in place. Select a clip and choose **Continue video** below Preview.
 
-In **Continue video**, the LoRAs next to the prompt start with the selected clip’s settings. Choose **Add LoRA** or click a model name to search by name or folder. Press Enter to choose the first match, or use the arrow keys to browse. Adjust strengths, remove models or choose **Reset to clip**. Later continuations inherit that shot’s choices. The original clip and alternate cuts keep their own settings.
+In **Continue video**, turn on **Enhance prompt** to send the written direction to LM Studio for this continuation. It uses the active video mode’s Enhance model and preset. The switch leaves your workspace preference unchanged.
+
+The LoRAs next to the prompt start with the selected clip’s settings. Choose **Add LoRA** or click a model name to search by name or folder. Press Enter to choose the first match, or use the arrow keys to browse. Adjust strengths, remove models or choose **Reset to clip**. Later continuations inherit that shot’s choices. The original clip and alternate cuts keep their own settings.
 
 **Clear timeline** hides all current cuts in the workspace. **Restore cuts** brings them back. Both actions keep saved videos and continuation states intact.
 
@@ -168,6 +176,8 @@ In **Continue video**, the LoRAs next to the prompt start with the selected clip
 H3 adds footage in 17-frame increments. The continuation slider shows the closest available duration at 24 fps. For example, 5 seconds with 39 frames of context samples 158 frames and keeps 119. Expand **Generation** under the timeline for elapsed time by phase when progress events were available. Sampler startup includes the first step. Waiting in the queue, approval and final saving are excluded.
 
 ### Sequence Builder
+
+**Enhance prompts** uses the video Enhance settings for each pending clip, including sequences that start from an approved clip. Reopen the builder to change the switch for the remaining shots.
 
 In Director, open **Sequence Builder** on the timeline. Start from the current image, text or references, or choose an approved clip from the current cut. Starting from a clip adds new footage after it. Set the clip count (up to 64), default seconds, transition and context. Each row generates one take. Edit the prompts and durations, move rows with the arrows and check the total new footage at 24 fps.
 

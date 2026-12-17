@@ -41,7 +41,7 @@ function jpegFits(bytes, maxSide) {
   return false;
 }
 
-function coverImage(value, label, maxSide, maxKiB) {
+export function coverImage(value, label, maxSide, maxKiB) {
   if (value == null) return null;
   const maxBytes = maxKiB * 1024;
   const invalid = () => new InputError(`Choose a JPEG ${label} up to ${maxSide} px per side and ${maxKiB} KiB.`);

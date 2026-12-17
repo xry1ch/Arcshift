@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { InputError, choice, number, text } from "./workflow.mjs";
 import { VIDEO_CONTINUATION_CLASSES, videoLoras, videoPromptText, videoReferences } from "./video.mjs";
-import { MAX_PLAN_CLIPS, MAX_VIDEO_SECONDS, VIDEO_CONTEXTS, maxExtension, videoFrames } from "./public/video-size.js";
+import { MAX_PLAN_CLIPS, MAX_VIDEO_SECONDS, VIDEO_CONTEXTS, maxExtension, videoFrames, videoEnhanceSetting, videoEnhanceFields } from "./public/video-size.js";
 
 function validate(plan, models, references, available, from) {
   const { clips, loras, contextFrames, transition, sourceId } = plan;
@@ -59,6 +59,7 @@ export function createVideoPlan({ catalog, videoSource, queueVideo, continueVide
     const shot = { prompt, duration, loras, queueLabel: `Clip ${i + 1}/${next.clips.length} · ${prompt}` };
     const job = id
       ? await continueVideo({ ...shot, id, contextFrames: next.contextFrames, transition: next.transition,
+        enhance: { enabled: next.enhanceEnabled, ...videoEnhanceFields(profile) },
         unloadH3: profile.unloadH3, unloadTextEncoder: profile.unloadTextEncoder })
       : await queueVideo({ ...profile, ...shot, dialoguePreview: false, randomSeed: retry || profile.randomSeed });
     change({ ...next, job, error: "", paused: false });
@@ -99,7 +100,8 @@ export function createVideoPlan({ catalog, videoSource, queueVideo, continueVide
       if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new InputError("Select video settings.");
       const source = sourceId === null ? null : await videoSource(sourceId);
       const refs = source ? source.profile.references : profile.mode === "ref2va" ? videoReferences(profile.references) : null;
-      const next = { mode, sourceId, contextFrames, transition, loras, clips, completed: [] };
+      const next = { mode, sourceId, contextFrames, transition, loras, clips, completed: [],
+        enhanceEnabled: profile[videoEnhanceSetting(profile)] === true };
       validate(next, await catalog(), refs, source?.frames, 0);
       await queue(next, profile);
       settings = profile;
@@ -130,10 +132,16 @@ export function createVideoPlan({ catalog, videoSource, queueVideo, continueVide
           next = { ...plan, completed: plan.completed.slice(0, from), loras: input.loras ?? plan.loras, clips: [...previous, ...input.clips] };
           validate(next, await catalog(), references, available, from);
         }
+        let profile = settings;
+        if (input.enhance) {
+          next = { ...next, enhanceEnabled: input.enhance.enabled === true };
+          profile = { ...settings, [videoEnhanceSetting(settings)]: next.enhanceEnabled, ...videoEnhanceFields(input.enhance) };
+        }
         if (input.action === "resume" && !plan.job) {
           if (next.completed.length === next.clips.length) throw new InputError("Choose a clip to regenerate.");
-          await queue(next, settings, true);
+          await queue(next, profile, true);
         } else change({ ...next, paused: input.action === "update" && plan.paused });
+        settings = profile;
       } else throw new InputError("This action is unavailable for the current clip.", 409);
     }
     return { plan };
