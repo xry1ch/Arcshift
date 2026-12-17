@@ -147,6 +147,10 @@ The panel exposes sampler, scheduler, steps, a video-length slider from 1 to 16 
 
 Start in **Standard**. Choose **Image**, **Text** or **References** in Input. References requires a MiniMax H3 model with REF2VA support. Arcshift can identify named REF2VA checkpoints and also offers custom H3 video models whose capabilities you can verify. Click a tag to insert it into the prompt. Soundtracks selected on video references take the first audio numbers.
 
+In **References**, you can choose a saved H3 character above the prompt or use **New character**. The library and edits are shared with **Character Swap**, but each workspace remembers its own selection. **Remove** clears the video selection without deleting the character. Image and Text modes ignore this selection.
+
+Click the character’s picture tag to insert it into your prompt. **Mosaic** uses `<Picture 1>` for all identity photos. **Individual** assigns one picture per photo in order. Other images follow those numbers, so check existing tags when changing characters. The character can be the only reference and counts toward the nine-image limit.
+
 In **References**, attach an optional **First frame** to guide the opening composition. For a turn, use a rear view here and add a frontal portrait under **Add references**. Try `The woman from <Picture 1> turns around and looks into the camera.` The frame has its own slot, separate from Image mode, and takes no reference number. Add at least one regular reference. Total Pixels follows the frame's aspect ratio. Fixed dimensions center-crop it. The guide applies to the opening shot only and requires ComfyUI's `MiniMaxH3AddGuide`.
 
 Open **Templates** beside **Prompt** in either view, or beside **What happens next?** when continuing a clip. Hover over a name or use the arrow keys to preview the text and check which media it needs. Select a template to replace the prompt, then edit it freely. **Undo** or Ctrl+Z restores the previous prompt before your next edit. Selecting a template leaves the generation settings and media unchanged.

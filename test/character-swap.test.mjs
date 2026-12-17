@@ -125,6 +125,10 @@ test("Character Swap queues a mosaic or individual identity photos with MiniMax 
     const filenames = [pose.name, mosaicAsset.name, scene.name];
     assert.equal(Object.values(graph).filter((node) => node.class_type === "LoadImage").length, filenames.length);
     assert.deepEqual(mock.uploads.get(mosaicAsset.name), mosaic);
+    const videoIdentity = { characterProfileId: existing.id, identityPhotoIds, identityMode: "mosaic" };
+    assert.deepEqual(await json("/api/video/character", videoIdentity), {
+      status: 200, data: { references: [{ kind: "image", name: mosaicAsset.name }] },
+    });
     assert.ok(identity.every((photo) => !mock.uploads.has(pngAsset(photo, 1).name)), "The separate identity photos stay in the profile gallery");
     assert.equal(graph.pruna_prompt, undefined);
     assert.equal(graph.pruna_upsampler, undefined);
@@ -227,6 +231,10 @@ test("Character Swap queues a mosaic or individual identity photos with MiniMax 
     assert.equal(mock.calls.filter(({ path }) => path === "/upload/image").length - uploadsBefore, identity.length);
     const { graph: separateGraph } = mock.jobs.get(separate.data.id);
     const photoNames = identity.map((photo) => pngAsset(photo, 1).name);
+    assert.equal((await json("/api/video/character", videoIdentity)).status, 409);
+    assert.deepEqual(await json("/api/video/character", { ...videoIdentity, identityMode: "individual" }), {
+      status: 200, data: { references: photoNames.map(name => ({ kind: "image", name })) },
+    });
     for (const [index, filename] of [pose.name, ...photoNames, scene.name].entries()) {
       const picture = index + 1;
       const load = "pruna_image_" + picture;

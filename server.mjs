@@ -22,7 +22,7 @@ import { configuredComfyInstallation, configureComfyInstallation, findComfyInsta
 import { buildI2iPrompt, I2I_DEFAULTS, CHARACTER_SECTIONS } from "./i2i.mjs";
 import { buildCharacterPrompt, CHARACTER_CLASSES, CHARACTER_DEFAULTS, characterSource } from "./character-workspace.mjs";
 import { createCharacterProfileStore } from "./character-profile-store.mjs";
-import { buildCharacterSwapPrompt, CHARACTER_SWAP_CLASSES, CHARACTER_SWAP_DEFAULTS, CHARACTER_SWAP_MODELS, CHARACTER_SWAP_OUTPUT, CHARACTER_SWAP_UPSAMPLER_CLASSES, characterSwapInput, characterSwapModels, characterSwapUpsampler } from "./character-swap.mjs";
+import { buildCharacterSwapPrompt, CHARACTER_SWAP_CLASSES, CHARACTER_SWAP_DEFAULTS, CHARACTER_SWAP_MODELS, CHARACTER_SWAP_OUTPUT, CHARACTER_SWAP_UPSAMPLER_CLASSES, characterIdentityInput, characterSwapInput, characterSwapModels, characterSwapUpsampler } from "./character-swap.mjs";
 import { createCharacterSwapStore } from "./character-swap-store.mjs";
 import { createImageLibrary } from "./image-library.mjs";
 import { createLoraLibrary } from "./lora-library.mjs";
@@ -708,6 +708,10 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     const result = await response.json();
     if (result.name !== asset.name || (result.subfolder || "").replaceAll("\\", "/") !== folder || result.type !== "input") throw new InputError("ComfyUI returned an unexpected image reference.", 502);
     return imageAsset(assetReferenceName(folder, result.name), alignment);
+  }
+
+  async function uploadIdentity({ mosaic, photos }, folder = "") {
+    return Promise.all((photos ?? [mosaic]).map(bytes => uploadInputPng(bytes, pngAsset(bytes, 1), 1, folder)));
   }
 
   async function postInput(name, kind, type = "input") {
@@ -1487,6 +1491,11 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const bytes = await loraLibrary.cover(url.searchParams.get("id"));
         response.writeHead(200, { "Content-Type": "image/jpeg" });
         response.end(bytes);
+      } else if (request.method === "POST" && url.pathname === "/api/video/character") {
+        const { characterProfileId, identityPhotoIds, identityMode } = characterIdentityInput(await body(request));
+        const identity = await characterSwapProfiles.resolve(characterProfileId, identityPhotoIds, identityMode);
+        const images = await uploadIdentity(identity, await uploadFolder("video"));
+        json({ references: images.map(({ name }) => ({ kind: "image", name })) });
       } else if (request.method === "GET" && url.pathname === "/api/video/plan") {
         json(videoPlan.read(url.searchParams.get("version")));
       } else if (request.method === "POST" && url.pathname === "/api/video/plan") {
@@ -1540,7 +1549,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const edit = settings.panel === "edit";
         if (settings.panel === "character-swap") {
           const input = characterSwapInput(settings);
-          const { mosaic, photos } = await characterSwapProfiles.resolve(input.characterProfileId, input.identityPhotoIds, input.identityMode);
+          const identity = await characterSwapProfiles.resolve(input.characterProfileId, input.identityPhotoIds, input.identityMode);
           const [source, references, models] = await Promise.all([
             imageAsset(input.source, 1),
             Promise.all(input.references.map((name) => imageAsset(name, 1))),
@@ -1548,7 +1557,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           ]);
           if (models.characterSwapError) throw new InputError(models.characterSwapError);
           if (input.upsamplePrompt && models.characterSwapUpsamplerError) throw new InputError(models.characterSwapUpsamplerError);
-          const identities = await Promise.all((photos ?? [mosaic]).map((bytes) => uploadInputPng(bytes, pngAsset(bytes, 1), 1)));
+          const identities = await uploadIdentity(identity);
           const built = buildCharacterSwapPrompt(input, models, source, identities, references);
           const queued = await submit(built, { ...submitOptions, panel: "character-swap" });
           if (queued) json(queued);

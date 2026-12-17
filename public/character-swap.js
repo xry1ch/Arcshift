@@ -199,10 +199,12 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     $("swap-profile-placeholder").hidden = !!profile?.cover;
     $("swap-profile-name").textContent = profile?.name || "No character selected";
     $("swap-profile-detail").textContent = profile ? countText(profile)
+      : settings?.mode === "ref2va" ? "Optional · H3 identity photos"
       : profiles.length ? "Choose a saved character" : "Create a character with identity photos";
     $("swap-profile-edit").hidden = !profile;
+    $("video-character-tools").hidden = settings?.mode !== "ref2va" || !settings.characterProfileId;
     notice("swap-library-status", libraryError);
-    onStatus(profile?.identityMode === "individual" ? profile.images.length : 1);
+    onStatus(profile?.identityMode === "individual" ? profile.images.length : profile ? 1 : 0);
   }
 
   function select(profile, workspaceSettings = settings) {
@@ -247,7 +249,8 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
       const buttons = identityGrid.querySelectorAll(".swap-photo-remove");
       (buttons[index] || buttons[index - 1] || identityPick).focus();
     }, busy()));
-    if (editorMode() === "individual") tiles.forEach((tile, index) => tile.append(pictureBadge(index + 2)));
+    const first = settings?.mode === "ref2va" ? 1 : 2;
+    if (editorMode() === "individual") tiles.forEach((tile, index) => tile.append(pictureBadge(index + first)));
     identityGrid.replaceChildren(...tiles);
     identityGrid.hidden = !tiles.length;
     identityPick.hidden = photos.length >= maxIdentityPhotos;
@@ -326,6 +329,10 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
   });
   for (const id of ["swap-profile-create", "swap-picker-create"]) $(id).addEventListener("click", () => openEditor());
   $("swap-profile-edit").addEventListener("click", () => { if (selected()) openEditor(selected()); });
+  $("video-character-remove").addEventListener("click", () => {
+    select(null);
+    $("swap-profile-pick").focus();
+  });
   for (const dialog of [picker, editor, deletion]) {
     let pressedOutside = false;
     const onBackdrop = (event) => {
@@ -403,6 +410,12 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     async load(workspaceSettings) {
       settings = workspaceSettings;
       const version = ++request;
+      $("swap-character").inert = true;
+      if (settings.mode === "ref2va") {
+        profiles = [];
+        libraryError = "";
+        renderSummary();
+      }
       try {
         if (pending) await pending.catch(() => {});
         const { profiles: saved } = await api(endpoint);
@@ -412,15 +425,19 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
       } catch (failure) {
         if (version !== request) return;
         libraryError = failure.message;
+      } finally {
+        if (version === request) $("swap-character").inert = false;
       }
       renderSummary();
     },
-    ready: () => Boolean(selected()) && !libraryError,
+    ready: () => !$("swap-character").inert && Boolean(selected()) && !libraryError,
     identity() {
       const profile = selected();
       return { identityMode: profile?.identityMode ?? "mosaic", identityPhotoIds: profile?.images.map(({ id }) => id) || [] };
     },
     close() {
+      request++;
+      settings = undefined;
       for (const dialog of [deletion, editor, picker]) if (dialog.open) dialog.close();
     },
   };

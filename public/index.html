@@ -158,7 +158,7 @@
               <button id="character-profile-edit" class="character-media-button character-media-icon" type="button" aria-label="Edit character" title="Edit character" aria-haspopup="dialog" hidden><svg class="heading-icon" aria-hidden="true"><use href="#heading-edit"/></svg></button>
             </div>
           </section>
-          <section class="form-section character-identity" data-panel-only="character-swap" aria-labelledby="swap-character-title" hidden>
+          <section class="form-section character-identity" id="swap-character" data-panel-only="character-swap" aria-labelledby="swap-character-title" hidden>
             <div class="section-heading">
               <h2 class="heading-with-icon" id="swap-character-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-person"/></svg>Character</h2>
               <button class="character-media-button" id="swap-profile-create" type="button"><svg class="heading-icon" aria-hidden="true"><use href="#character-add-icon"/></svg>New character</button>
@@ -170,6 +170,10 @@
                 <svg class="heading-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
               </button>
               <button class="character-media-button character-media-icon" id="swap-profile-edit" type="button" aria-label="Edit character" title="View identity photos or edit character" hidden><svg class="heading-icon" aria-hidden="true"><use href="#heading-edit"/></svg></button>
+            </div>
+            <div class="section-heading video-character-tools" id="video-character-tools" hidden>
+              <button type="button" class="text-button" id="video-character-tag" title="Insert character references into the prompt"></button>
+              <button type="button" class="text-button" id="video-character-remove" aria-label="Remove character from video">Remove</button>
             </div>
             <p class="input-hint swap-profile-status" id="swap-library-status" role="status" hidden></p>
           </section>

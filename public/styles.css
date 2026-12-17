@@ -365,6 +365,7 @@ h1 .heading-icon { width: 22px; height: 22px; }
 .character-preset-field > label { margin-bottom: 8px; }
 .character-preset-field .lora-presets { margin-bottom: 0; }
 .character-identity { flex: none; }
+.character-identity .video-character-tools { margin: 8px 0 0; }
 .character-profile-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
 .character-profile-pick {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center;
