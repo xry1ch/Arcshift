@@ -27,6 +27,7 @@ import { createCharacterSwapStore } from "./character-swap-store.mjs";
 import { createImageLibrary } from "./image-library.mjs";
 import { createLoraLibrary } from "./lora-library.mjs";
 import { civitaiDetails } from "./civitai.mjs";
+import { scanLoras } from "./lora-scan.mjs";
 import { buildPostPrompt, POST_DEFAULTS, POST_CLASSES, POST_INPUT, AUDIO_INPUT, POST_OUTPUT, MAX_POST_BYTES, COLOR_FIELDS, LOW_FIELDS, LOW_PRESETS, postAsset } from "./post.mjs";
 import { APP_ID, APP_NAME, APP_REPOSITORY, APP_VERSION, SERVER_VERSION } from "./server-version.mjs";
 import { createGitHubReleaseCheck } from "./github-releases.mjs";
@@ -139,6 +140,7 @@ function generalPreferences(state) {
     generateShortcut: state?.generateShortcut !== false,
     simplifyQueue: state?.simplifyQueue === true,
     normalizeLoraNames: state?.normalizeLoraNames !== false,
+    autoFillLoras: state?.autoFillLoras === true,
   };
 }
 
@@ -200,7 +202,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   imageLibraryDirectory, openLibraryFolder, libraryThumbnail, portable = false, setup, onboardingPreview = false, setupProgressFile,
   previewSamples = false, previewModelsDirectory, previewStoragePaths, resolveStoragePaths = portableComfyPaths,
   downloadModels = !onboardingPreview && Boolean(setupProgressFile), modelDownloadFetch, legacyEnhancePresetsFile, workspaceDirectory,
-  nodePackageInstaller = installNodePackages, releaseFetch } = {}) {
+  nodePackageInstaller = installNodePackages, releaseFetch, civitaiFetch = fetch } = {}) {
   const upstream = new URL(comfyUrl);
   if (upstream.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(upstream.hostname)
     || upstream.username || upstream.password || upstream.pathname !== "/" || upstream.search || upstream.hash) {
@@ -212,6 +214,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   const workspaceParentFile = presetsFile ?? setupProgressFile;
   workspaceDirectory ??= workspaceParentFile ? dirname(workspaceParentFile) : join(tmpdir(), `arcshift-workspace-${clientId}`);
   const workspaceStore = createWorkspaceStore(workspaceDirectory, async () => (await setupProgress())?.rememberInputs !== false);
+  const scanController = new AbortController();
+  let loraScan;
   const loraLibrary = createLoraLibrary(workspaceDirectory, setupModelsDirectory, async () => {
     const loaders = ["LoraLoader", "LoraLoaderModelOnly"];
     return (await Promise.all(loaders.map(async (loader) =>
@@ -1140,6 +1144,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const stage = tracksSetup && configured ? pendingSetupStep(progress) : null;
         json({ connected, appVersion: APP_VERSION, comfyUrl: upstream.origin, portable: Boolean(installation) || portable,
           installation, needsSetup: !configured, ...generalPreferences(progress),
+          ...(progress?.autoFillLoras && !scanController.signal.aborted && { loraScan }),
           ...(launchError && { launchError }), ...(setupStages.includes(stage) && { onboarding: stage }),
           ...(themes.includes(progress?.theme) && { theme: progress.theme }),
           ...(stage === "complete" && { preferences: setupPreferences(progress) }),
@@ -1239,7 +1244,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       } else if (tracksSetup && request.method === "POST" && url.pathname === "/api/settings") {
         const form = await body(request, 16_384);
         const fields = Object.keys(form);
-        const allowed = ["theme", "loraFolders", "storage", "rememberInputs", "saveOutputMetadata", "startupWorkspace", "generateShortcut", "simplifyQueue", "normalizeLoraNames"];
+        const allowed = ["theme", "loraFolders", "storage", "rememberInputs", "saveOutputMetadata", "startupWorkspace", "generateShortcut", "simplifyQueue", "normalizeLoraNames", "autoFillLoras"];
         if (fields.some((key) => !allowed.includes(key))) throw new InputError("Unknown general setting.");
         const changes = {};
         if (Object.hasOwn(form, "theme")) changes.theme = choice(form.theme, themes, "Theme");
@@ -1249,6 +1254,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         if (Object.hasOwn(form, "generateShortcut")) changes.generateShortcut = boolean(form.generateShortcut, "Generate shortcut");
         if (Object.hasOwn(form, "simplifyQueue")) changes.simplifyQueue = boolean(form.simplifyQueue, "Simplify queue");
         if (Object.hasOwn(form, "normalizeLoraNames")) changes.normalizeLoraNames = boolean(form.normalizeLoraNames, "Normalize LoRA names");
+        if (Object.hasOwn(form, "autoFillLoras")) changes.autoFillLoras = boolean(form.autoFillLoras, "Auto-fill LoRA details");
         if (Object.hasOwn(form, "loraFolders")) changes.loraFolders = validateLoraFolders(form.loraFolders);
         if (Object.hasOwn(form, "storage")) changes.storage = await checkedStorage(form.storage);
         const saveSettings = () => updateSetupProgress((previous) => fields.length ? { ...previous, ...changes } : previous);
@@ -1257,6 +1263,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           return saveSettings();
         }) : await saveSettings();
         if (Object.hasOwn(changes, "storage")) resetImageLibrary();
+        if (changes.autoFillLoras === false) scanController.abort();
         json({ theme: themes.includes(state?.theme) ? state.theme : themes[0],
           ...generalPreferences(state),
           loraFolders: state?.loraFolders ?? { global: true, folders: {} },
@@ -1473,7 +1480,9 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       } else if (request.method === "POST" && url.pathname === "/api/loras") {
         json(await loraLibrary.update(await body(request, 150_000)));
       } else if (request.method === "POST" && url.pathname === "/api/loras/civitai") {
-        json(await civitaiDetails(await body(request, 16384)));
+        json(await civitaiDetails(await body(request, 16384), civitaiFetch));
+      } else if (request.method === "GET" && url.pathname === "/api/loras/scan") {
+        json(scanController.signal.aborted ? null : loraScan ?? null);
       } else if (request.method === "GET" && url.pathname === "/api/loras/cover") {
         const bytes = await loraLibrary.cover(url.searchParams.get("id"));
         response.writeHead(200, { "Content-Type": "image/jpeg" });
@@ -1755,7 +1764,22 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       else response.destroy();
     }
   });
+  if (setupProgressFile && !onboardingPreview && !previewSamples) server.once("listening", async () => {
+    try {
+      const progress = await setupProgress();
+      const { signal } = scanController;
+      if (progress?.autoFillLoras !== true || signal.aborted) return;
+      loraScan = { running: true, checked: 0, total: 0, updated: 0, errors: 0 };
+      await scanLoras({ paths: await configuredStoragePaths(), directory: workspaceDirectory,
+        library: loraLibrary, request: civitaiFetch, signal, status: loraScan });
+    } catch {
+      if (loraScan) loraScan.failed = true;
+    } finally {
+      if (loraScan) loraScan.running = false;
+    }
+  });
   server.on("close", () => {
+    scanController.abort();
     videoPlan.close();
     void downloads?.close();
     resetImageLibrary();

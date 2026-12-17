@@ -301,6 +301,7 @@ test("general settings preserve onboarding and replace the cached Image Library"
   assert.equal(defaults.generateShortcut, true);
   assert.equal(defaults.simplifyQueue, false);
   assert.equal(defaults.normalizeLoraNames, true);
+  assert.equal(defaults.autoFillLoras, false);
   const patches = await Promise.all([save({ theme: "light" }), save({ loraFolders: { global: false, folders: { krea2: "KREA\\nested" } } })]);
   assert.deepEqual(patches.map(({ status }) => status), [200, 200]);
   const loraFolders = { global: false, folders: { krea2: "KREA/nested" } };
@@ -309,7 +310,7 @@ test("general settings preserve onboarding and replace the cached Image Library"
 
   const storage = { tabs: { post: { inputFolder: "", outputFolder: "Projects/Review", prefix: "Approved" } }, galleryFolder: secondGallery };
   assert.deepEqual(await save({ storage: { tabs: { post: { outputFolder: "Projects\\Review", prefix: "Approved" } }, galleryFolder: secondGallery } }),
-    { status: 200, data: { theme: "light", rememberInputs: true, saveOutputMetadata: true, startupWorkspace: "generation", generateShortcut: true, simplifyQueue: false, normalizeLoraNames: true, loraFolders, storage } });
+    { status: 200, data: { theme: "light", rememberInputs: true, saveOutputMetadata: true, startupWorkspace: "generation", generateShortcut: true, simplifyQueue: false, normalizeLoraNames: true, autoFillLoras: false, loraFolders, storage } });
   assert.deepEqual((await get("/api/pasted-images")).images, [`${secondGallery}/two.png`]);
   assert.deepEqual((await get("/api/setup/storage")).storage, storage);
   const setup = await get("/api/setup");
@@ -328,10 +329,11 @@ test("general settings preserve onboarding and replace the cached Image Library"
   assert.equal((await save({ generateShortcut: "false" })).status, 400);
   assert.equal((await save({ simplifyQueue: "false" })).status, 400);
   assert.equal((await save({ normalizeLoraNames: "false" })).status, 400);
+  assert.equal((await save({ autoFillLoras: "true" })).status, 400);
   assert.equal(await readFile(progressFile, "utf8"), saved);
   assert.deepEqual((await get("/api/pasted-images")).images, [`${secondGallery}/two.png`]);
 
-  const choices = { rememberInputs: false, startupWorkspace: "last", generateShortcut: false, simplifyQueue: true, normalizeLoraNames: false };
+  const choices = { rememberInputs: false, startupWorkspace: "last", generateShortcut: false, simplifyQueue: true, normalizeLoraNames: false, autoFillLoras: true };
   assert.deepEqual(await save(choices),
     { status: 200, data: { theme: "light", ...choices, saveOutputMetadata: true, loraFolders, storage } });
   const updated = await get("/api/setup");
@@ -534,7 +536,7 @@ test("the onboarding preview simulates setup without touching the normal service
     loraFolders: { global: false, folders: { krea2: "Demo" } }, storage };
   const updated = await post("/api/settings", settings);
   assert.equal(updated.status, 200);
-  assert.deepEqual(await updated.json(), { ...settings, simplifyQueue: false, normalizeLoraNames: true });
+  assert.deepEqual(await updated.json(), { ...settings, simplifyQueue: false, normalizeLoraNames: true, autoFillLoras: false });
   assert.equal((await get("/api/setup")).theme, settings.theme);
   assert.equal((await get("/api/setup")).rememberInputs, false);
   assert.deepEqual((await get("/api/setup/storage")).storage, storage);

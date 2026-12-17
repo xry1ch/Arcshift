@@ -33,6 +33,15 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
       </span>
       <span class="switch"><input id="app-settings-lora-names" type="checkbox" role="switch" aria-labelledby="app-settings-lora-names-label" aria-describedby="app-settings-lora-names-description" checked><span aria-hidden="true"></span></span>
     </label>
+    <label class="app-settings-option">
+      <svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>
+      <span class="app-settings-option-label">
+        <strong id="app-settings-civitai-label">Auto-fill LoRA details from Civitai</strong>
+        <span id="app-settings-civitai-description">On restart, fill missing covers, links and trigger words across all LoRA folders. Only SHA-256 hashes are sent to Civitai. Files stay local.</span>
+        <span id="app-settings-civitai-status" role="status" hidden></span>
+      </span>
+      <span class="switch"><input id="app-settings-civitai" type="checkbox" role="switch" aria-labelledby="app-settings-civitai-label" aria-describedby="app-settings-civitai-description"><span aria-hidden="true"></span></span>
+    </label>
     <label class="setup-lora-mode app-settings-option">
       <svg class="heading-icon" aria-hidden="true"><use href="#heading-folder"/></svg>
       <span class="setup-lora-mode-label"><strong id="app-settings-lora-label">Search all LoRA folders</strong><code>models/loras</code></span>
@@ -94,6 +103,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
   const selectedTheme = () => themeInputs.find((input) => input.checked)?.value || "midnight";
   const loraGlobal = loraPanel.querySelector("#app-settings-lora-global");
   const loraNames = loraPanel.querySelector("#app-settings-lora-names");
+  const civitai = loraPanel.querySelector("#app-settings-civitai");
   const loraCustom = loraPanel.querySelector("#app-settings-lora-custom");
   const loraSuggestions = loraPanel.querySelector("#app-settings-lora-suggestions");
   const loraStatus = loraPanel.querySelector("#app-settings-lora-status");
@@ -145,6 +155,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
     onChange();
   });
   loraNames.addEventListener("change", onChange);
+  civitai.addEventListener("change", onChange);
   loraGlobal.addEventListener("change", () => {
     loraCustom.hidden = loraGlobal.checked;
     if (!loraCustom.hidden) void loadLoRAs();
@@ -181,7 +192,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
     }
   });
 
-  function show({ theme, rememberInputs, saveOutputMetadata, startupWorkspace, generateShortcut, simplifyQueue, normalizeLoraNames, loraFolders, storage, input, output, inputFolders = [], outputFolders = [], galleryDefault }) {
+  function show({ theme, rememberInputs, saveOutputMetadata, startupWorkspace, generateShortcut, simplifyQueue, normalizeLoraNames, autoFillLoras, loraFolders, storage, input, output, inputFolders = [], outputFolders = [], galleryDefault }) {
     version++;
     rememberInputsSwitch.checked = rememberInputs !== false;
     saveOutputMetadataSwitch.checked = saveOutputMetadata !== false;
@@ -192,6 +203,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
     themeInput.checked = true;
     loraGlobal.checked = loraFolders?.global !== false;
     loraNames.checked = normalizeLoraNames !== false;
+    civitai.checked = autoFillLoras === true;
     loraCustom.hidden = loraGlobal.checked;
     for (const field of loraFields) {
       const folder = loraFolders?.folders?.[field.dataset.appSettingsLora];
@@ -228,6 +240,7 @@ export function createSettingsPreferences({ generalPanel, appearancePanel, loraP
       generateShortcut: generateShortcutSwitch.checked,
       simplifyQueue: simplifyQueueSwitch.checked,
       normalizeLoraNames: loraNames.checked,
+      autoFillLoras: civitai.checked,
       theme: selectedTheme(),
       loraFolders: { global: loraGlobal.checked, folders },
       storage: { tabs: { ...tabs }, galleryFolder: gallery.value.trim() },
