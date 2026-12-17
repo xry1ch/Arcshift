@@ -23,6 +23,7 @@ export const CATALOG = {
   } },
   audioVaes: [VIDEO_DEFAULTS.audioVae],
   ditModels: [POST_DEFAULTS.post.ditModel], upscaleVaes: [POST_DEFAULTS.post.vaeModel], devices: ["cuda:0"],
+  upscaleModels: ["Custom/2x-photo.safetensors", "4x-UltraSharpV2.pth", "4x_foolhardy_Remacri.pth", "Photo\\4xNomos8kHAT-L_otf.pth"],
   models: [DEFAULTS.model, I2I_DEFAULTS.model, "KREA 2/nested/other.safetensors", EDIT_DEFAULTS.model, "H3/other.safetensors", "KREA 20/other.safetensors", "Other/KREA 2/other.safetensors"],
   textEncoders: [...new Set([DEFAULTS.textEncoder, EDIT_DEFAULTS.textEncoder, I2I_DEFAULTS.textEncoder, VIDEO_DEFAULTS.textEncoder])], vaes: [...new Set([DEFAULTS.vae, EDIT_DEFAULTS.vae, I2I_DEFAULTS.vae, VIDEO_DEFAULTS.vae, VIDEO_DEFAULTS.audioVae])],
   loras: ["KREA/studio-portrait.safetensors", "KREA/nested/other.safetensors", "H3/other.safetensors", "KREA 2/other.safetensors", "Other/KREA/other.safetensors"],
@@ -31,6 +32,7 @@ export const CATALOG = {
   visionModels: [I2I_DEFAULTS.character.model, "other-vision-model"],
   samplers: ["euler", "heun"], schedulers: ["beta", "normal"],
   nodes: ["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoader", "EmptyLatentImage", "CLIPTextEncode",
+    "RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel",
     "KSampler", "VAEDecode", "ConditioningKrea2Rebalance", "Power Lora Loader (rgthree)",
     "> LMStudio", "ArcshiftPhotoFinish", "ArcshiftImageApproval", "ArcshiftSaveImageMinimal",
     "ArcshiftSaveImageWithoutMetadata", "ArcshiftSaveVideoWithoutMetadata",
@@ -89,6 +91,8 @@ export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisio
       [VIDEO_ENHANCE_NODE]: { model: bundledVideoEnhance ? ["STRING", { default: "qwen3-vl-8b-abliterated-caption-it" }] : [videoVisionModels] },
       SeedVR2LoadDiTModel: { model: ["COMBO", { options: CATALOG.ditModels }], device: ["COMBO", { options: CATALOG.devices }] },
       SeedVR2LoadVAEModel: { model: ["COMBO", { options: CATALOG.upscaleVaes }] },
+      UpscaleModelLoader: { model_name: ["COMBO", { options: CATALOG.upscaleModels }] },
+      RTXVideoSuperResolution: { quality: ["COMBO", { options: ["LOW", "MEDIUM", "HIGH", "ULTRA"] }], strength: ["FLOAT", { default: 1 }], image_encoding: ["COMBO", { default: "8-bit RGB" }] },
     }[name] || {};
     if (name === "ArcshiftH3VideoReference") return { [name]: { input: { required, optional: { quality: [CATALOG.referenceQualities] } } } };
     const optional = { image: ["IMAGE"], reference_image: ["IMAGE"] };

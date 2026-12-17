@@ -3,6 +3,7 @@ import { createHash, randomInt } from "node:crypto";
 import { DEFAULTS, InputError, addFinishNode, boolean, number, choice, file, seed } from "./workflow.mjs";
 import { PREPARED_ASSET_PREFIX, inputAssetReference, pngAsset } from "./images.mjs";
 import { saveVideoInputs } from "./video-output.mjs";
+import { modelUpscaleSize } from "./public/image-input.js";
 
 const upscale = JSON.parse(readFileSync(new URL("./workflows/SeedVR2_Upscale.json", import.meta.url), "utf8"));
 const downgrade = JSON.parse(readFileSync(new URL("./workflows/LOW QUALITY.json", import.meta.url), "utf8"));
@@ -24,7 +25,9 @@ const DEFAULT_EFFECTS = { upscale: false, colors: false, finish: false, downgrad
 const EFFECTS = Object.keys(DEFAULT_EFFECTS);
 export const POST_DEFAULTS = { post: {
   effects: DEFAULT_EFFECTS, mediaType: "image", seed: up.seed, randomSeed: true,
-  scale: 2, videoBatch: 5, colorCorrection: up.color_correction,
+  scale: 2, videoUpscaler: "seedvr2", rtxQuality: "HIGH",
+  imageUpscaler: "seedvr2", upscaleModel: "",
+  videoBatch: 5, colorCorrection: up.color_correction,
   temporalOverlap: 0, inputNoise: 0, latentNoise: 0,
   ditModel: dit.model, vaeModel: vae.model, device: dit.device, blocksToSwap: dit.blocks_to_swap,
   tileSize: vae.encode_tile_size, tileOverlap: vae.encode_tile_overlap,
@@ -81,30 +84,53 @@ export function buildPostPrompt(settings, catalog, asset) {
   const add = (id, class_type, inputs) => { graph[id] = { class_type, inputs }; };
   add("source", media === "video" ? "LoadVideo" : "LoadImage", { [media === "video" ? "file" : "image"]: asset.name });
   let output = ["source", 0];
-  if (media === "image") { add("alpha", "JoinImageWithAlpha", { image: output, alpha: ["source", 1] }); output = ["alpha", 0]; }
-  const usesSharedSeed = effects.upscale || effects.downgrade;
+  const engine = effects.upscale && (media === "video"
+    ? choice(config.videoUpscaler ?? "seedvr2", ["seedvr2", "rtx"], "Video upscaler")
+    : choice(config.imageUpscaler ?? "seedvr2", ["seedvr2", "model"], "Image upscaler"));
+  function joinAlpha(image) {
+    add("alpha", "JoinImageWithAlpha", { image, alpha: ["source", 1] });
+    return ["alpha", 0];
+  }
+  if (media === "image" && engine !== "model") output = joinAlpha(output);
+  const usesSharedSeed = engine === "seedvr2" || effects.downgrade;
   let usedSeed = 0;
   if (usesSharedSeed) {
     usedSeed = config.randomSeed === true ? randomInt(0, 2 ** 32) : seed(config.seed, config.randomSeed, "Post Processing seed");
   }
   if (effects.upscale) {
-    number(usedSeed, "SeedVR2 seed", 0, 2 ** 32 - 1, true);
     const scale = choice(config.scale, UPSCALE_SCALES, "Upscale factor");
-    const batch = media === "image" ? 1 : number(config.videoBatch, "Video batch size", 1, 61, true);
-    if ((batch - 1) % 4) throw new InputError("SeedVR2 batch size must be 1, 5, 9, 13…");
-    const overlap = media === "video" ? number(config.temporalOverlap, "Temporal overlap", 0, 16, true) : 0;
-    if (media === "video" && overlap >= batch) throw new InputError("Temporal overlap must be smaller than the batch size.");
-    const tile = number(config.tileSize, "VAE tile size", 64, 4096, true), tileOverlap = number(config.tileOverlap, "VAE tile overlap", 0, 2048, true);
-    if (tile % 32 || tileOverlap % 32 || tileOverlap >= tile) throw new InputError("VAE tiles must use a 32-pixel grid, with overlap smaller than the tile.");
-    const device = choice(config.device, catalog.devices, "SeedVR2 device");
-    const blocks = number(config.blocksToSwap, "Blocks to swap", 0, /3b/i.test(config.ditModel) ? 32 : 36, true);
-    add("dit", "SeedVR2LoadDiTModel", { model: file(config.ditModel, catalog.ditModels, "SeedVR2 DiT"), device, blocks_to_swap: blocks, swap_io_components: false, offload_device: "cpu", cache_model: false, attention_mode: "sdpa" });
-    add("upscale_vae", "SeedVR2LoadVAEModel", { model: file(config.vaeModel, catalog.upscaleVaes, "SeedVR2 VAE"), device, encode_tiled: true, decode_tiled: true, encode_tile_size: tile, decode_tile_size: tile, encode_tile_overlap: tileOverlap, decode_tile_overlap: tileOverlap, tile_debug: "false", offload_device: "cpu", cache_model: false });
     if (media === "video") { add("components", "GetVideoComponents", { video: output }); output = ["components", 0]; }
-    add("source_size", "GetImageSize", { image: output });
-    add("upscale_size", "ComfyMathExpression", { expression: "max(16, 2 * floor(min(a, b) * min(c, 16384 / max(a, b)) / 2 + 0.5))", "values.a": ["source_size", 0], "values.b": ["source_size", 1], "values.c": scale });
-    add("upscale", "SeedVR2VideoUpscaler", { image: output, dit: ["dit", 0], vae: ["upscale_vae", 0], seed: usedSeed, resolution: ["upscale_size", 1], max_resolution: 16384, batch_size: batch, uniform_batch_size: media === "video", color_correction: choice(config.colorCorrection, ["lab", "wavelet", "wavelet_adaptive", "hsv", "adain", "none"], "Color correction"), temporal_overlap: overlap, prepend_frames: 0, input_noise_scale: number(config.inputNoise, "Input noise", 0, 1), latent_noise_scale: number(config.latentNoise, "Latent noise", 0, 1), offload_device: "cpu", enable_debug: false });
+    if (engine === "model") {
+      const model_name = file(config.upscaleModel, catalog.upscaleModels || [], "Upscale model");
+      add("upscale_model", "UpscaleModelLoader", { model_name });
+      add("upscale", "ImageUpscaleWithModel", { image: output, upscale_model: ["upscale_model", 0] });
+    } else if (engine === "rtx") {
+      if (!catalog.nodes.includes("RTXVideoSuperResolution")) throw new InputError("NVIDIA RTX VSR needs the NVIDIA RTX nodes in ComfyUI. Install them or choose SeedVR2.");
+      const quality = choice(config.rtxQuality ?? POST_DEFAULTS.post.rtxQuality, ["LOW", "MEDIUM", "HIGH", "ULTRA"], "RTX VSR quality");
+      add("upscale", "RTXVideoSuperResolution", { images: output, resize_type: "scale by multiplier", "resize_type.scale": scale, quality, ...catalog.rtxDefaults });
+    } else {
+      number(usedSeed, "SeedVR2 seed", 0, 2 ** 32 - 1, true);
+      const batch = media === "image" ? 1 : number(config.videoBatch, "Video batch size", 1, 61, true);
+      if ((batch - 1) % 4) throw new InputError("SeedVR2 batch size must be 1, 5, 9, 13…");
+      const overlap = media === "video" ? number(config.temporalOverlap, "Temporal overlap", 0, 16, true) : 0;
+      if (media === "video" && overlap >= batch) throw new InputError("Temporal overlap must be smaller than the batch size.");
+      const tile = number(config.tileSize, "VAE tile size", 64, 4096, true), tileOverlap = number(config.tileOverlap, "VAE tile overlap", 0, 2048, true);
+      if (tile % 32 || tileOverlap % 32 || tileOverlap >= tile) throw new InputError("VAE tiles must use a 32-pixel grid, with overlap smaller than the tile.");
+      const device = choice(config.device, catalog.devices, "SeedVR2 device");
+      const blocks = number(config.blocksToSwap, "Blocks to swap", 0, /3b/i.test(config.ditModel) ? 32 : 36, true);
+      add("dit", "SeedVR2LoadDiTModel", { model: file(config.ditModel, catalog.ditModels, "SeedVR2 DiT"), device, blocks_to_swap: blocks, swap_io_components: false, offload_device: "cpu", cache_model: false, attention_mode: "sdpa" });
+      add("upscale_vae", "SeedVR2LoadVAEModel", { model: file(config.vaeModel, catalog.upscaleVaes, "SeedVR2 VAE"), device, encode_tiled: true, decode_tiled: true, encode_tile_size: tile, decode_tile_size: tile, encode_tile_overlap: tileOverlap, decode_tile_overlap: tileOverlap, tile_debug: "false", offload_device: "cpu", cache_model: false });
+      add("source_size", "GetImageSize", { image: output });
+      add("upscale_size", "ComfyMathExpression", { expression: "max(16, 2 * floor(min(a, b) * min(c, 16384 / max(a, b)) / 2 + 0.5))", "values.a": ["source_size", 0], "values.b": ["source_size", 1], "values.c": scale });
+      add("upscale", "SeedVR2VideoUpscaler", { image: output, dit: ["dit", 0], vae: ["upscale_vae", 0], seed: usedSeed, resolution: ["upscale_size", 1], max_resolution: 16384, batch_size: batch, uniform_batch_size: media === "video", color_correction: choice(config.colorCorrection, ["lab", "wavelet", "wavelet_adaptive", "hsv", "adain", "none"], "Color correction"), temporal_overlap: overlap, prepend_frames: 0, input_noise_scale: number(config.inputNoise, "Input noise", 0, 1), latent_noise_scale: number(config.latentNoise, "Latent noise", 0, 1), offload_device: "cpu", enable_debug: false });
+    }
     output = ["upscale", 0];
+    if (engine === "model") {
+      // Size from the verified source, independent of the model's native multiplier.
+      const [width, height] = modelUpscaleSize(asset.width, asset.height, scale);
+      add("upscale_resize", "ImageScale", { image: output, upscale_method: "lanczos", width, height, crop: "disabled" });
+      output = joinAlpha(["upscale_resize", 0]);
+    }
     if (media === "video") {
       const id = effects.downgrade ? "scaled_video" : "processed";
       add(id, "CreateVideo", { images: output, audio: ["components", 1], fps: ["components", 2], bit_depth: ["components", 3], color_space: ["components", 4] });

@@ -166,6 +166,40 @@ try {
   assert.equal(mock.jobs.get(upscale).graph.upscale_size.inputs["values.c"], 2);
   await approve(colors, false); await approve(upscale);
 
+  const imageEngine = page.getByRole("group", { name: "Image upscaler", exact: true });
+  const modelEngine = imageEngine.getByRole("radio", { name: "Model Upscaler" });
+  const preset = (name) => page.locator("#post-model-presets").getByRole("radio", { name, exact: true });
+  const model = page.locator("#post-upscale-model");
+  assert.ok(await imageEngine.getByRole("radio", { name: "SeedVR2" }).isChecked());
+  await modelEngine.check();
+  assert.equal(await page.locator("#post-seedvr-options").isVisible(), false);
+  assert.equal(await page.locator("#post-seed-row").isVisible(), false);
+  assert.equal(await model.locator("option").count(), 4);
+  assert.ok(await preset("Realistic").isChecked());
+  assert.equal(await model.inputValue(), "Photo\\4xNomos8kHAT-L_otf.pth");
+  await preset("Sharp").check();
+  assert.equal(await model.inputValue(), "4x-UltraSharpV2.pth");
+  assert.equal(await page.locator("#post-output-size").textContent(), "321 × 481 → 482 × 722 px");
+  if (process.env.STUDIO_QA_ARTIFACTS) await page.locator('[data-post-effect="upscale"]').screenshot({
+    path: join(process.env.STUDIO_QA_ARTIFACTS, "post-model.png"), animations: "disabled",
+  });
+  await model.selectOption("4x_foolhardy_Remacri.pth");
+  assert.ok(await preset("Natural").isChecked());
+  await model.selectOption("Custom/2x-photo.safetensors");
+  assert.equal(await page.locator("#post-model-presets input:checked").count(), 0);
+  const custom = await submit();
+  const customGraph = mock.jobs.get(custom).graph;
+  assert.equal(customGraph.upscale_model.inputs.model_name, "Custom/2x-photo.safetensors");
+  assert.equal(customGraph.upscale_resize.inputs.width, 482);
+  assert.deepEqual(customGraph.processed.inputs.image, ["alpha", 0]);
+  await approve(custom);
+  await page.reload(); await page.locator("#startup-cover").waitFor({ state: "hidden" });
+  await openEffect("upscale");
+  assert.ok(await modelEngine.isChecked());
+  assert.equal(await model.inputValue(), "Custom/2x-photo.safetensors");
+  await imageEngine.getByRole("radio", { name: "SeedVR2" }).check();
+  assert.equal(await postSeed.inputValue(), String(upscaleSeed));
+
   await switchTo("Image Generation");
   await page.locator("#inspector-tab-settings").click();
   await page.locator('[data-setting="finishEnabled"][aria-label="Enable Photo Finish"]').check();
@@ -278,11 +312,34 @@ try {
   assert.equal(mock.jobs.get(videoUpscale).graph.upscale_size.inputs["values.c"], 1.5);
   assert.equal(mock.jobs.get(videoUpscale).graph.upscale.inputs.seed, upscaleSeed);
   assert.equal(mock.jobs.get(videoUpscale).graph.processed.class_type, "CreateVideo");
+  const engine = page.getByRole("group", { name: "Video upscaler", exact: true });
+  const rtx = engine.getByRole("radio", { name: "NVIDIA RTX VSR" });
+  const seedvr = engine.getByRole("radio", { name: "SeedVR2" });
+  const quality = page.getByRole("group", { name: "RTX quality" });
+  assert.equal(await seedvr.isChecked(), true);
+  await rtx.check();
+  assert.equal(await page.locator("#post-seedvr-options").isVisible(), false);
+  assert.equal(await page.locator('[data-setting="post.videoBatch"]').isDisabled(), true);
+  assert.equal(await page.locator("#post-seed-row").isVisible(), false);
+  assert.equal(await quality.getByRole("radio", { name: "High" }).isChecked(), true);
+  await quality.getByRole("radio", { name: "Medium" }).check();
+  if (process.env.STUDIO_QA_ARTIFACTS) await page.locator('[data-post-effect="upscale"]').screenshot({
+    path: join(process.env.STUDIO_QA_ARTIFACTS, "post-rtx.png"), animations: "disabled",
+  });
+  await seedvr.check();
+  assert.equal(await quality.isVisible(), false);
+  assert.equal(await page.locator("#post-seedvr-options").isVisible(), true);
+  await rtx.check();
   await effect("downgrade").check();
+  assert.equal(await page.locator("#post-seed-row").isVisible(), true);
   await openEffect("downgrade");
   await page.locator("#post-look").selectOption("Old phone");
   assert.equal(await page.locator('[data-setting="post.blur"][type="number"]').inputValue(), "50");
   const videoLow = await submit();
+  assert.equal(mock.jobs.get(videoLow).graph.upscale.class_type, "RTXVideoSuperResolution");
+  assert.deepEqual(mock.jobs.get(videoLow).graph.upscale.inputs, {
+    images: ["components", 0], resize_type: "scale by multiplier", "resize_type.scale": 1.5, quality: "MEDIUM", strength: 1, image_encoding: "8-bit RGB",
+  });
   assert.equal(mock.jobs.get(videoLow).graph.processed.class_type, "ArcshiftLowQualityVideo");
   assert.equal(mock.jobs.get(videoLow).graph.processed.inputs.motion_smearing, 25);
   assert.equal(mock.jobs.get(videoLow).graph.processed.inputs.seed, upscaleSeed);
@@ -301,6 +358,8 @@ try {
   assert.equal(await effect("upscale").isChecked(), true);
   assert.equal(await effect("downgrade").isChecked(), true);
   await openEffect("upscale");
+  assert.equal(await rtx.isChecked(), true);
+  assert.equal(await quality.getByRole("radio", { name: "Medium" }).isChecked(), true);
   assert.equal(await page.locator("#post-scale").inputValue(), "1.5");
   await page.locator("#preview-video").waitFor({ state: "visible" });
   await waitFor(() => page.locator("#post-source-video").evaluate((video) => video.readyState > 0));
@@ -326,7 +385,16 @@ try {
   await page.waitForFunction(() => window.closedWriter);
   assert.equal(await page.evaluate(() => window.writtenBytes), clip.length);
   await approve(videoUpscale); await approve(videoLow, false);
+  await effect("downgrade").uncheck();
+  const rtxOnly = await submit();
+  assert.equal(mock.jobs.get(rtxOnly).graph.upscale.class_type, "RTXVideoSuperResolution");
+  assert.equal(await postSeed.inputValue(), String(upscaleSeed));
+  await approve(rtxOnly);
+  await effect("downgrade").check();
   await media("Image").check();
+  assert.equal(await engine.isVisible(), false);
+  assert.equal(await quality.isVisible(), false);
+  assert.equal(await page.locator("#post-seedvr-options").isVisible(), true);
   assert.equal(await effect("colors").isEnabled(), true);
   assert.equal(await effect("finish").isChecked(), true, "Returning to the image restores Photo Finish");
   await effect("finish").uncheck();
@@ -425,6 +493,62 @@ try {
     assert.equal(await page.evaluate(() => window.saved.type), type);
     assert.equal(await page.textContent("#post-source-details"), "512 × 512");
   }
+  await media("Video").check();
+  await effect("upscale").check();
+  await openEffect("upscale");
+  await rtx.check();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.ok(await quality.evaluate((group) => group.scrollWidth <= group.clientWidth), `RTX controls fit at ${width}px`);
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  mock.setNodeError("RTXVideoSuperResolution", 404);
+  await page.reload(); await page.locator("#startup-cover").waitFor({ state: "hidden" });
+  await openEffect("upscale");
+  await page.locator("#post-upscaler-hint").filter({ hasText: "ComfyUI Manager" }).waitFor();
+  assert.ok(await page.isDisabled("#generate"));
+  await seedvr.check();
+  await page.locator("#generate:enabled").waitFor();
+  mock.setNodeError("RTXVideoSuperResolution", null);
+  mock.missingNodes.add("SeedVR2VideoUpscaler");
+  await page.reload(); await page.locator("#startup-cover").waitFor({ state: "hidden" });
+  await openEffect("upscale");
+  await rtx.check();
+  await page.locator("#generate:enabled").waitFor();
+  assert.equal(await page.locator("#post-node-notice").isVisible(), false);
+  await media("Image").check();
+  await modelEngine.check();
+  await page.locator("#generate:enabled").waitFor();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.ok(await page.locator("#post-model-options").evaluate((group) => group.scrollWidth <= group.clientWidth));
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  mock.missingNodes.delete("SeedVR2VideoUpscaler");
+  mock.missingNodes.add("UpscaleModelLoader");
+  await page.reload(); await page.locator("#startup-cover").waitFor({ state: "hidden" });
+  await openEffect("upscale");
+  assert.match(await page.locator("#post-model-hint").textContent(), /Add a model/);
+  assert.ok(await page.isDisabled("#generate"));
+  mock.missingNodes.delete("UpscaleModelLoader");
+  await page.route("**/api/bootstrap?*", async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.catalog.upscaleModels = ["4x-UltraSharpV2.pth"];
+    await route.fulfill({ response, json: data });
+  }, { times: 1 });
+  const refreshModels = page.locator("#post-model-refresh");
+  await refreshModels.click();
+  await page.locator("#post-model-hint").filter({ hasText: "unavailable" }).waitFor();
+  assert.ok(await page.isDisabled("#generate"));
+  assert.ok(await preset("Realistic").isDisabled());
+  await preset("Sharp").check();
+  await page.locator("#generate:enabled").waitFor();
+  await refreshModels.click();
+  await page.locator("#post-model-presets input:enabled").nth(2).waitFor({ state: "attached" });
+  assert.ok(await preset("Sharp").isChecked());
+  await imageEngine.getByRole("radio", { name: "SeedVR2" }).check();
+  await page.locator("#generate:enabled").waitFor();
   assert.deepEqual(failures, []);
   console.log("Post Processing browser checks passed: image and video effect stacks, shared Photo Finish presets, seed reuse, media switching, image comparison, approval/save/discard, persistence and layout.");
 } finally {

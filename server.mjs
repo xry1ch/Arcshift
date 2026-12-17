@@ -576,6 +576,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }));
     const info = Object.assign({}, ...responses);
     const optionalClasses = panel === "video" ? VIDEO_OPTIONAL_CLASSES
+      : panel === "post" ? ["RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale"]
       : panel === "character-swap" ? CHARACTER_SWAP_UPSAMPLER_CLASSES : [];
     if (optionalClasses.length) {
       const optional = await Promise.all(optionalClasses.map((name) => comfy(`/object_info/${name}`).catch(() => null)));
@@ -583,7 +584,17 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }
     const options = (name, input) => nodeOptions(info[name], input);
     if (panel === "post") {
-      return { nodes: [...Object.keys(info), "LoadImage", "LoadVideo"], ditModels: options("SeedVR2LoadDiTModel", "model"), upscaleVaes: options("SeedVR2LoadVAEModel", "model"), devices: options("SeedVR2LoadDiTModel", "device") };
+      // Newer RTX nodes require encoding and strength in addition to the original VSR inputs.
+      const rtxInputs = info.RTXVideoSuperResolution?.input?.required;
+      const rtxDefaults = {};
+      for (const key of ["strength", "image_encoding"]) {
+        if (rtxInputs?.[key]) rtxDefaults[key] = rtxInputs[key][1]?.default ?? options("RTXVideoSuperResolution", key)[0];
+      }
+      return {
+        nodes: [...Object.keys(info), "LoadImage", "LoadVideo"], rtxDefaults,
+        upscaleModels: options("UpscaleModelLoader", "model_name"),
+        ditModels: options("SeedVR2LoadDiTModel", "model"), upscaleVaes: options("SeedVR2LoadVAEModel", "model"), devices: options("SeedVR2LoadDiTModel", "device"),
+      };
     }
     const { models, vaes, textEncoders, families } = await modelLibrary(info);
     const compatible = (field, names) => workspaceModelChoices(panel, field, names, families);

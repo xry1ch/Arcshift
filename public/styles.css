@@ -542,6 +542,16 @@ h1 .heading-icon { width: 22px; height: 22px; }
 .post-effect-body { display: grid; gap: 12px; padding: 12px; border-top: 1px solid var(--line); background: var(--input); }
 .post-effects > .post-effect:last-child .post-effect-body { border-radius: 0 0 7px 7px; }
 .post-effect-body .input-hint { margin: 0; }
+.post-effect-body .segment-control .input-hint { margin-top: 8px; }
+.post-effect-body .segment-options span { min-height: 32px; padding-inline: 4px; font-size: 12px; }
+#post-rtx-options .segment-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+#post-seedvr-options, #post-model-options { display: grid; gap: 12px; min-width: 0; }
+#post-model-presets .segment-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#post-model-presets .segment-options:not(:has(:checked))::before { display: none; }
+#post-model-presets input:disabled { cursor: not-allowed; }
+#post-model-options label { min-width: 0; }
+#post-upscale-model { text-overflow: ellipsis; }
+#post-model-hint { margin-top: -4px; overflow-wrap: anywhere; }
 .post-sliders { display: grid; gap: 12px; }
 #post-stack-status:empty { display: none; }
 #post-node-notice { padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; color: var(--accent-hover); background: var(--accent-surface); }
@@ -1172,7 +1182,7 @@ h3 { font-size: 12px; font-weight: 500; margin: 0; }
 .size-trigger::after { content: ""; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: 0 4px 4px 0; }
 #size-picker { width: 616px; padding: clamp(12px, 3vw, 24px); max-height: 90dvh; overflow-y: auto; }
 #size-picker h2 { margin: 0; }
-#size-direction { margin-block: 16px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+#size-direction { margin-block: 16px; grid-template-columns: 1.3fr .7fr 1fr 1fr; }
 #size-direction span { padding-inline: 2px; font-size: 12px; }
 #size-choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(224px,100%),1fr)); gap: 8px; }
 #size-choices button { min-height: 76px; text-align: left; }
