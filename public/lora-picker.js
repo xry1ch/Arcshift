@@ -1,4 +1,5 @@
 import { clipboardImage, isImageFile, prepareCover } from "./image-input.js";
+import { createTagInput } from "./tag-input.js";
 
 const $ = (selector) => document.querySelector(selector);
 const normalized = (name) => name.replaceAll("\\", "/").toLowerCase();
@@ -23,13 +24,23 @@ function report(element, message = "") {
   element.hidden = !message;
 }
 
+function words(value) {
+  return [...new Set(value.split(/[,\n]/).map(s => s.trim()).filter(Boolean))];
+}
+
 export function setupLoraPicker(request, deleted) {
   api = request;
   const editor = $("#lora-editor"), confirmation = $("#lora-confirm");
   const file = $("#lora-file"), preview = $("#lora-cover img"), clear = $("#lora-clear");
   const error = editor.querySelector(".error-message"), deleteError = confirmation.querySelector(".error-message");
   const url = $("#lora-url");
-  let name, cover, changed;
+  const input = $("#lora-triggers"), all = $("#lora-copy-all");
+  const hint = $("#lora-trigger-hint"), instructions = hint.textContent;
+  let copyTimer;
+  const status = $("#lora-import-status"), load = $("#lora-import"), next = $("#lora-next-cover");
+  const save = editor.querySelector("[type=submit]");
+  let serial = 0, timer, nextIndex, autoWords, autoCover;
+  let name, cover, savedCover, changed;
 
   function showCover(src) {
     preview.hidden = clear.hidden = !src;
@@ -37,14 +48,100 @@ export function setupLoraPicker(request, deleted) {
     if (src) preview.src = src;
     else preview.removeAttribute("src");
   }
-  editor.onclose = () => { if (!editor.open) changed = null; };
+  async function copyText(value) {
+    try {
+      await navigator.clipboard.writeText(value);
+      hint.textContent = "Copied";
+    } catch { hint.textContent = "Copy failed"; }
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => { hint.textContent = instructions; }, 1350);
+  }
+  const triggers = createTagInput({
+    input, add: $("#lora-trigger-add"), list: $("#lora-trigger-list"), status: $("#lora-trigger-status"),
+    parse: words,
+    label(word) {
+      const button = $("#lora-trigger").content.firstElementChild.cloneNode(true);
+      button.querySelector("span").textContent = word;
+      button.title = "Copy " + word;
+      button.onclick = () => copyText(word);
+      return button;
+    },
+    validate: items => items.join(", ").length > input.maxLength ? "Trigger words can contain up to 4096 characters in total." : "",
+    onChange() { autoWords = false; all.hidden = !triggers.values.length; },
+  });
+  function setTriggers(value) {
+    triggers.reset(words(value || ""));
+    all.hidden = !triggers.values.length;
+  }
+  all.onclick = () => copyText(triggers.values.join(", "));
+  function stopImport() {
+    clearTimeout(timer);
+    serial++;
+    save.disabled = load.disabled = next.disabled = false;
+  }
+  function resetImport() {
+    stopImport();
+    next.hidden = true;
+    load.hidden = !/^https?:\/\/(?:www\.)?civitai\.com\/models\/[1-9]\d*(?:[/?#]|$)/i.test(url.value.trim());
+    status.textContent = load.hidden ? "Paste a Civitai link to fill in the cover and trigger words." : "";
+  }
+  async function importDetails(changeCover = false) {
+    stopImport();
+    const current = serial;
+    save.disabled = load.disabled = next.disabled = true;
+    status.textContent = "Reading Civitai…";
+    try {
+      const data = await api(endpoint + "/civitai", { url: url.value.trim(), name, index: changeCover ? nextIndex : 0 });
+      if (current !== serial) return;
+      if (!changeCover && !input.value.trim() && (!triggers.values.length || autoWords)) {
+        setTriggers(data.triggerWords);
+        autoWords = true;
+      }
+      const replaceCover = changeCover || autoCover || preview.hidden;
+      nextIndex = replaceCover && data.cover ? (data.index + 1) % data.count : 0;
+      next.hidden = !data.cover || (replaceCover && data.count < 2);
+      next.textContent = replaceCover ? "Next cover" : "Use Civitai cover";
+      if (data.cover && replaceCover) {
+        const bytes = Uint8Array.from(atob(data.cover.data), c => c.charCodeAt(0));
+        const image = await prepareCover(new Blob([bytes], { type: data.cover.type }));
+        if (current !== serial) return;
+        cover = image;
+        autoCover = true;
+        showCover(cover);
+      }
+      const info = ["Civitai", data.version];
+      if (!data.cover) info.push("No cover available");
+      else if (replaceCover) info.push(`Cover ${data.index + 1} of ${data.count}`);
+      if (!data.triggerWords) info.push("No trigger words listed");
+      status.textContent = info.join(" · ");
+    } catch (failure) {
+      if (current === serial) status.textContent = failure.message;
+    } finally { if (current === serial) stopImport(); }
+  }
+  url.oninput = () => {
+    resetImport();
+    if (autoWords && !input.value.trim()) setTriggers("");
+    if (autoCover) { cover = undefined; autoCover = false; showCover(savedCover); }
+    if (!load.hidden) {
+      save.disabled = true;
+      timer = setTimeout(importDetails, 400);
+    }
+  };
+  load.onclick = () => importDetails();
+  next.onclick = () => importDetails(true);
+  editor.onclose = () => { if (!editor.open) { stopImport(); changed = null; } };
   openEditor = (path, entry, update) => {
     name = path;
     changed = update;
     cover = undefined;
     $("#lora-editor-name").textContent = name;
     url.value = entry.url || "";
-    showCover(coverUrl(entry.cover));
+    hint.textContent = instructions;
+    setTriggers(entry.triggerWords);
+    autoWords = autoCover = false;
+    resetImport();
+    savedCover = coverUrl(entry.cover);
+    showCover(savedCover);
     report(error);
     editor.showModal();
   };
@@ -61,7 +158,10 @@ export function setupLoraPicker(request, deleted) {
     if (dialog.querySelector("form").inert) event.preventDefault();
   };
   const upload = (read) => run(editor, error, async () => {
-    cover = await prepareCover(await read());
+    const image = await prepareCover(await read());
+    resetImport();
+    autoCover = false;
+    cover = image;
     showCover(cover);
   });
   $("#lora-cover").onclick = () => file.click();
@@ -78,11 +178,12 @@ export function setupLoraPicker(request, deleted) {
     event.stopPropagation();
     upload(() => image);
   };
-  clear.onclick = () => { cover = null; showCover(null); report(error); };
+  clear.onclick = () => { resetImport(); autoCover = false; cover = null; showCover(null); report(error); };
   editor.onsubmit = (event) => {
     event.preventDefault();
+    if (save.disabled || !triggers.commit()) return;
     run(editor, error, async () => {
-      const { entry } = await api(endpoint, { action: "save", name, cover, url: url.value.trim() });
+      const { entry } = await api(endpoint, { action: "save", name, cover, triggerWords: triggers.values.join(", "), url: url.value.trim() });
       editor.close();
       changed(entry);
     });

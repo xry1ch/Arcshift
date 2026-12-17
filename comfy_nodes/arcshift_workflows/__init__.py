@@ -11,7 +11,7 @@ _NODE_MODULES = (
     ("save_image_minimal", ("ArcshiftSaveImageMinimal",)),
     ("amateur_photo_finish", ("ArcshiftPhotoFinish",)),
     ("low_quality_video", ("ArcshiftLowQualityVideo",)),
-    ("video_effects", ("ArcshiftVideoEffects",)),
+    ("video_effects", ("ArcshiftVideoEffects", "ArcshiftImageWatermark")),
     ("post_processing", ("ArcshiftImageProcessing", "ArcshiftLowQualityImage")),
     ("character_prompt", ("ArcshiftCharacterPrompt",)),
     ("h3_sequence", ("ArcshiftH3RenderSequence",)),

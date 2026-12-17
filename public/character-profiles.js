@@ -1,3 +1,4 @@
+import { createTagInput } from "./tag-input.js";
 import { encodeCover, prepareCover } from "./image-input.js";
 import { loraTitle, pickLora } from "./lora-picker.js";
 
@@ -148,8 +149,10 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
   const tabs = [...editorTabs.querySelectorAll("[data-character-editor-tab]")];
   const tabPanels = [...editor.querySelectorAll("[data-character-editor-panel]")];
   const traitInput = $("character-trait-input");
-  const addTraitButton = $("character-trait-add");
-  const traitList = $("character-traits-list");
+  const traits = createTagInput({
+    input: traitInput, add: $("character-trait-add"), list: $("character-traits-list"), status: $("character-traits-status"),
+    validate: items => items.length > maxTraits ? `Use up to ${maxTraits} traits.` : "",
+  });
   const nameInput = $("character-profile-name-input");
   const loraInput = $("character-profile-lora");
   const triggerWord = $("character-trigger-word");
@@ -158,7 +161,7 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
   const saveButton = $("character-profile-save");
   const deleteButton = $("character-profile-delete");
   let settings, profiles = [], loras = [], loraChoices = [], libraryError = "";
-  let editingId = "", traits = [], pending, loadRequest = 0;
+  let editingId = "", pending, loadRequest = 0;
   const coverEditor = createCoverEditor({ onChange: updateEditor, onError: (message) => showError("character-profile-error", message) });
 
   const selected = () => profiles.find(({ id }) => id === settings?.characterProfileId);
@@ -178,56 +181,6 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     }
     for (const panel of tabPanels) panel.hidden = panel.dataset.characterEditorPanel !== name;
     syncSelectionIndicator(editorTabs);
-  }
-
-  function syncTraitInput() {
-    traitInput.disabled = !!pending;
-    addTraitButton.disabled = !!pending || !traitInput.value.trim();
-  }
-
-  function renderTraits() {
-    const chips = traits.map((trait, index) => {
-      const chip = document.createElement("li");
-      chip.className = "character-trait-chip";
-      const text = document.createElement("span");
-      text.textContent = trait;
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.setAttribute("aria-label", `Remove ${trait}`);
-      remove.addEventListener("click", () => {
-        if (pending) return;
-        traits.splice(index, 1);
-        renderTraits();
-        showError("character-traits-status", `Removed ${trait}.`);
-        const buttons = traitList.querySelectorAll("button");
-        (buttons[index] || buttons[index - 1] || traitInput).focus();
-      });
-      chip.append(text, remove);
-      return chip;
-    });
-    traitList.replaceChildren(...chips);
-    $("character-traits-empty").hidden = !!chips.length;
-    syncTraitInput();
-  }
-
-  function addTrait() {
-    const trait = traitInput.value.trim();
-    if (!trait) return true;
-    if (traits.some((item) => item.toLowerCase() === trait.toLowerCase())) {
-      traitInput.value = "";
-      syncTraitInput();
-      showError("character-traits-status", "This trait is already added.");
-      return true;
-    }
-    if (traits.length >= maxTraits) {
-      showError("character-traits-status", `Use up to ${maxTraits} traits.`);
-      return false;
-    }
-    traits.push(trait);
-    traitInput.value = "";
-    renderTraits();
-    showError("character-traits-status", "");
-    return true;
   }
 
   function showCover(image, placeholder, uri) {
@@ -295,7 +248,7 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     saveButton.disabled = locked;
     deleteButton.disabled = locked;
     coverEditor.setDisabled(!!pending);
-    syncTraitInput();
+    traits.setDisabled(!!pending);
     for (const dialog of [editor, deletion]) {
       for (const button of dialog.querySelectorAll("[data-close]")) button.disabled = !!pending;
     }
@@ -319,10 +272,7 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     setLora(profile?.lora || "");
     triggerWord.value = profile?.triggerWord || "";
     slider.value = weightInput.value = profile?.weight ?? 1;
-    traits = [...(profile?.traits || [])];
-    traitInput.value = "";
-    renderTraits();
-    showError("character-traits-status");
+    traits.reset(profile?.traits || []);
     selectEditorTab("profile");
     showError("character-profile-error");
     coverEditor.open(profile);
@@ -371,12 +321,6 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     selectEditorTab(next.dataset.characterEditorTab);
     next.focus();
   });
-  traitInput.addEventListener("input", () => { syncTraitInput(); showError("character-traits-status"); });
-  traitInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); addTrait(); }
-  });
-  addTraitButton.addEventListener("click", () => { addTrait(); traitInput.focus(); });
-
   for (const dialog of [picker, editor, deletion]) {
     let pressedOutside = false;
     const onBackdrop = (event) => {
@@ -403,7 +347,7 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
     if (!name) { selectEditorTab("profile"); showError("character-profile-error", "Enter a character name."); nameInput.focus(); return; }
     if (!loraInput.value) { selectEditorTab("profile"); showError("character-profile-error", "Select a character LoRA."); loraInput.focus(); return; }
     if (!editorForm.checkValidity()) { selectEditorTab("profile"); editorForm.reportValidity(); return; }
-    if (!addTrait()) { selectEditorTab("traits"); traitInput.focus(); return; }
+    if (!traits.commit()) { selectEditorTab("traits"); traitInput.focus(); return; }
     const id = editingId;
     const workspaceSettings = settings;
     showError("character-profile-error");
@@ -412,7 +356,7 @@ export function createCharacterProfiles({ api, isActive, onSelect, syncSelection
         action: id ? "edit" : "create", id,
         profile: {
           name, lora: loraInput.value, triggerWord: triggerWord.value.trim(),
-          weight: weightInput.valueAsNumber, traits, ...coverEditor.fields(),
+          weight: weightInput.valueAsNumber, traits: traits.values, ...coverEditor.fields(),
         },
       });
       select(profiles.find((item) => id ? item.id === id : item.name === name), workspaceSettings);

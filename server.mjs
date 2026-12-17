@@ -26,6 +26,7 @@ import { buildCharacterSwapPrompt, CHARACTER_SWAP_CLASSES, CHARACTER_SWAP_DEFAUL
 import { createCharacterSwapStore } from "./character-swap-store.mjs";
 import { createImageLibrary } from "./image-library.mjs";
 import { createLoraLibrary } from "./lora-library.mjs";
+import { civitaiDetails } from "./civitai.mjs";
 import { buildPostPrompt, POST_DEFAULTS, POST_CLASSES, POST_INPUT, AUDIO_INPUT, POST_OUTPUT, MAX_POST_BYTES, COLOR_FIELDS, LOW_FIELDS, LOW_PRESETS, postAsset } from "./post.mjs";
 import { APP_ID, APP_NAME, APP_REPOSITORY, APP_VERSION, SERVER_VERSION } from "./server-version.mjs";
 import { createGitHubReleaseCheck } from "./github-releases.mjs";
@@ -68,6 +69,7 @@ const ASSETS = new Map([
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/size-picker.js", ["size-picker.js", "text/javascript; charset=utf-8"]],
   ["/lora-picker.js", ["lora-picker.js", "text/javascript; charset=utf-8"]],
+  ["/tag-input.js", ["tag-input.js", "text/javascript; charset=utf-8"]],
   ["/media-settings.js", ["media-settings.js", "text/javascript; charset=utf-8"]],
   ["/app-settings.js", ["app-settings.js", "text/javascript; charset=utf-8"]],
   ["/settings-models.js", ["settings-models.js", "text/javascript; charset=utf-8"]],
@@ -578,7 +580,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }));
     const info = Object.assign({}, ...responses);
     const optionalClasses = panel === "video" ? VIDEO_OPTIONAL_CLASSES
-      : panel === "post" ? ["RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale", "ArcshiftVideoEffects", "RIFE VFI"]
+      : panel === "post" ? ["RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale", "ArcshiftVideoEffects", "ArcshiftImageWatermark", "RIFE VFI"]
       : panel === "character-swap" ? CHARACTER_SWAP_UPSAMPLER_CLASSES : [];
     if (optionalClasses.length) {
       const optional = await Promise.all(optionalClasses.map((name) => comfy(`/object_info/${name}`).catch(() => null)));
@@ -1470,6 +1472,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         json(await loraLibrary.read());
       } else if (request.method === "POST" && url.pathname === "/api/loras") {
         json(await loraLibrary.update(await body(request, 150_000)));
+      } else if (request.method === "POST" && url.pathname === "/api/loras/civitai") {
+        json(await civitaiDetails(await body(request, 16384)));
       } else if (request.method === "GET" && url.pathname === "/api/loras/cover") {
         const bytes = await loraLibrary.cover(url.searchParams.get("id"));
         response.writeHead(200, { "Content-Type": "image/jpeg" });
@@ -1585,7 +1589,10 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           return;
         }
         if (settings.panel === "post") {
-          json(await submit(buildPostPrompt(settings, currentCatalog, await postInput(settings.source, settings.post?.mediaType)), { ...submitOptions, panel: "post" }));
+          const source = await postInput(settings.source, settings.post?.mediaType);
+          const watermark = settings.post?.effects?.watermark || settings.post?.operation === "watermark"
+            ? await postInput(settings.watermark, "image") : null;
+          json(await submit(buildPostPrompt(settings, currentCatalog, source, watermark), { ...submitOptions, panel: "post" }));
           return;
         }
         if (settings.panel === "i2i") {

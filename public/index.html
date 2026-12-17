@@ -398,6 +398,7 @@
               <div id="post-source-frame" class="post-source-frame" hidden>
                 <img id="post-source-image" class="post-source-preview" alt="Post Processing source image" hidden>
                 <video id="post-source-video" class="post-source-preview" aria-label="Post Processing source video" controls playsinline preload="metadata" hidden></video>
+                <img id="post-watermark-preview" alt="" hidden>
               </div>
               <p id="post-source-info" role="status" hidden><span id="post-source-name"></span><span id="post-source-details"></span></p>
               <div id="post-media-error" class="error-message" role="alert" hidden></div>
@@ -695,6 +696,28 @@
                           <label>Look<select id="post-look" data-setting="post.look"></select></label>
                           <div id="post-low" class="post-sliders"></div>
                           <p class="input-hint">Strength 0 bypasses this effect. Video retains its audio and frame rate.</p>
+                        </div>
+                      </details>
+                    </section>
+                    <section class="post-effect" data-post-effect="watermark">
+                      <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Watermark" data-setting="post.effects.watermark"><span></span></label>
+                      <details class="post-effect-details">
+                        <summary>
+                          <svg class="heading-icon post-effect-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="m3 13 5-5 3 3"/><rect x="11" y="11" width="4" height="3" rx=".5"/></svg>
+                          <span class="post-effect-caption"><strong>Watermark</strong><small>Choose a logo or image</small></span>
+                          <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                        </summary>
+                        <div class="post-effect-body" data-post-effect-options="watermark">
+                          <div class="watermark-layout">
+                            <div>
+                              <input id="post-watermark-file" type="file" accept="image/*" hidden>
+                              <button type="button" id="post-watermark-pick"><img alt="" hidden><span>Choose image</span></button>
+                              <button type="button" id="post-watermark-remove" class="text-button" hidden>Remove</button>
+                            </div>
+                            <div class="segment-options" id="post-watermark-position" role="radiogroup" aria-label="Watermark position"></div>
+                          </div>
+                          <div id="post-watermark-size" class="post-sliders"></div>
+                          <p class="input-hint">Use a transparent PNG for a logo. Applied after all other effects.</p>
                         </div>
                       </details>
                     </section>
@@ -1325,6 +1348,14 @@
     <div id="lora-library-error" class="error-message" role="alert" hidden></div>
     <div id="lora-options" class="lora-options"></div>
   </dialog>
+  <template id="lora-trigger">
+    <button type="button" class="lora-copy">
+      <span></span>
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12.5 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v6.5a1 1 0 0 0 1 1h1"/>
+      </svg>
+    </button>
+  </template>
   <template id="lora-card">
     <div class="lora-card">
       <button type="button" class="lora-option">
@@ -1340,6 +1371,9 @@
     <form>
       <h2 id="lora-editor-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-edit"/></svg>Manage LoRA</h2>
       <p id="lora-editor-name"></p>
+      <div class="module-heading lora-field-title"><label for="lora-url">Source URL</label><button type="button" class="text-button" id="lora-import" hidden>Import from Civitai</button></div>
+      <input id="lora-url" type="url" maxlength="2048" placeholder="https://civitai.com/models/…" autocomplete="off" aria-describedby="lora-import-status">
+      <div id="lora-import-status" class="input-hint" role="status"></div>
       <div class="lora-cover-fields">
         <input type="file" id="lora-file" accept="image/*" hidden>
         <button type="button" id="lora-cover" title="Choose cover image" aria-label="Choose cover image">
@@ -1347,12 +1381,20 @@
           <img alt="" hidden>
         </button>
         <div>
+          <button type="button" class="character-media-button" id="lora-next-cover" hidden>Next cover</button>
           <button type="button" class="character-media-button" id="lora-paste"><svg class="heading-icon" aria-hidden="true"><use href="#character-paste-icon"/></svg>Paste cover</button>
           <button type="button" class="text-button" id="lora-clear">Remove cover</button>
           <span class="input-hint">Or press Ctrl+V</span>
         </div>
       </div>
-      <label>Source URL<input id="lora-url" type="url" maxlength="2048" placeholder="https://civitai.com/models/…" autocomplete="off"></label>
+      <div class="module-heading lora-field-title"><label for="lora-triggers">Trigger words</label><button type="button" class="text-button" id="lora-copy-all" hidden>Copy all</button></div>
+      <div class="character-traits-entry">
+        <input id="lora-triggers" type="text" maxlength="4096" autocomplete="off" placeholder="Add a word or phrase" aria-describedby="lora-trigger-hint" spellcheck="false">
+        <button id="lora-trigger-add" class="preset-save" type="button"><svg class="heading-icon" aria-hidden="true"><use href="#character-add-icon"/></svg>Add</button>
+      </div>
+      <ul class="character-traits-list" id="lora-trigger-list" aria-label="Trigger words"></ul>
+      <div class="input-hint" id="lora-trigger-hint" role="status">Press Enter to add. Click a tag to copy.</div>
+      <div class="input-hint" id="lora-trigger-status" role="status" hidden></div>
       <div class="error-message" role="alert" hidden></div>
       <div class="preset-dialog-actions">
         <button type="button" id="lora-delete" class="deny-button heading-with-icon" aria-haspopup="dialog"><svg class="heading-icon" aria-hidden="true"><use href="#heading-trash"/></svg>Delete</button>

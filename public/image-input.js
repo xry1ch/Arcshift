@@ -1,4 +1,5 @@
 export const MAX_INPUT_BYTES = 40 * 1024 * 1024;
+export const WATERMARK_POSITIONS = ["top-left", "top-center", "top-right", "middle-left", "center", "middle-right", "bottom-left", "bottom-center", "bottom-right"];
 
 export function modelUpscaleSize(width, height, scale) {
   const factor = Math.min(scale, 16384 / Math.max(width, height));

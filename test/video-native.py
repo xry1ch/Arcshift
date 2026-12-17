@@ -312,6 +312,17 @@ async def check(directory):
     _save_video_preview(InputImpl.VideoFromFile(tagged_path), directory, "review.mp4")
     from comfy_nodes.arcshift_workflows import video_effects
     effects = ARCSHIFT_WORKFLOW_NODES["ArcshiftVideoEffects"]().apply
+    stamp = ARCSHIFT_WORKFLOW_NODES["ArcshiftImageWatermark"]().apply
+    logo = torch.ones(1, 16, 32, 4)
+    logo[..., 3] = 0.5
+    blank = torch.zeros(1, 50, 100, 4)
+    for i, position in enumerate(video_effects.POSITIONS):
+        marked, = stamp(blank, logo, position, 20)
+        y, x = [1, 20, 39][i // 3], [1, 40, 79][i % 3]
+        assert torch.allclose(marked[:, y:y+10, x:x+20], torch.tensor([1., 1., 1., 0.5]))
+        assert marked[..., 3].sum().isclose(torch.tensor(100.)) and not blank.any()
+    marked, = effects(InputImpl.VideoFromFile(tagged_path), 0, 0, 0, 0, 0, logo, "center", 30)
+    assert marked.get_frame_count() == 6 and marked.get_components().audio["sample_rate"] == 48000
     def linear_rife(batch, multiplier):
         samples = [a + (b - a) * (step / multiplier)
                    for a, b in zip(batch, batch[1:]) for step in range(multiplier)]

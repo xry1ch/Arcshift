@@ -30,7 +30,7 @@ const draftLimits = {
   "character-swap-source": MAX_IMAGE_BYTES,
   "character-swap-references": 4 * MAX_IMAGE_BYTES,
   "i2i-source": MAX_IMAGE_BYTES,
-  "post-image": MAX_IMAGE_BYTES, "post-video": MAX_POST_BYTES,
+  "post-image": MAX_IMAGE_BYTES, "post-video": MAX_POST_BYTES, "post-watermark": MAX_IMAGE_BYTES,
   "video-first-frame": MAX_IMAGE_BYTES, "video-enhance-reference": MAX_IMAGE_BYTES,
   "video-last-frame": MAX_IMAGE_BYTES, "video-ref-first-frame": MAX_IMAGE_BYTES, "video-references": MAX_POST_BYTES,
 };

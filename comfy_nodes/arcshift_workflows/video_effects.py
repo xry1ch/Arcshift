@@ -1,4 +1,4 @@
-"""Video-only effects in playback order, with bounded interpolation batches."""
+"""Video effects with bounded interpolation batches and final image/video watermarking."""
 
 import math
 import tempfile
@@ -120,12 +120,9 @@ def _blur(frame, previous, shutter):
 
 
 def _process(frames, ratio, deflicker, shutter, grain, seed):
-    from comfy.model_management import throw_exception_if_processing_interrupted
-
     rng = np.random.default_rng(seed)
     previous = None
     for frame, cut in _interpolate(_shots(frames, deflicker), ratio):
-        throw_exception_if_processing_interrupted()
         if shutter:
             frame, previous = _blur(frame, None if cut else previous, shutter)
         if grain:
@@ -174,6 +171,56 @@ def _stream(source, rate, process):
         raise
 
 
+POSITIONS = ["top-left", "top-center", "top-right", "middle-left", "center",
+             "middle-right", "bottom-left", "bottom-center", "bottom-right"]
+MARK_INPUTS = {"logo": ("IMAGE",), "position": (POSITIONS, {"default": "bottom-right"}),
+               "size": ("INT", {"min": 1, "max": 100, "default": 15})}
+
+
+def _watermark(logo, position, size, height, width):
+    # Resize premultiplied colors once, so transparent borders don't bleed.
+    mark = logo[0].float().clone()
+    mark[..., :3] *= mark[..., 3:4]
+    h, w = mark.shape[:2]
+    scale = min(width * size / 100 / w, height / h)
+    w, h = max(1, round(w * scale)), max(1, round(h * scale))
+    mark = torch.nn.functional.interpolate(mark.movedim(-1, 0)[None], (h, w),
+                                            mode="bilinear", antialias=True)[0].movedim(0, -1)
+    row, col = divmod(POSITIONS.index(position), 3)
+    pad = round(min(height, width) * 0.02)
+    dx, dy = min(pad, (width - w) // 2), min(pad, (height - h) // 2)
+    x = (dx, (width - w) // 2, width - w - dx)[col]
+    y = (dy, (height - h) // 2, height - h - dy)[row]
+    rgb, alpha = mark[..., :3], mark[..., 3:4]
+
+    def apply(image):
+        area = image[..., y:y+h, x:x+w, :]
+        if area.shape[-1] == 4:
+            background = area[..., 3:] * (1 - alpha)
+            opacity = alpha + background
+            area[..., :3] = (rgb + area[..., :3] * background) / opacity.clamp_min(1e-8)
+            area[..., 3:] = opacity
+        else:
+            area.copy_(rgb + area * (1 - alpha))
+
+    return apply
+
+
+class ArcshiftImageWatermark:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"image": ("IMAGE",), **MARK_INPUTS}}
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "apply"
+    CATEGORY = "Arcshift/Image"
+
+    def apply(self, image, logo, position, size):
+        output = image.clone()
+        _watermark(logo.to(image.device), position, size, *image.shape[1:3])(output)
+        return (output,)
+
+
 class ArcshiftVideoEffects:
     @classmethod
     def INPUT_TYPES(cls):
@@ -181,15 +228,16 @@ class ArcshiftVideoEffects:
             "video": ("VIDEO",), "deflicker": ("INT", {"min": 0, "max": 100}),
             "fps": ([0, 30, 48, 60],), "shutter": ("INT", {"min": 0, "max": 360}),
             "grain": ("INT", {"min": 0, "max": 100}), "seed": ("INT", {"min": 0, "max": 2**53 - 1}),
-        }}
+        }, "optional": MARK_INPUTS}
 
     RETURN_TYPES = ("VIDEO",)
     FUNCTION = "apply"
     CATEGORY = "Arcshift/Video"
 
-    def apply(self, video, deflicker, fps, shutter, grain, seed):
+    def apply(self, video, deflicker, fps, shutter, grain, seed, logo=None, position="bottom-right", size=15):
         import av
         from comfy_api.latest import InputImpl
+        from comfy.model_management import throw_exception_if_processing_interrupted
         from comfy.utils import ProgressBar
 
         original = Fraction(video.get_frame_rate())
@@ -200,7 +248,16 @@ class ArcshiftVideoEffects:
 
         def process(frames):
             progress = ProgressBar(max(1, round(video.get_frame_count() * ratio)))
-            for frame in _process(frames, ratio, deflicker, shutter, grain, seed):
+            stamp = None
+            if deflicker or fps or shutter or grain:
+                frames = _process(frames, ratio, deflicker, shutter, grain, seed)
+            for frame in frames:
+                throw_exception_if_processing_interrupted()
+                if logo is not None:
+                    if stamp is None:
+                        stamp = _watermark(logo.cpu(), position, size, *frame.shape[:2])
+                    frame = frame.copy()
+                    stamp(torch.from_numpy(frame))
                 yield frame
                 progress.update(1)
 
@@ -226,5 +283,5 @@ class ArcshiftVideoEffects:
         return (InputImpl.VideoFromComponents(result, bit_depth=video.get_bit_depth(), color_space=video.get_color_space()),)
 
 
-NODE_CLASS_MAPPINGS = {"ArcshiftVideoEffects": ArcshiftVideoEffects}
-NODE_DISPLAY_NAME_MAPPINGS = {"ArcshiftVideoEffects": "Arcshift · Video Effects"}
+NODE_CLASS_MAPPINGS = {"ArcshiftVideoEffects": ArcshiftVideoEffects, "ArcshiftImageWatermark": ArcshiftImageWatermark}
+NODE_DISPLAY_NAME_MAPPINGS = {"ArcshiftVideoEffects": "Arcshift · Video Effects", "ArcshiftImageWatermark": "Arcshift · Image Watermark"}

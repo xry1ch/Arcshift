@@ -27,6 +27,26 @@ const oneNode = (graph, classType) => {
   return { id, inputs };
 };
 
+test("watermark is last, shares the video pass when possible and requires a valid logo", () => {
+  const catalog = { ...CATALOG, nodes: [...CATALOG.nodes, "ArcshiftVideoEffects", "ArcshiftImageWatermark"] };
+  const settings = suite({ watermark: true });
+  const still = buildPostPrompt(settings, catalog, image, image).prompt;
+  assert.deepEqual(still["47"].inputs.images, ["watermark", 0]);
+  assert.deepEqual(still.watermark.inputs, { image: ["alpha", 0], logo: ["logo", 0], position: "bottom-right", size: 15 });
+  assert.deepEqual(still.logo.inputs.alpha, ["logo_source", 1]);
+  const clip = suite({ filmGrain: true, watermark: true }, "video");
+  const fused = buildPostPrompt(clip, catalog, video, image).prompt;
+  assert.deepEqual(fused.video_effects.inputs.logo, ["logo", 0]);
+  assert.deepEqual(fused["47"].inputs.video, ["video_effects", 0]);
+  clip.post.effects.downgrade = true;
+  const separate = buildPostPrompt(clip, catalog, video, image).prompt;
+  assert.deepEqual(separate.watermark.inputs.video, ["processed", 0]);
+  assert.deepEqual(separate["47"].inputs.video, ["watermark", 0]);
+  assert.throws(() => buildPostPrompt(settings, catalog, image, video), /watermark image/);
+  settings.post.watermarkSize = 101;
+  assert.throws(() => buildPostPrompt(settings, catalog, image, image), /Watermark width/);
+});
+
 test("video effects work independently and together without an upscaler", () => {
   const catalog = { ...CATALOG, nodes: [...CATALOG.nodes, "ArcshiftVideoEffects"], rife: true };
   const effects = { deflicker: true, interpolation: true, motionBlur: true, filmGrain: true };

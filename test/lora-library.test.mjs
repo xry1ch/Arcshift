@@ -3,7 +3,41 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createLoraLibrary } from "../lora-library.mjs";
+import { civitaiDetails } from "../civitai.mjs";
 import { createImageLibraryFixture } from "./mock-comfy.mjs";
+
+test("manual trigger words can be the only LoRA detail and can be removed", async t => {
+  const { directory, cleanup } = await createImageLibraryFixture();
+  t.after(cleanup);
+  const library = createLoraLibrary(directory);
+  const request = { name: "paper.safetensors", action: "save", url: "" };
+  await library.update({ ...request, triggerWords: " paper, folded paper " });
+  assert.equal((await library.read())[request.name].triggerWords, "paper, folded paper");
+  await library.update({ ...request, triggerWords: "" });
+  assert.deepEqual(await library.read(), {});
+});
+
+test("Civitai matches versions by file, skips videos and checks each cover redirect", async () => {
+  const url = "https://civitai.com/models/100/test";
+  const version = { id: 20, modelId: 100, files: [{ name: "model.safetensors" }], trainedWords: ["folded paper", "paper"],
+    images: [{ type: "video", url: "https://image.civitai.com/movie" }, { url: "https://image.civitai.com/bad" }, { url: "https://image.civitai.com/ok" }] };
+  const calls = [];
+  const request = async address => {
+    calls.push(address);
+    if (address.endsWith("/models/100")) return Response.json({ modelVersions: [{ id: 10 }, version] });
+    if (address.endsWith("/model-versions/20")) return Response.json(version);
+    if (address.endsWith("/bad")) return Response.redirect("https://example.com/image.jpg");
+    return new Response("jpeg", { headers: { "content-type": "image/jpeg" } });
+  };
+  const details = await civitaiDetails({ url, name: "folder/Model.safetensors" }, request);
+  assert.equal(details.triggerWords, "folded paper, paper");
+  assert.equal(details.index, 1);
+  assert.equal(details.cover.type, "image/jpeg");
+  assert.deepEqual(calls, ["https://civitai.com/api/v1/models/100", "https://image.civitai.com/bad", "https://image.civitai.com/ok"]);
+  assert.deepEqual(await civitaiDetails({ url: url + "?modelVersionId=20" }, request), details);
+  await assert.rejects(civitaiDetails({ url: url.replace("100", "101") + "?modelVersionId=20" }, request), /unavailable/);
+  await assert.rejects(civitaiDetails({ url: "https://other.example/models/1" }, request), /Civitai/);
+});
 
 test("LoRA details are shared across path separators and reject unsafe links and invalid covers", async (t) => {
   const { directory, cleanup } = await createImageLibraryFixture();
