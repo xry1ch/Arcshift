@@ -1,6 +1,6 @@
 const omittedKeys = new Set(["api_token", "gridImage", "animationDraftId"]);
 const promptKeys = new Set([
-  "prompt", "negative", "systemPrompt", "character_trigger", "character_info", "additional_instructions",
+  "prompt", "negative", "systemPrompt", "triggerWord", "character_trigger", "character_info", "additional_instructions",
   "appearance_override", "clothing_override", "pose_override", "background_override",
 ]);
 

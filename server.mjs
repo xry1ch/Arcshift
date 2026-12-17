@@ -585,7 +585,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     const info = Object.assign({}, ...responses);
     const optionalClasses = panel === "video" ? VIDEO_OPTIONAL_CLASSES
       : panel === "post" ? ["RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale", "ArcshiftVideoEffects", "ArcshiftImageWatermark", "RIFE VFI"]
-      : panel === "character-swap" ? CHARACTER_SWAP_UPSAMPLER_CLASSES : [];
+      : panel === "character-swap" ? CHARACTER_SWAP_UPSAMPLER_CLASSES
+      : ["generation", "edit", "qwen"].includes(panel) ? ["ArcshiftPromptTrigger"] : [];
     if (optionalClasses.length) {
       const optional = await Promise.all(optionalClasses.map((name) => comfy(`/object_info/${name}`).catch(() => null)));
       Object.assign(info, ...optional);
@@ -785,6 +786,9 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       }
     }
     const imageJob = built.prompt["47"]?.class_type === "ArcshiftImageApproval";
+    if (imageJob && built.prompt["36"]?.class_type === "> LMStudio") {
+      built.prompt["47"].inputs.enhanced_prompt = ["36", 0];
+    }
     const seeds = {
       seed: built.seed,
       lmSeed: built.prompt["36"]?.inputs.seed ?? built.prompt.h3_enhance?.inputs.seed ?? built.prompt.character_describe?.inputs.seed,
@@ -925,11 +929,12 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     if (pending) {
       if (autoApprovals.has(id)) return { status: "running", node: "69", ...timing, ...swap };
       const graph = running?.[2];
-      const prompt = graph?.["36"]?.inputs?.prompt ?? graph?.["6"]?.inputs?.text;
+      const prompt = graph?.["36"]?.inputs?.prompt ?? graph?.lm_trigger?.inputs?.prompt ?? graph?.["6"]?.inputs?.text;
       const animationPrompt = graph?.["19:10"]?.class_type === "EmptyLatentImage" &&
         isImageApproval(graph) && typeof prompt === "string" ? prompt : undefined;
       const images = pending.images.map(mediaResult);
-      return { status: "approval", ...timing, ...swap, ...imageComparison(graph, images, panel), approval: { ...pending, images, animationPrompt } };
+      const { enhanced_prompt: enhancedPrompt, ...approval } = pending;
+      return { status: "approval", ...timing, ...swap, ...imageComparison(graph, images, panel), enhancedPrompt, approval: { ...approval, images, animationPrompt } };
     }
     if (record) {
       const refmod = savedRefmod(record.outputs?.refmod_save?.text?.[0]);
@@ -965,6 +970,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           } catch (error) { console.warn("Could not save this clip to the timeline.", error.message); }
         }
         return { status: "saved", ...timing, ...swap, images, ...imageComparison(record.prompt?.[2], images, panel),
+          enhancedPrompt: record.outputs?.["47"]?.enhanced_prompt?.[0],
           ...(source && { canContinueVideo: true, clip }),
           ...(capture?.originalVideo && { originalVideo: capture.originalVideo }),
           ...(savedImage && { savedImage }), ...(savedImageUnavailable && { savedImageUnavailable }) };

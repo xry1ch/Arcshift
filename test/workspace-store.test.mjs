@@ -111,8 +111,12 @@ test("workspace settings and draft inputs live in User and honor Remember inputs
     const failedJob = { ...job, state: { status: "failed", error: failure } };
     assert.equal((await post(stateRoute, { jobs: { update: [failedJob] } })).status, 200);
     assert.equal((await (await get(stateRoute)).json())[jobsKey][0].state.error, failure.slice(0, 1000));
+    const lastPromptKey = "workflow-studio.krea2.lastEnhancedPrompt";
+    assert.equal((await post(stateRoute, { values: { [lastPromptKey]: "Private enhanced prompt" } })).status, 200);
+    assert.equal((await (await get(stateRoute)).json())[lastPromptKey], "Private enhanced prompt");
     assert.equal((await post("/api/settings", { rememberInputs: false })).status, 200);
     saved = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(saved[lastPromptKey], undefined);
     assert.deepEqual(saved[settingsKey], { loras: settings.loras });
     assert.deepEqual(saved[jobsKey], [{ ...privateJob, state: { status: "failed" } }]);
     const inputsRevisionKey = "workflow-studio.krea2.savedImageInputsRevision";

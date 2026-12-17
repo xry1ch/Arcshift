@@ -34,7 +34,7 @@ export const CATALOG = {
   nodes: ["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoader", "EmptyLatentImage", "CLIPTextEncode",
     "RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel",
     "KSampler", "VAEDecode", "ConditioningKrea2Rebalance", "Power Lora Loader (rgthree)",
-    "> LMStudio", "ArcshiftPhotoFinish", "ArcshiftImageApproval", "ArcshiftSaveImageMinimal",
+    "> LMStudio", "ArcshiftPromptTrigger", "ArcshiftPhotoFinish", "ArcshiftImageApproval", "ArcshiftSaveImageMinimal",
     "ArcshiftSaveImageWithoutMetadata", "ArcshiftSaveVideoWithoutMetadata",
     "LoadImage", "LoadVideo", ...POST_CLASSES, ...VIDEO_CLASSES, "VAEEncode", "ImageScale", "ArcshiftCharacterPrompt", "ReferenceLatent", "ConditioningZeroOut", "CFGGuider", "Flux2Scheduler", "KSamplerSelect", "SamplerCustomAdvanced", "RandomNoise", "EmptyFlux2LatentImage", "SetLatentNoiseMask", "ImageCrop", "CropMask", "ImageToMask", "ImageCompositeMasked", "CheckpointLoaderSimple", "SAM3_Detect", "MaskToImage", "ArcshiftPreviewImage"],
 };
@@ -173,6 +173,7 @@ export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisio
       if (job?.status === "saved") {
         const video = ["SaveVideo", "ArcshiftSaveVideoWithoutMetadata", "ArcshiftH3RenderSequence", "ArcshiftEnhanceAudio"].includes(job.graph["69"].class_type);
         const outputs = { "69": { images: [{ filename: video ? "approved.mp4" : "approved.png", subfolder: "", type: "output" }] } };
+        if (job.enhancedPrompt) outputs["47"] = { enhanced_prompt: [job.enhancedPrompt] };
         if (job.graph.h3_save_state) outputs.h3_save_state = { text: [`Saved H3 candidate: ${job.graph.h3_save_state.inputs.filename_prefix}_20261121_000000_${id.replaceAll("-", "")}.safetensors`] };
         return json({ [id]: { status: { status_str: "success" }, prompt: [0, id, job.graph, job.extra], outputs } });
       }
@@ -204,6 +205,7 @@ export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisio
         job.generationFinished = Date.now(); send({ type: "executing", data: { prompt_id: id, node: "47", timestamp: job.generationFinished } });
       }
       return json({ pending: [...jobs].filter(([, job]) => pending(job)).map(([id, job]) => ({
+        enhanced_prompt: job.enhancedPrompt,
         prompt_id: id, node_id: "47", request_id: job.approvalId, images: [{ filename: job.graph["47"].class_type.endsWith("VideoApproval") ? "preview.mp4" : "preview.png", subfolder: "", type: "temp" }],
       })) });
     }

@@ -851,7 +851,7 @@ test("auto approve saves explicitly opted-in images through the Arcshift review 
   const fixedSeed = { autoApprove: true, randomSeed: false, seed: 201 };
   const canceled = queuedId(await generate(fixedSeed));
   const manual = queuedId(await generate());
-  const first = queuedId(await generate(fixedSeed));
+  const first = queuedId(await generate({ ...fixedSeed, lmEnabled: true, lm: { ...DEFAULTS.lm, model: "other-text" } }));
   const video = queuedId(await call("/api/generate", {
     ...VIDEO_DEFAULTS, panel: "video", mode: "t2va", prompt: "A quiet sunlit room", autoApprove: true,
   }));
@@ -873,9 +873,11 @@ test("auto approve saves explicitly opted-in images through the Arcshift review 
     assert.equal(autoJob.graph["47"].class_type, "ArcshiftImageApproval");
     assert.deepEqual(autoJob.graph["69"].inputs.images, ["47", 0]);
     assert.equal(autoJob.graph["2"].inputs.seed, fixedSeed.seed);
+    if (autoId === first) autoJob.enhancedPrompt = "An airy room with sunlit curtains.";
     autoJob.status = "approval";
     await waitFor(() => autoJob.status === "saved", "The server accepts the image without a browser request");
     const saved = (await call(`/api/jobs/${autoId}`)).data;
+    assert.equal(saved.enhancedPrompt, autoJob.enhancedPrompt);
     assert.equal(saved.status, "saved");
     assert.equal(saved.images[0].filename, "approved.png");
   }
@@ -894,11 +896,14 @@ test("descartar y cancelar no guardan y una aprobación ajena no se acepta", asy
   const id = generated.data.id;
   const job = mock.jobs.get(id); job.status = "approval";
   assert.equal(job.graph["36"].inputs.model_identifier, "other-text");
+  assert.deepEqual(job.graph["47"].inputs.enhanced_prompt, ["36", 0]);
+  job.enhancedPrompt = "An airy room, the open window framed by sunlit curtains.";
   assert.equal(job.graph["36"].inputs.temperature, 0.26);
   assert.equal(generated.data.lmSeed, job.graph["36"].inputs.seed);
   assert.equal(generated.data.finishSeed, job.graph["48"].inputs.seed);
   const review = await call(`/api/jobs/${id}`);
   assert.equal(review.data.approval.animationPrompt, prompt);
+  assert.equal(review.data.enhancedPrompt, job.enhancedPrompt);
   const alien = await call("/api/decision", { id: "other-job", requestId: job.approvalId, decision: "accept" });
   assert.equal(alien.status, 409);
   assert.equal(job.status, "approval");

@@ -64,7 +64,7 @@ function withoutSavedInputs(entry) {
 }
 
 function withoutInputs(values) {
-  return Object.fromEntries(Object.entries(values).map(([key, value]) => {
+  return Object.fromEntries(Object.entries(values).filter(([key]) => !key.endsWith(".lastEnhancedPrompt")).map(([key, value]) => {
     if (key === imagesKey && Array.isArray(value)) return [key, value.map(withoutSavedInputs)];
     if (!key.endsWith(".settings") || !value || typeof value !== "object" || Array.isArray(value)) return [key, value];
     return [key, Object.fromEntries(Object.entries(value).filter(([field]) => !inputFields.includes(field)))];

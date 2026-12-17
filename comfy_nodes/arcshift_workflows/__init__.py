@@ -8,6 +8,7 @@ import nodes
 _NODE_MODULES = (
     ("soundtrack", ("ArcshiftEnhanceAudio",)),
     ("image_approval", ("ArcshiftImageApproval", "ArcshiftVideoApproval", "ArcshiftPreviewImage")),
+    ("image_prompt", ("ArcshiftPromptTrigger",)),
     ("save_image_minimal", ("ArcshiftSaveImageMinimal",)),
     ("amateur_photo_finish", ("ArcshiftPhotoFinish",)),
     ("low_quality_video", ("ArcshiftLowQualityVideo",)),
