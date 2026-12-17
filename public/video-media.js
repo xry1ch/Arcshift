@@ -46,6 +46,9 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   let reference, referenceBusy = false, referenceVersion = 0;
   const frames = { "last-frame": null, "ref-first-frame": null };
   let references = [], mediaBusy = false, catalog;
+  let identityPictures = [];
+  const allTags = () => referenceTags([...identityPictures, ...references]);
+  const imageCount = (items) => identityPictures.length + items.filter(item => item.kind === "image").length;
   const config = () => getSettings();
   const profileControls = $("#video-profiles");
   profileControls.onchange = (event) => {
@@ -62,6 +65,9 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   function referenceProblem() {
     if (!catalog?.nodes.includes("MiniMaxH3ReferenceToVideo")) return "Update ComfyUI to use REF2VA.";
     if (!config()?.refModel) return "Add a MiniMax H3 REF2VA model and refresh the connection.";
+    if (config()?.mode === "ref2va" && imageCount(references) > REFERENCE_LIMITS.image) {
+      return "Use up to 9 images including the character. Remove images or switch the character to Mosaic.";
+    }
     if (frames["ref-first-frame"] && !catalog.nodes.includes("MiniMaxH3AddGuide")) return "Update ComfyUI or remove the first frame to use REF2VA.";
     if (references.some((item) => item.kind === "video" && (!catalog.nodes.includes("ArcshiftH3VideoReference") || !supportsQuality(item.quality ?? "native")))) {
       return "Restart ComfyUI through Arcshift to use these video settings.";
@@ -191,7 +197,11 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     row.append(heading, group, hint, label);
   }
   function renderReferences() {
-    const tags = referenceTags(references);
+    const tags = allTags().slice(identityPictures.length);
+    const remaining = Math.max(0, REFERENCE_LIMITS.image - imageCount(references));
+    $("#video-ref-pick small").textContent = identityPictures.length
+      ? `${remaining} image ${remaining === 1 ? "slot" : "slots"} left · 3 videos · 3 audio files`
+      : "9 images, 3 videos and 3 audio files";
     $("#video-ref-help").hidden = !references.length;
     $("#video-ref-list").classList.toggle("photo-grid", references.filter((item) => item.kind === "image").length > 1);
     $("#video-ref-list").replaceChildren(...references.map((item, index) => {
@@ -253,7 +263,11 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
       let total = pending.reduce((size, item) => size + item.blob.size, 0);
       for (const file of files) {
         const kind = isImageFile(file) ? "image" : /\.(wav|mp3|flac)$/i.test(file.name) ? "audio" : "video";
-        if (pending.filter((item) => item.kind === kind).length >= REFERENCE_LIMITS[kind]) throw new Error(`Use up to ${REFERENCE_LIMITS[kind]} ${kind} references.`);
+        const count = kind === "image" ? imageCount(pending) : pending.filter(item => item.kind === kind).length;
+        if (count >= REFERENCE_LIMITS[kind]) {
+          if (kind === "image" && identityPictures.length) throw new Error("Use up to 9 images including the character.");
+          throw new Error(`Use up to ${REFERENCE_LIMITS[kind]} ${kind} references.`);
+        }
         if (kind === "video" && !/\.(mp4|mov|webm|mkv|avi)$/i.test(file.name)) throw new Error("Choose an image, MP4, MOV, WebM, MKV, AVI, MP3, FLAC or WAV.");
         if (kind === "audio" && file.size > 64 * 1024 ** 2) throw new Error("Use audio files up to 64 MB.");
         let blob = file;
@@ -486,8 +500,18 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   });
   return {
     refresh, transfer, animationDraft: () => source?.animationDraft,
-    referenceTags: () => referenceTags(references).flat(),
-    hasSource: () => config()?.mode === "ref2va" ? !!references.length && !referenceProblem()
+    setIdentityPictures(count) {
+      identityPictures = Array.from({ length: count }, () => ({ kind: "image" }));
+      const tags = referenceTags(identityPictures).flat();
+      const button = $("#video-character-tag");
+      button.hidden = !count;
+      button.textContent = count > 1 ? `Insert ${tags[0]} – ${tags.at(-1)}` : count ? `Insert ${tags[0]}` : "";
+      button.onclick = () => insertDirection(tags.join(", "));
+      renderReferences();
+      refresh();
+    },
+    referenceTags: () => allTags().flat(),
+    hasSource: () => config()?.mode === "ref2va" ? !!(references.length || identityPictures.length) && !referenceProblem()
       : !!catalog?.models?.length && (config()?.mode === "t2va" || !!source),
     isBusy: () => busy || mediaBusy || (config()?.mode === "t2va" && referenceBusy),
     disabled: (element) => (element.dataset.setting === "megapixels" && config().scaleMode !== "mp") || (["width", "height"].includes(element.dataset.setting) && config().scaleMode !== "dimensions") || (element.dataset.setting === "seed" && config().randomSeed),
@@ -524,6 +548,8 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
         return { enhanceReference: context.name };
       }
       if (snapshot.mode === "ref2va") {
+        const problem = referenceProblem();
+        if (problem) throw new Error(problem);
         const first = frames["ref-first-frame"];
         const items = [];
         for (const { kind, blob, soundtrack, identityOnly, quality } of structuredClone(references)) {

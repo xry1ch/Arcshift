@@ -48,13 +48,8 @@ export function characterSwapUpsampler(catalog) {
   return file(CHARACTER_SWAP_MODELS.upsampler, catalog.upsamplers, "Character Swap prompt upsampler");
 }
 
-export function characterSwapInput(settings) {
+export function characterIdentityInput(settings) {
   if (!settings.characterProfileId) throw new InputError("Select a saved Character Swap profile first.");
-  if (!inputAssetReference(settings.source)) throw new InputError("Attach a pose image first.");
-  const references = settings.references ?? [];
-  if (!Array.isArray(references) || references.length > 4 || references.some((name) => !inputAssetReference(name))) {
-    throw new InputError("Choose up to four additional reference images.");
-  }
   const identityPhotoIds = settings.identityPhotoIds;
   if (!Array.isArray(identityPhotoIds) || identityPhotoIds.length < 2 || identityPhotoIds.length > 6
     || identityPhotoIds.some((id) => typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id))) {
@@ -62,10 +57,18 @@ export function characterSwapInput(settings) {
   }
   const identityMode = settings.identityMode === undefined ? undefined
     : choice(settings.identityMode, CHARACTER_SWAP_IDENTITY_MODES, "Identity photo mode");
+  return { characterProfileId: settings.characterProfileId, identityPhotoIds, identityMode };
+}
+
+export function characterSwapInput(settings) {
+  const identity = characterIdentityInput(settings);
+  if (!inputAssetReference(settings.source)) throw new InputError("Attach a pose image first.");
+  const references = settings.references ?? [];
+  if (!Array.isArray(references) || references.length > 4 || references.some((name) => !inputAssetReference(name))) {
+    throw new InputError("Choose up to four additional reference images.");
+  }
   return {
-    characterProfileId: settings.characterProfileId,
-    identityPhotoIds,
-    identityMode,
+    ...identity,
     source: settings.source,
     references,
     prompt: text(settings.prompt ?? CHARACTER_SWAP_DEFAULTS.prompt, "Prompt").trim(),

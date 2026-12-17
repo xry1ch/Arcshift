@@ -1371,6 +1371,9 @@ function syncControls() {
     syncButtons(); return;
   }
   if (panel === "video") {
+    const character = $("#swap-character");
+    if (settings.mode === "ref2va" && character.hidden) void swapProfiles.load(settings);
+    character.hidden = settings.mode !== "ref2va";
     for (const element of $$("[data-setting]")) element.disabled = !!element.closest("[data-panel-only]")?.hidden
       || videoMedia.disabled(element)
       || (element.dataset.setting === "lm.seed" && settings.lm?.randomSeed);
@@ -1494,7 +1497,9 @@ function syncButtons() {
     || (panel === "character-swap" && (!bootstrap?.catalog?.characterSwapModels || !swapMedia?.hasSource()
       || (settings?.upsamplePrompt && bootstrap.catalog.characterSwapUpsamplerError)
       || swapMedia.isBusy() || swapReferences.isBusy() || !swapProfiles.ready()))
-    || (panel === "video" && (!videoMedia?.hasSource() || videoMedia?.isBusy() || (settings[videoEnhanceSetting(settings)] && !videoModelAvailable())))
+    || (panel === "video" && (!videoMedia?.hasSource() || videoMedia?.isBusy()
+      || (settings.mode === "ref2va" && settings.characterProfileId && !swapProfiles.ready())
+      || (settings[videoEnhanceSetting(settings)] && !videoModelAvailable())))
     || (panel === "post" && !postMedia?.canProcess())
     || (panel === "pruna" && (prunaMissing().length > 0 || (prunaEdit && !prunaMedia.ready())));
   $("#save-lora-preset").disabled = !settings;
@@ -2727,10 +2732,19 @@ function videoEnhancement(enabled) {
 }
 
 async function prepareVideo(values) {
+  const { characterProfileId } = values;
+  delete values.characterProfileId;
+  const character = values.mode === "ref2va" && characterProfileId;
+  if (character && !swapProfiles.ready()) throw new Error("Wait for the character library or choose the character again.");
+  const identity = character && { characterProfileId, ...swapProfiles.identity() };
   const enhance = values[videoEnhanceSetting(values)] === true;
   if (enhance) values.enhanceSystemPrompt ??= videoEnhancement(true).enhanceSystemPrompt;
   const useVision = enhance && videoModelHasVision(values);
   Object.assign(values, await videoMedia.prepare(values, useVision));
+  if (identity) {
+    const { references } = await api("/api/video/character", identity, 180_000);
+    values.references.unshift(...references);
+  }
 }
 
 async function generate(event) {
@@ -3684,7 +3698,7 @@ async function switchPanel() {
   if (visibleInspector) cancelTabAnimation(visibleInspector);
   if (panel === "post") postMedia.pauseSource();
   if (panel === "character") characterProfiles.close();
-  if (panel === "character-swap") swapProfiles.close();
+  if (panel === "character-swap" || panel === "video") swapProfiles.close();
   for (const id of ["#save-preset-dialog", "#delete-preset-dialog", "#enhance-preset-dialog", "#delete-enhance-preset-dialog"]) if ($(id).open) $(id).close();
   if (settings) profileSettings.set(workspace.id, settings);
   inheritedPrompt = next.task === workspace.task ? settings?.prompt ?? inheritedPrompt : undefined;
@@ -3959,7 +3973,7 @@ $("#swap-ratio").addEventListener("click", () => {
 $("#reset-settings").addEventListener("click", () => {
   const { prompt, animationDraftId } = settings;
   const reset = { ...restoreProfile(bootstrap.defaults), prompt };
-  if (["character", "character-swap"].includes(panel)) {
+  if (["character", "character-swap", "video"].includes(panel)) {
     reset.characterProfileId = settings.characterProfileId;
     Object.assign(settings, reset);
   } else settings = reset;
@@ -4055,11 +4069,15 @@ characterProfiles = createCharacterProfiles({
 swapMedia = createCharacterMedia({ panel: "character-swap", isActive: () => panelActive("character-swap"), onBusyChange: i2iMedia.refresh });
 swapReferences = createSwapReferences({ isActive: () => panelActive("character-swap"), onChange: syncButtons });
 swapProfiles = createSwapProfiles({
-  api, isActive: () => panelActive("character-swap"),
-  onStatus: (count) => { swapReferences.setIdentityPictures(count); syncButtons(); },
+  api, isActive: () => panelActive("character-swap") || (panelActive("video") && settings?.mode === "ref2va"),
+  onStatus: (count) => {
+    if (panel === "video") videoMedia.setIdentityPictures(count);
+    else if (panel === "character-swap") swapReferences.setIdentityPictures(count || 1);
+    syncButtons();
+  },
   onSelect: (profile) => {
-    store("settings", profile, "character-swap");
-    if (panel === "character-swap") syncButtons();
+    store("settings", profile, profileSettings.get("video") === profile ? "video" : "character-swap");
+    if (profile === settings) syncButtons();
   },
 });
 postMedia = createPostMedia({ getSettings: () => (panel === "post" ? settings : null) || profileSettings.get("post"), isActive: () => panelActive("post"), onBusyChange: syncButtons, fillSelect, setControl, onChange: () => {

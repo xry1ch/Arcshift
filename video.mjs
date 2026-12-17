@@ -15,7 +15,7 @@ export const VIDEO_ENHANCE_INSTRUCTIONS = {
 };
 export const VIDEO_DEFAULTS = {
   prompt: "", ...workflow.defaults, ...REFMOD_DEFAULTS, animationDraftId: "", loras: [],
-  refModel: "", refImageSize: "match", enhanceRefEnabled: false,
+  refModel: "", refImageSize: "match", enhanceRefEnabled: false, characterProfileId: "",
   enhanceEnabled: false, enhanceUseFirstFrame: true, enhanceTextEnabled: false, enhanceModel: "", enhancePreset: "", enhanceTemperature: 0.7,
   lm: { host: "127.0.0.1", port: 1234, maxTokens: 768, draftModel: "", reasoningTag: DEFAULTS.lm.reasoningTag,
     seed: DEFAULTS.lm.seed, randomSeed: true, unloadLlm: true, unloadComfyModels: true },
