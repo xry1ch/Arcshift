@@ -122,8 +122,9 @@ try {
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], "cover.png", { type: "image/png" }));
     editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData }));
-  }, makePng(420, 300).toString("base64"));
+  }, makePng(300, 450).toString("base64"));
   await page.waitForSelector("#lora-cover img:visible");
+  assert.equal(await page.locator("#lora-cover img").evaluate(img => getComputedStyle(img).objectFit), "contain");
   await page.fill("#lora-url", "https://civitai.com/models/123");
   const tags = page.locator("#lora-editor #lora-trigger-list");
   const input = page.locator("#lora-triggers");
@@ -155,6 +156,8 @@ try {
   assert.equal(await page.locator(".lora-option").first().getAttribute("title"), name);
   assert.equal(await card.locator("a").getAttribute("href"), "https://civitai.com/models/123");
   await card.locator("img").evaluate((img) => img.decode());
+  assert.ok(await card.locator(".lora-art img").evaluate(img =>
+    img.naturalHeight > img.naturalWidth && img.clientHeight === img.clientWidth && getComputedStyle(img).objectFit === "contain"));
   assert.equal(await page.locator("#lora-options .lora-copy").count(), 0);
   assert.equal(await card.getByText("custom").count(), 0);
   await shot("#lora-dialog", "lora-grid");
