@@ -3,7 +3,7 @@ import { createHash, randomInt } from "node:crypto";
 import { DEFAULTS, InputError, addFinishNode, boolean, number, choice, file, seed } from "./workflow.mjs";
 import { PREPARED_ASSET_PREFIX, inputAssetReference, pngAsset } from "./images.mjs";
 import { saveVideoInputs } from "./video-output.mjs";
-import { modelUpscaleSize } from "./public/image-input.js";
+import { modelUpscaleSize, WATERMARK_POSITIONS } from "./public/image-input.js";
 
 const upscale = JSON.parse(readFileSync(new URL("./workflows/SeedVR2_Upscale.json", import.meta.url), "utf8"));
 const downgrade = JSON.parse(readFileSync(new URL("./workflows/LOW QUALITY.json", import.meta.url), "utf8"));
@@ -22,12 +22,13 @@ const COMFY_REPOST_LOOK = "Twitter repost";
 export const LOW_PRESETS = { [REPOST_LOOK]: [25, 55, 10, 15], "Old phone": [50, 35, 35, 25], "Heavily reposted": [45, 85, 20, 35] };
 export const UPSCALE_SCALES = Array.from({ length: 13 }, (_, index) => 1 + index / 4);
 const VIDEO_EFFECTS = ["deflicker", "interpolation", "motionBlur", "filmGrain"];
-const DEFAULT_EFFECTS = Object.fromEntries(["upscale", "colors", "finish", ...VIDEO_EFFECTS, "downgrade"].map(key => [key, false]));
+const DEFAULT_EFFECTS = Object.fromEntries(["upscale", "colors", "finish", ...VIDEO_EFFECTS, "downgrade", "watermark"].map(key => [key, false]));
 const EFFECTS = Object.keys(DEFAULT_EFFECTS);
 export const POST_DEFAULTS = { post: {
   effects: DEFAULT_EFFECTS, mediaType: "image", seed: up.seed, randomSeed: true,
   scale: 2, videoUpscaler: "seedvr2", rtxQuality: "HIGH",
   deflickerStrength: 60, targetFps: 48, shutterAngle: 180, grainAmount: 20,
+  watermarkSize: 15, watermarkPosition: "bottom-right",
   imageUpscaler: "seedvr2", upscaleModel: "",
   videoBatch: 5, colorCorrection: up.color_correction,
   temporalOverlap: 0, inputNoise: 0, latentNoise: 0,
@@ -74,7 +75,7 @@ function postEffects(config) {
   return Object.fromEntries(entries);
 }
 
-export function buildPostPrompt(settings, catalog, asset) {
+export function buildPostPrompt(settings, catalog, asset, watermark) {
   const config = settings?.post;
   if (!config || typeof config !== "object") throw new InputError("Post Processing settings are missing.");
   const media = choice(config.mediaType, ["image", "video"], "Media type");
@@ -170,6 +171,28 @@ export function buildPostPrompt(settings, catalog, asset) {
     for (const { key, label } of LOW_FIELDS) if (key !== "motion_smearing" || media === "video") inputs[key] = number(config[key], label, 0, 100);
     add("processed", media === "video" ? "ArcshiftLowQualityVideo" : "ArcshiftLowQualityImage", inputs);
     output = ["processed", 0];
+  }
+  if (effects.watermark) {
+    if (watermark?.mediaType !== "image" || !inputAssetReference(watermark.name)) throw new InputError("Choose a watermark image.");
+    add("logo_source", "LoadImage", { image: watermark.name });
+    add("logo", "JoinImageWithAlpha", { image: ["logo_source", 0], alpha: ["logo_source", 1] });
+    const mark = {
+      logo: ["logo", 0],
+      position: choice(config.watermarkPosition, WATERMARK_POSITIONS, "Watermark position"),
+      size: number(config.watermarkSize, "Watermark width", 1, 100, true),
+    };
+    if (media === "image") {
+      add("watermark", "ArcshiftImageWatermark", { image: output, ...mark });
+      output = ["watermark", 0];
+    } else {
+      if (!catalog.nodes.includes("ArcshiftImageWatermark")) throw new InputError("Restart ComfyUI to load Watermark.");
+      // Reuse the video pass when it is already the last effect.
+      if (output[0] === "video_effects") Object.assign(graph.video_effects.inputs, mark);
+      else {
+        add("watermark", "ArcshiftVideoEffects", { video: output, deflicker: 0, fps: 0, shutter: 0, grain: 0, seed: 0, ...mark });
+        output = ["watermark", 0];
+      }
+    }
   }
   add("47", media === "video" ? "ArcshiftVideoApproval" : "ArcshiftImageApproval", { [media === "video" ? "video" : "images"]: output });
   add("69", media === "video" ? "SaveVideo" : "ArcshiftSaveImageMinimal", media === "video" ? saveVideoInputs(["47", 0], POST_OUTPUT) : { images: ["47", 0], filename_prefix: POST_OUTPUT });

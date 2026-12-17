@@ -87,7 +87,7 @@ try {
   await media("Image").check();
   assert.equal(await effect("upscale").isChecked(), false);
   assert.deepEqual(await page.locator("[data-post-effect]").evaluateAll((modules) => modules.map((module) => module.dataset.postEffect)),
-    ["upscale", "colors", "finish", "deflicker", "interpolation", "motionBlur", "filmGrain", "downgrade"], "The order matches the processing order");
+    ["upscale", "colors", "finish", "deflicker", "interpolation", "motionBlur", "filmGrain", "downgrade", "watermark"], "The order matches the processing order");
   const postSeed = page.locator('[data-setting="post.seed"]');
   const randomPostSeed = page.getByRole("switch", { name: "Randomize seed", exact: true });
   const legacySettings = await page.request.post(origin + "/api/workspace/state", { data: {
@@ -115,6 +115,21 @@ try {
   await effect("upscale").uncheck();
   assert.equal(await page.locator("#generate").isDisabled(), true);
   assert.match(await page.locator("#post-stack-status").textContent(), /enable.*effect/i);
+  await effect("watermark").check();
+  assert.equal(await page.locator("#generate").isDisabled(), true);
+  await page.setInputFiles("#post-watermark-file", { name: "logo.png", mimeType: "image/png", buffer: makePng(90, 30) });
+  await waitFor(() => page.locator("#generate").isEnabled());
+  await page.locator('#post-watermark-position input[value="top-left"]').check();
+  const mark = page.locator("#post-watermark-preview");
+  await mark.waitFor();
+  const first = await mark.boundingBox();
+  await page.locator('#post-watermark-position input[value="bottom-right"]').check();
+  const last = await mark.boundingBox();
+  assert.ok(last.x > first.x && last.y > first.y);
+  await page.click("#post-watermark-remove");
+  assert.equal(await mark.isVisible(), false);
+  await effect("watermark").uncheck();
+  await page.locator('[data-post-effect="watermark"] summary').click();
   const initialPostSeed = await postSeed.inputValue();
   await effect("colors").check();
   assert.equal(await page.locator("#post-exposure").isVisible(), true, "Enabling an effect opens its controls");
@@ -297,7 +312,7 @@ try {
   });
   assert.equal(await page.locator("#generate").isDisabled(), true);
   assert.deepEqual(await page.locator("[data-post-effect]:visible").evaluateAll((modules) => modules.map((module) => module.dataset.postEffect)),
-    ["upscale", "deflicker", "interpolation", "motionBlur", "filmGrain", "downgrade"], "Video only displays compatible effects");
+    ["upscale", "deflicker", "interpolation", "motionBlur", "filmGrain", "downgrade", "watermark"], "Video only displays compatible effects");
   assert.equal(await postFinish.isVisible(), false);
   await media("Image").check();
   assert.equal(await effect("finish").isChecked(), true);

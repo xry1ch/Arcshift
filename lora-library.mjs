@@ -54,7 +54,7 @@ export function createLoraLibrary(directory, modelsDirectory, catalogNames) {
     }
   }
 
-  async function change({ action, name, favorite, url, cover, confirm }) {
+  async function change({ action, name, favorite, url, cover, triggerWords, confirm }) {
     const path = storagePath(name, "LoRA");
     if (!path || path !== name.replaceAll("\\", "/") || !/\.(safetensors|ckpt|pt|pth|bin|sft|pkl)$/i.test(path)) throw new InputError("Select a LoRA file.");
     const key = path.toLowerCase();
@@ -65,6 +65,10 @@ export function createLoraLibrary(directory, modelsDirectory, catalogNames) {
     if (action === "favorite") entry.favorite = boolean(favorite, "Favorite");
     else if (action === "save") {
       entry.url = sourceUrl(url);
+      if (triggerWords !== undefined) {
+        entry.triggerWords = text(triggerWords, "Trigger words", 4096).trim();
+        if (!entry.triggerWords) delete entry.triggerWords;
+      }
       if (cover !== undefined) {
         const jpeg = coverImage(cover, "cover", 640, 96);
         entry.cover = jpeg ? randomUUID() : null;
@@ -77,7 +81,7 @@ export function createLoraLibrary(directory, modelsDirectory, catalogNames) {
         return {};
       }
     } else throw new InputError("Unknown LoRA action.");
-    if (action === "delete" || !(entry.favorite || entry.url || entry.cover)) delete entries[key];
+    if (action === "delete" || !(entry.favorite || entry.url || entry.cover || entry.triggerWords)) delete entries[key];
     else entries[key] = entry;
     const temporary = file + "." + randomUUID() + ".tmp";
     await ordinaryDirectory(directory, true);

@@ -496,6 +496,15 @@ h1 .heading-icon { width: 22px; height: 22px; }
 .post-source-actions #post-remove { min-height: 36px; padding: 4px 8px; }
 .post-source-frame { display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); flex: 1 1 0; min-height: 120px; margin-top: 12px; overflow: hidden; background: var(--monitor); border: 1px solid var(--line); border-radius: 8px; }
 .post-source-preview { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+#post-source-frame { position: relative; }
+#post-watermark-preview { position: absolute; pointer-events: none; }
+.watermark-layout { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 12px; }
+.watermark-layout > div:first-child { display: grid; grid-template-rows: 1fr auto; justify-items: center; }
+#post-watermark-position { grid-template-columns: repeat(3, 1fr); }
+#post-watermark-position span { font-size: 16px; }
+#post-watermark-pick { display: grid; place-content: center; justify-items: center; gap: 4px; background: var(--raised); border: 1px dashed var(--border); border-radius: 8px; width: 100%; color: var(--text); font-size: 12px; }
+#post-watermark-pick:hover { border-color: var(--accent); background: var(--hover); }
+#post-watermark-pick img { width: 100%; height: 48px; object-fit: contain; }
 #post-source-info { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; font-size: 12px; }
 #post-source-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #post-source-details { flex: none; margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
@@ -2067,16 +2076,17 @@ dialog.refmod-modal { padding: 0; overflow: hidden; }
 .character-traits-editor .input-hint { margin: 0; color: var(--muted); font-size: 12px; }
 .character-traits-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
 .character-traits-list:empty { display: none; }
+#character-traits-list:not(:empty) + #character-traits-empty { display: none; }
 .character-trait-chip {
   display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 4px 4px 4px 10px;
   border: 1px solid var(--line); border-radius: 999px; background: var(--input); font-size: 12px;
 }
 .character-trait-chip > span { min-width: 0; overflow-wrap: anywhere; }
-.character-trait-chip button {
+.character-trait-chip .tag-remove {
   flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
   border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 15px;
 }
-.character-trait-chip button:empty::after { content: "×"; }
+.character-trait-chip .tag-remove::after { content: "×"; }
 .character-trait-chip button:hover:enabled { color: var(--text); background: var(--hover); }
 .character-trait-chip button .heading-icon { color: inherit; }
 @media (max-width: 560px) {
@@ -2208,7 +2218,20 @@ dialog.refmod-modal { padding: 0; overflow: hidden; }
 .lora-card > .lora-favorite { left: 8px; }
 .lora-card > a { margin-right: 36px; }
 .lora-favorite[aria-pressed=true] .heading-icon { fill: currentColor; color: #ffce75; }
-#lora-editor { width: 464px; }
+#lora-editor { width: 484px; }
+#lora-editor h2 { margin-bottom: 6px; }
+.lora-field-title { margin: 16px 0 6px; min-height: 24px; }
+#lora-editor .input-hint { margin-top: 6px; font-size: 12px; }
+#lora-import-status:empty { display: none; }
+#lora-trigger-list { margin-top: 12px; max-height: 160px; overflow-y: auto; }
+.lora-copy {
+  display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 24px; padding: 0;
+  color: var(--text); text-align: left; background: transparent; border: 0; border-radius: 4px;
+}
+.lora-copy span { overflow-wrap: anywhere; min-width: 0; }
+.lora-copy svg { flex: none; color: var(--muted); width: 14px; height: 14px; }
+.lora-copy:hover svg { color: var(--text); }
+#lora-editor .lora-cover-fields { margin-block: 16px; }
 #lora-editor-name, #lora-delete-path { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #lora-delete-path { padding: 12px; background: var(--input); border-radius: var(--field-radius); font-family: var(--mono-font); }
 .lora-cover-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; margin-block: 20px; }

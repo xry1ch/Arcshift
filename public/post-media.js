@@ -1,4 +1,4 @@
-import { openImage, modelUpscaleSize, isImageFile, MAX_INPUT_BYTES } from "./image-input.js";
+import { openImage, modelUpscaleSize, isImageFile, MAX_INPUT_BYTES, WATERMARK_POSITIONS } from "./image-input.js";
 import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -12,7 +12,7 @@ function encodeImage(bitmap, type = "image/png") {
   }, type, 0.96));
 }
 const VIDEO_EFFECTS = { deflicker: "Deflicker", interpolation: "Frame Interpolation", motionBlur: "Motion Blur", filmGrain: "Film Grain" };
-const EFFECTS = { upscale: "Upscale", colors: "Image Processing", finish: "Photo Finish", ...VIDEO_EFFECTS, downgrade: "Low quality" };
+const EFFECTS = { upscale: "Upscale", colors: "Image Processing", finish: "Photo Finish", ...VIDEO_EFFECTS, downgrade: "Low quality", watermark: "Watermark" };
 const compatible = (effect, media) => media === "image" ? !(effect in VIDEO_EFFECTS) : !["colors", "finish"].includes(effect);
 const activeEffects = (value) => Object.keys(EFFECTS).filter((effect) => value?.effects?.[effect] && compatible(effect, value.mediaType));
 export const postUpscaler = (post) => (post.mediaType === "video" ? post.videoUpscaler : post.imageUpscaler) ?? "seedvr2";
@@ -104,7 +104,7 @@ async function replaceFile({ kind, type, handle, file, hash }, output) {
 }
 
 export function createPostMedia({ getSettings, isActive, onChange, onBusyChange, fillSelect, setControl }) {
-  const sources = { image: null, video: null }, versions = { image: 0, video: 0 };
+  const sources = { image: null, video: null, watermark: null }, versions = { image: 0, video: 0, watermark: 0 };
   const effectRows = $$("[data-post-effect]");
   const imageEffects = $("#post-image-effects");
   let busy = false, loaded = false, loadPromise, bootstrap;
@@ -112,6 +112,41 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
   const presets = $$("#post-model-presets input");
   const modelSelect = $("#post-upscale-model");
   let blocked = false;
+
+  const positionName = position => position[0].toUpperCase() + position.slice(1).replace("-", " ");
+  WATERMARK_POSITIONS.forEach((position, index) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input"), icon = document.createElement("span");
+    Object.assign(input, { type: "radio", name: "watermark-position", value: position });
+    input.dataset.setting = "post.watermarkPosition";
+    label.title = positionName(position);
+    input.setAttribute("aria-label", label.title);
+    icon.textContent = "↖↑↗←•→↙↓↘"[index];
+    label.append(input, icon);
+    $("#post-watermark-position").append(label);
+  });
+  const frame = $("#post-source-frame"), preview = $("#post-watermark-preview");
+  function drawWatermark() {
+    const value = config(), logo = sources.watermark?.bitmap;
+    const media = value?.mediaType === "video" ? $("#post-source-video") : sources.image?.bitmap;
+    const width = media?.videoWidth ?? media?.width, height = media?.videoHeight ?? media?.height;
+    preview.hidden = !(logo && width && height && value?.effects.watermark && sources[value.mediaType]);
+    if (preview.hidden) return;
+    const scale = Math.min(frame.clientWidth / width, frame.clientHeight / height);
+    const ratio = Math.min(width * value.watermarkSize / 100 / logo.width, height / logo.height);
+    const w = Math.max(1, Math.round(logo.width * ratio)), h = Math.max(1, Math.round(logo.height * ratio));
+    const pad = Math.round(Math.min(width, height) * 0.02);
+    const index = WATERMARK_POSITIONS.indexOf(value.watermarkPosition);
+    function offset(space, anchor) {
+      const gap = Math.min(pad, Math.floor(space / 2));
+      return [gap, Math.floor(space / 2), space - gap][anchor];
+    }
+    preview.style.width = w * scale + "px";
+    preview.style.height = h * scale + "px";
+    preview.style.left = (frame.clientWidth - width * scale) / 2 + offset(width - w, index % 3) * scale + "px";
+    preview.style.top = (frame.clientHeight - height * scale) / 2 + offset(height - h, Math.floor(index / 3)) * scale + "px";
+  }
+  new ResizeObserver(drawWatermark).observe(frame);
 
   function renderUpscaleModels() {
     const models = bootstrap.catalog?.upscaleModels || [];
@@ -216,12 +251,16 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     $("#post-pick-hint").textContent = source ? "" : video ? "Drop here · Up to 256 MB" : "Drop or paste · Up to 16 MP";
     $("#post-pick-hint").hidden = !!source;
     $("#post-pick").disabled = busy; $("#post-remove").disabled = busy;
-    for (const [kind, id] of [["image", "#post-source-image"], ["video", "#post-source-video"]]) {
+    $("#post-watermark-pick").disabled = $("#post-watermark-remove").disabled = busy;
+    $("#post-watermark-pick span").textContent = sources.watermark ? "Change image" : "Choose image";
+    $("#post-watermark-remove").hidden = $("#post-watermark-pick img").hidden = !sources.watermark;
+    for (const [kind, id] of [["image", "#post-source-image"], ["video", "#post-source-video"], ["watermark", "#post-watermark-pick img"], ["watermark", "#post-watermark-preview"]]) {
       const url = sources[kind]?.url;
       if (url && $(id).getAttribute("src") !== url) $(id).src = url;
       if (!url) { if (kind === "video") $(id).pause(); $(id).removeAttribute("src"); }
     }
     if (!video) $("#post-source-video").pause();
+    drawWatermark();
     const width = video ? $("#post-source-video").videoWidth : source?.bitmap?.width, height = video ? $("#post-source-video").videoHeight : source?.bitmap?.height;
     if (source && width && height) {
       const [w, h] = upscaleSize(width, height, value);
@@ -238,6 +277,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       interpolation: missingRife ? "RIFE · Setup needed" : `RIFE · ${value.targetFps} fps`,
       motionBlur: `Shutter angle · ${value.shutterAngle}°`,
       filmGrain: `Monochrome · ${value.grainAmount}%`,
+      watermark: sources.watermark ? `${positionName(value.watermarkPosition)} · ${value.watermarkSize}%` : "Choose a logo or image",
     };
     imageEffects.inert = video;
     imageEffects.toggleAttribute("data-filtered", video);
@@ -275,6 +315,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       downgrade: [video ? "ArcshiftLowQualityVideo" : "ArcshiftLowQualityImage"],
       colors: ["ArcshiftImageProcessing"],
       finish: ["ArcshiftPhotoFinish"],
+      watermark: ["JoinImageWithAlpha", "ArcshiftImageWatermark", ...(video ? ["ArcshiftVideoEffects"] : [])],
     };
     const required = active.flatMap((effect) => effectNodes[effect] ?? ["ArcshiftVideoEffects"]);
     if (active.length) {
@@ -285,24 +326,24 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     }
     const missingNodes = bootstrap?.catalog ? [...new Set(required)].filter((name) => !bootstrap.catalog.nodes.includes(name) && name !== "RTXVideoSuperResolution") : [];
     const needRife = missingRife && active.includes("interpolation");
-    blocked = !!needRife || missingNodes.length > 0 || ((missingModel || missingRtx) && active.includes("upscale"));
+    blocked = (active.includes("watermark") && !sources.watermark) || !!needRife || missingNodes.length > 0 || ((missingModel || missingRtx) && active.includes("upscale"));
     $("#post-node-notice").hidden = !missingNodes.length && !needRife;
     $("#post-node-notice").textContent = needRife ? "Install ComfyUI Frame Interpolation with RIFE VFI and rife49.pth, then restart ComfyUI."
       : missingNodes.length ? `Restart ComfyUI to load: ${missingNodes.join(", ")}.` : "";
     onBusyChange();
   }
-  async function attach(file, transfer = false, handle = null) {
+  async function attach(file, transfer = false, handle = null, kind = isImageFile(file) ? "image" : "video") {
     if (!file || !config() || busy) return;
-    const kind = isImageFile(file) ? "image" : "video", version = ++versions[kind];
+    const version = ++versions[kind];
     busy = true; error(); refresh();
     try {
       if (kind === "video" && (!file.size || file.size > 256 * 1024 * 1024)) throw new Error("Choose a video smaller than 256 MB.");
       if (kind === "video" && transfer && !await isVideoContainer(file)) throw new Error("Use an MP4, MOV, WebM, MKV or AVI video.");
-      const image = kind === "image" ? await openImage(file) : { blob: file };
+      const image = kind === "video" ? { blob: file } : await openImage(file);
       image.handle = await handle;
       if (image.bitmap && (Math.min(image.bitmap.width, image.bitmap.height) < 16 || image.bitmap.width * image.bitmap.height > 16_000_000)) { image.bitmap.close(); throw new Error("Choose an image between 16 pixels per side and 16 MP."); }
       if (versions[kind] !== version) { image.bitmap?.close(); return; }
-      config().mediaType = kind;
+      if (kind !== "watermark") config().mediaType = kind;
       replace(kind, { ...image, name: file.name || (kind === "video" ? "Video" : "Image") });
       syncValues(); onChange();
       try { await writeDraftAsset(`post-${kind}`, { blob: image.blob, name: file.name }); } catch { error("Arcshift storage is unavailable. This source is available for this session."); }
@@ -316,11 +357,11 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
   async function load() {
     if (loaded) return;
     loadPromise ||= (async () => {
-      for (const kind of ["image", "video"]) {
+      for (const kind of Object.keys(sources)) {
         const version = versions[kind];
         try {
           const item = await readDraftAsset(`post-${kind}`);
-          if (item) { const image = kind === "image" ? await openImage(item.blob) : item; if (version === versions[kind]) replace(kind, { ...image, name: item.name }); else image.bitmap?.close(); }
+          if (item) { const image = kind === "video" ? item : await openImage(item.blob); if (version === versions[kind]) replace(kind, { ...image, name: item.name }); else image.bitmap?.close(); }
         } catch { error("Could not restore a source file. Attach it again."); }
       }
       loaded = true; refresh();
@@ -331,9 +372,21 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
   $("#post-source-video").addEventListener("loadedmetadata", refresh);
   $("#post-source-video").addEventListener("emptied", refresh);
   $("#post-file").addEventListener("change", (event) => { if (event.target.files[0]) attach(event.target.files[0]); event.target.value = ""; });
-  $("#post-remove").addEventListener("click", async () => {
-    const kind = config().mediaType; versions[kind]++; error(); replace(kind, null);
+  async function removeSource(kind) {
+    versions[kind]++; error(); replace(kind, null);
     try { await writeDraftAsset(`post-${kind}`, null); } catch { error("Could not remove the stored source. Arcshift storage is unavailable."); }
+  }
+  $("#post-remove").onclick = () => removeSource(config().mediaType);
+  $("#post-watermark-remove").onclick = () => removeSource("watermark");
+  $("#post-watermark-pick").onclick = () => $("#post-watermark-file").click();
+  $("#post-watermark-file").onchange = ({ target }) => {
+    if (target.files[0]) attach(target.files[0], false, null, "watermark");
+    target.value = "";
+  };
+  $("#post-watermark-pick").ondragover = (event) => event.preventDefault();
+  $("#post-watermark-pick").addEventListener("drop", (event) => {
+    event.preventDefault();
+    attach(event.dataTransfer.files[0], false, null, "watermark");
   });
   $("#post-source-drop").addEventListener("dragover", (event) => { event.preventDefault(); event.currentTarget.classList.add("drag-over"); });
   $("#post-source-drop").addEventListener("dragleave", (event) => event.currentTarget.classList.remove("drag-over"));
@@ -410,6 +463,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       sliders("#post-deflicker", [{ key: "deflickerStrength", label: "Strength", min: 1, max: 100, step: 1 }], "post");
       sliders("#post-motionBlur", [{ key: "shutterAngle", label: "Shutter angle (°)", min: 1, max: 360, step: 1 }], "post");
       sliders("#post-filmGrain", [{ key: "grainAmount", label: "Amount", min: 1, max: 100, step: 1 }], "post");
+      sliders("#post-watermark-size", [{ key: "watermarkSize", label: "Width (%)", min: 1, max: 100, step: 1 }], "post");
       const value = config(), catalog = data.catalog;
       renderUpscaleModels();
       const scale = $("#post-scale"); scale.value = value.scale; value.scale = scale.valueAsNumber;
@@ -428,10 +482,16 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       const kind = snapshot.post.mediaType, source = sources[kind];
       if (!source || busy) throw new Error("Attach a source file first.");
       for (const key of Object.keys(EFFECTS)) if (!compatible(key, kind)) snapshot.post.effects[key] = false;
-      const blob = kind === "image" ? await encodeImage(source.bitmap) : source.blob;
-      const response = await fetch(`/api/post-upload?kind=${kind}&panel=post`, { method: "POST", headers: { "Content-Type": kind === "image" ? "image/png" : blob.type || "application/octet-stream" }, body: blob, signal: AbortSignal.timeout(120_000) });
-      const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not upload the source file.");
-      return { source: result.name, sourceLabel: source.name };
+      async function upload(media, file) {
+        const blob = media === "image" ? await encodeImage(file.bitmap) : file.blob;
+        const response = await fetch(`/api/post-upload?kind=${media}&panel=post`, { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob, signal: AbortSignal.timeout(120_000) });
+        const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not upload the source file.");
+        return result.name;
+      }
+      const mark = sources.watermark;
+      if (snapshot.post.effects.watermark && !mark) throw new Error("Choose a watermark image.");
+      const watermark = snapshot.post.effects.watermark ? await upload("image", mark) : undefined;
+      return { source: await upload(kind, source), sourceLabel: source.name, watermark };
     },
   };
 }
