@@ -1,10 +1,127 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createLoraLibrary } from "../lora-library.mjs";
-import { civitaiDetails } from "../civitai.mjs";
+import { civitaiByHash, civitaiDetails } from "../civitai.mjs";
+import { createApp } from "../server.mjs";
 import { createImageLibraryFixture } from "./mock-comfy.mjs";
+
+test("LoRA detection starts only after restart, preserves edits and caches hits and misses", async t => {
+  const { directory, cleanup } = await createImageLibraryFixture();
+  const models = join(directory, "models"), root = join(models, "loras");
+  const setupProgressFile = join(directory, "onboarding.json");
+  await writeFile(setupProgressFile, JSON.stringify({ stage: "complete" }));
+  await mkdir(join(root, "H3"), { recursive: true });
+  const name = "H3/Film.safetensors", key = name.toLowerCase();
+  await writeFile(join(root, name), "fixture");
+  await writeFile(join(root, "Unknown.pt"), "unknown");
+  await writeFile(join(root, "metadata.json"), "ignored");
+  const library = createLoraLibrary(directory);
+  await library.update({ action: "favorite", name, favorite: true });
+  const sha = value => createHash("sha256").update(value).digest("hex");
+  const calls = [];
+  async function civitaiFetch(url) {
+    const hash = url.split("/").pop();
+    calls.push(url);
+    if (hash !== sha("fixture")) return new Response(null, { status: 404 });
+    await library.update({ action: "save", name, url: "", triggerWords: "my edit" });
+    return Response.json({ id: 20, modelId: 100, files: [{ hashes: { SHA256: hash.toUpperCase() } }], trainedWords: ["paper"] });
+  }
+  let server, origin;
+  const get = async path => (await fetch(origin + path)).json();
+  const toggle = autoFillLoras => fetch(origin + "/api/settings", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ autoFillLoras }) });
+  async function start() {
+    if (server) await new Promise(resolve => server.close(resolve));
+    server = createApp({ setupProgressFile, resolveStoragePaths: async () => ({ models }), civitaiFetch });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    origin = "http://127.0.0.1:" + server.address().port;
+  }
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await cleanup();
+  });
+  async function restartAndScan() {
+    await start();
+    for (let i = 0; i < 100; i++) {
+      const scan = await get("/api/loras/scan");
+      if (scan && !scan.running) return scan;
+      await delay(25);
+    }
+    assert.fail("Startup scan did not finish");
+  }
+  await start();
+  assert.equal(await get("/api/loras/scan"), null);
+  assert.equal((await toggle(true)).status, 200);
+  assert.equal(await get("/api/loras/scan"), null);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await restartAndScan(), { running: false, total: 2, checked: 2, updated: 1, errors: 0 });
+  assert.deepEqual(calls.sort(), ["fixture", "unknown"].map(value => "https://civitai.com/api/v1/model-versions/by-hash/" + sha(value)).sort());
+  assert.deepEqual(await get("/api/loras"), { [key]: {
+    favorite: true, url: "https://civitai.com/models/100?modelVersionId=20", triggerWords: "my edit", cover: null,
+  } });
+  await library.update({ action: "save", name, url: "", triggerWords: "" });
+  assert.equal((await restartAndScan()).updated, 0);
+  assert.equal(calls.length, 2);
+  await writeFile(join(root, "Unknown.pt"), "changed");
+  await restartAndScan();
+  assert.equal(calls.length, 3);
+  assert.ok(calls.at(-1).endsWith(sha("changed")));
+  assert.equal((await toggle(false)).status, 200);
+  await start();
+  assert.equal(await get("/api/loras/scan"), null);
+});
+
+test("turning off LoRA detection cancels an active request and skips the next file", { timeout: 5000 }, async t => {
+  const { directory, cleanup } = await createImageLibraryFixture();
+  const models = join(directory, "models"), root = join(models, "loras");
+  const setupProgressFile = join(directory, "onboarding.json");
+  await writeFile(setupProgressFile, JSON.stringify({ stage: "complete", autoFillLoras: true }));
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, "first.sft"), "first");
+  await writeFile(join(root, "second.pt"), "second");
+  const started = Promise.withResolvers();
+  let requests = 0;
+  const server = createApp({ setupProgressFile, resolveStoragePaths: async () => ({ models }),
+    async civitaiFetch(url, { signal }) {
+      requests++;
+      started.resolve(signal);
+      await once(signal, "abort");
+      signal.throwIfAborted();
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await cleanup();
+  });
+  const signal = await started.promise;
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const response = await fetch(origin + "/api/settings", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ autoFillLoras: false }) });
+  assert.equal(response.status, 200);
+  assert.equal(signal.aborted, true);
+  assert.equal(requests, 1);
+  assert.deepEqual(await createLoraLibrary(directory).read(), {});
+});
+
+test("LoRA hashes must match the returned file and a custom cover prevents image downloads", async () => {
+  const hash = "a".repeat(64), signal = new AbortController().signal;
+  const version = { id: 20, modelId: 100, files: [{ hashes: { SHA256: hash } }], trainedWords: ["paper"],
+    images: [{ url: "https://image.civitai.com/cover.jpg" }] };
+  const request = async address => {
+    assert.ok(address.startsWith("https://civitai.com/api/v1/model-versions/by-hash/"));
+    return Response.json(version);
+  };
+  assert.equal(await civitaiByHash("b".repeat(64), true, request, signal), null);
+  assert.equal((await civitaiByHash(hash, false, request, signal)).triggerWords, "paper");
+  await assert.rejects(civitaiByHash(hash, true, async () => new Response(null, { status: 429 }), signal), /unavailable/);
+});
 
 test("manual trigger words can be the only LoRA detail and can be removed", async t => {
   const { directory, cleanup } = await createImageLibraryFixture();

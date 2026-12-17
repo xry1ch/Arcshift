@@ -20,7 +20,7 @@ await writeFile(setupProgressFile, JSON.stringify({
   steps: { models: { files: [] }, edit: { files: [] }, video: { files: [] } },
   loraFolders: { global: true, folders: {} }, storage: { tabs: {}, galleryFolder: "" },
 }));
-const mock = createMockComfy({ extraLoras: [...MOTION_LORAS, cinematic] });
+const mock = createMockComfy({ extraLoras: [...MOTION_LORAS, cinematic, "Loose.safetensors", "h3\\motion\\Focus.safetensors"] });
 mock.server.listen(0, "127.0.0.1");
 await once(mock.server, "listening");
 const app = createApp({ comfyUrl: "http://127.0.0.1:" + mock.server.address().port,
@@ -50,6 +50,30 @@ try {
   await open();
   const card = page.locator(".lora-card").filter({ hasText: name });
   const search = page.locator("#lora-search");
+  const folders = page.getByRole("tablist", { name: "LoRA folders" });
+  const folder = name => folders.getByRole("tab", { name, exact: true });
+  const options = page.locator(".lora-option");
+  const total = await options.count();
+  assert.equal(await folder("All").getAttribute("aria-selected"), "true");
+  await folder("Root").click();
+  assert.equal(await options.getAttribute("title"), "Loose.safetensors");
+  await folder("H3 / Motion").click();
+  assert.equal(await options.count(), MOTION_LORAS.length + 2);
+  await search.fill("focus");
+  assert.equal(await options.getAttribute("title"), "h3\\motion\\Focus.safetensors");
+  await search.fill("other");
+  assert.equal(await options.count(), 0);
+  await folder("H3").click();
+  assert.equal(await search.inputValue(), "other");
+  assert.equal(await options.getAttribute("title"), "H3/other.safetensors");
+  await folder("H3").press("Home");
+  assert.equal(await folder("All").getAttribute("aria-selected"), "true");
+  await search.clear();
+  assert.equal(await options.count(), total);
+  await folder("All").press("ArrowRight");
+  await folder("Root").press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.title), "Loose.safetensors");
+  await folder("All").click();
   const checkNames = async (display) => {
     for (const query of ["Cinematic_trnT_int8", "Cinematic Trnt Int8", "H3/Motion trnt", cinematic]) {
       await search.fill(query);
@@ -67,10 +91,15 @@ try {
     const toggle = page.getByRole("switch", { name: "Normalize LoRA names" });
     await page.locator("#app-settings-loras:not([inert])").waitFor();
     assert.equal(await toggle.isChecked(), !enabled);
+    const autoFill = page.getByRole("switch", { name: "Auto-fill LoRA details from Civitai" });
+    assert.equal(await autoFill.isChecked(), enabled);
+    if (!enabled) await shot("#app-settings-dialog", "lora-civitai-default");
+    await autoFill.setChecked(!enabled);
     await toggle.setChecked(enabled);
     await shot("#app-settings-dialog", "lora-names");
     await page.click("#app-settings-save");
-    await page.getByText("Changes saved.", { exact: true }).waitFor();
+    await page.getByText(enabled ? "Changes saved." : "Changes saved. Restart Arcshift to scan your LoRAs.", { exact: true }).waitFor();
+    if (!enabled) await shot("#app-settings-dialog", "lora-civitai-enabled");
     await page.click("#app-settings-cancel");
     await open();
   };
@@ -83,8 +112,10 @@ try {
   await checkNames("Cinematic_trnT_int8");
   await toggleNames(true);
   await checkNames("Cinematic Trnt Int8");
+  await folder("H3 / Motion").click();
   await card.locator(".lora-favorite").click();
   await card.locator('[aria-pressed=true]').waitFor();
+  assert.equal(await folder("H3 / Motion").getAttribute("aria-selected"), "true");
   assert.equal(await page.locator(".lora-option").first().getAttribute("title"), name);
   await card.locator(".lora-manage").click();
   await page.locator("#lora-editor").evaluate((editor, data) => {
@@ -116,9 +147,11 @@ try {
   await shot("#lora-editor", "lora-edit");
   await page.click("#lora-editor [type=submit]");
   await card.locator("a").waitFor();
+  assert.equal(await folder("H3 / Motion").getAttribute("aria-selected"), "true");
   await page.goto(origin + "/#video-generation");
   await page.reload();
   await open();
+  assert.equal(await folder("All").getAttribute("aria-selected"), "true");
   assert.equal(await page.locator(".lora-option").first().getAttribute("title"), name);
   assert.equal(await card.locator("a").getAttribute("href"), "https://civitai.com/models/123");
   await card.locator("img").evaluate((img) => img.decode());
@@ -127,6 +160,9 @@ try {
   await shot("#lora-dialog", "lora-grid");
   for (const width of [390, 300]) {
     await page.setViewportSize({ width, height: 760 });
+    await page.locator("#lora-scroll-right").click();
+    await page.waitForFunction(() => document.querySelector("#lora-folders").scrollLeft > 0);
+    await folder("All").click();
     assert.ok(await page.locator("#lora-options").evaluate(grid => grid.scrollWidth <= grid.clientWidth));
     await shot("#lora-dialog", "lora-grid-" + width);
   }
@@ -159,6 +195,22 @@ try {
   await card.waitFor({ state: "detached" });
   await assert.rejects(readFile(path), { code: "ENOENT" });
   assert.deepEqual(await (await page.request.get(origin + "/api/loras")).json(), {});
+  await page.keyboard.press("Escape");
+  await page.locator("#lora-dialog").waitFor({ state: "hidden" });
+  await page.evaluate(async () => {
+    const { pickLora } = await import("/lora-picker.js");
+    await pickLora(["KREA/People/A.safetensors", "KREA/Places/B.safetensors"], null, () => {});
+  });
+  assert.equal(await folder("People").count(), 1);
+  assert.equal(await folder("Places").count(), 1);
+  await page.keyboard.press("Escape");
+  await page.locator("#lora-dialog").waitFor({ state: "hidden" });
+  await page.evaluate(async () => {
+    const { pickLora } = await import("/lora-picker.js");
+    await pickLora(["One.safetensors", "Two.safetensors"], null, () => {});
+  });
+  assert.equal(await folders.isVisible(), false);
+  assert.equal(await options.count(), 2);
   assert.deepEqual(errors, []);
   console.log("LoRA library passed.");
 } finally {

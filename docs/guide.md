@@ -75,9 +75,15 @@ Arcshift keeps custom LoRA, Character, Enhance, and Photo Finish presets in `Use
 
 ### LoRA library
 
-Choose **Add LoRA** or click a LoRA name to open the shared library. Search by name or folder, then select a card. Replacing a LoRA keeps its position, enabled state and strengths. Star a card to move it to the front wherever it appears. Each workflow still uses its own folder filter from **Settings**.
+Choose **Add LoRA** or click a LoRA name to open the shared library. When LoRAs span multiple folders, select a folder tab to search within it. **Root** shows files directly in the common folder. **All** shows everything available to the current workflow under **Settings**. Subfolders have their own tabs.
+
+Search by name or folder, then select a card. Replacing a LoRA keeps its position, enabled state and strengths. Star a card to move it to the front wherever it appears.
 
 Library cards show `Cinematic_trnT_int8` as **Cinematic Trnt Int8**. Turn off **Settings → LoRA folders → Normalize LoRA names** to display the original names. Both forms work in search either way. The model files and paths stay unchanged.
+
+**Settings → LoRA folders → Auto-fill LoRA details from Civitai** is off by default. Turn it on, save and restart Arcshift. At each startup Arcshift checks local files under `models/loras` in the background, including subfolders. It sends SHA-256 hashes to Civitai and keeps files and filenames local. A verified match fills missing covers, version links and trigger words. Existing values stay in place. Check progress in **LoRA folders** and reopen the picker to see new details.
+
+Arcshift caches results in `User/lora-civitai-cache.json`. Unchanged matches are skipped on subsequent starts. Unmatched files are checked again after seven days. Turning the option off stops the scan and keeps imported details.
 
 Use the pencil on a card to edit its cover, source URL and **Trigger words**. Pasting a Civitai model link requests its public metadata and first available image from Civitai. A version link selects that version. Otherwise Arcshift matches the local filename or uses the first version. **Next cover** cycles through the images. You can also choose a local cover or paste it with **Ctrl+V**.
 

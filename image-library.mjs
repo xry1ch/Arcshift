@@ -32,7 +32,7 @@ async function openExplorer(path) {
   explorer.unref();
 }
 
-function thumbnailWorker(paths) {
+export function thumbnailWorker(paths) {
   let process, nextId = 0;
   const pending = new Map();
   const unavailable = () => new InputError("Could not start the Image Library thumbnail worker.", 502);
@@ -66,18 +66,21 @@ function thumbnailWorker(paths) {
     return child;
   }
 
+  async function encode(source) {
+    const config = await paths();
+    if (pending.size >= 32) throw new InputError("Image Library is busy. Refresh to retry.", 503);
+    const child = process ||= start(config);
+    const id = ++nextId;
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => stop(child), 30_000);
+      pending.set(id, { resolve, reject, timeout });
+      child.stdin.write(`${JSON.stringify({ id, ...source })}\n`);
+    });
+  }
+
   return {
-    async encode(path) {
-      const config = await paths();
-      if (pending.size >= 32) throw new InputError("Image Library is busy. Refresh to retry.", 503);
-      const child = process ||= start(config);
-      const id = ++nextId;
-      return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => stop(child), 30_000);
-        pending.set(id, { resolve, reject, timeout });
-        child.stdin.write(`${JSON.stringify({ id, path })}\n`);
-      });
-    },
+    encode: path => encode({ path }),
+    encodeCover: coverData => encode({ coverData }),
     close() { stop(process); },
   };
 }

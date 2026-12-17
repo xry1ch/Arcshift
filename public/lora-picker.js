@@ -6,7 +6,7 @@ const normalized = (name) => name.replaceAll("\\", "/").toLowerCase();
 export const loraTitle = (name) => name.split(/[\\/]/).pop().replace(/\.(safetensors|ckpt|pt|pth|bin|sft|pkl)$/i, "");
 const coverUrl = (id) => id && "/api/loras/cover?id=" + encodeURIComponent(id);
 const endpoint = "/api/loras";
-let api, openEditor;
+let api, openEditor, syncFolderBar;
 let normalizeNames = true;
 
 export function setNormalizeLoraNames(enabled) {
@@ -28,9 +28,29 @@ function words(value) {
   return [...new Set(value.split(/[,\n]/).map(s => s.trim()).filter(Boolean))];
 }
 
-export function setupLoraPicker(request, deleted) {
+export function setupLoraPicker(request, deleted, syncSelectionIndicator) {
   api = request;
   const editor = $("#lora-editor"), confirmation = $("#lora-confirm");
+  const bar = $("#lora-folder-bar"), tabs = $("#lora-folders");
+  const left = $("#lora-scroll-left"), right = $("#lora-scroll-right");
+  function scrollButtons() {
+    left.disabled = tabs.scrollLeft <= 1;
+    right.disabled = tabs.scrollLeft + tabs.clientWidth >= tabs.scrollWidth - 1;
+  }
+  left.onclick = () => tabs.scrollBy(-tabs.clientWidth * 0.8, 0);
+  right.onclick = () => tabs.scrollBy(tabs.clientWidth * 0.8, 0);
+  tabs.onscroll = scrollButtons;
+  syncFolderBar = (resize = false) => {
+    if (bar.hidden) return;
+    if (resize) {
+      left.hidden = right.hidden = true;
+      left.hidden = right.hidden = tabs.scrollWidth <= tabs.clientWidth;
+    }
+    tabs.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    syncSelectionIndicator(tabs);
+    scrollButtons();
+  };
+  new ResizeObserver(() => syncFolderBar(true)).observe(bar);
   const file = $("#lora-file"), preview = $("#lora-cover img"), clear = $("#lora-clear");
   const error = editor.querySelector(".error-message"), deleteError = confirmation.querySelector(".error-message");
   const url = $("#lora-url");
@@ -207,6 +227,7 @@ export function setupLoraPicker(request, deleted) {
 
 export async function pickLora(choices, current, onPick) {
   const dialog = $("#lora-dialog"), search = $("#lora-search"), options = $("#lora-options");
+  const bar = $("#lora-folder-bar"), tabs = $("#lora-folders");
   const error = $("#lora-library-error"), template = $("#lora-card");
   dialog.querySelector(".heading-label").textContent = current ? "Replace LoRA" : "Add LoRA";
   search.value = "";
@@ -214,14 +235,68 @@ export async function pickLora(choices, current, onPick) {
   report(error);
   let entries = {}, editable = true;
   const cards = new Map();
-  let sorted;
+  let sorted, folder = null;
   function sortChoices() {
     sorted = choices.map((name) => {
       const path = normalized(name);
-      return { name, path, searchPath: path.replace(/[\s_]+/g, "_") };
+      return { name, path, folder: path.substring(0, path.lastIndexOf("/")), searchPath: path.replace(/[\s_]+/g, "_") };
     });
     const favorite = ({ path }) => entries[path]?.favorite ? 1 : 0;
     sorted.sort((a, b) => favorite(b) - favorite(a));
+  }
+  function renderFolders() {
+    const groups = new Map();
+    for (const item of sorted) {
+      if (!groups.has(item.folder)) {
+        const parts = item.name.split(/[\\/]/).slice(0, -1);
+        groups.set(item.folder, { key: item.folder, parts, count: 0 });
+      }
+      groups.get(item.folder).count++;
+    }
+    tabs.replaceChildren();
+    bar.hidden = groups.size < 2;
+    if (bar.hidden || !groups.has(folder)) folder = null;
+    if (bar.hidden) {
+      options.removeAttribute("role");
+      options.removeAttribute("aria-labelledby");
+      return;
+    }
+    const folders = [...groups.values()].sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+    // Omit the shared parent when Settings already limits the library to a subtree.
+    let depth = 0;
+    while (folders.every(({ parts }) => parts[depth] && parts[depth].toLowerCase() === folders[0].parts[depth].toLowerCase())) depth++;
+    folders.unshift({ key: null, count: sorted.length });
+    options.setAttribute("role", "tabpanel");
+    for (const [index, { key, parts, count }] of folders.entries()) {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.id = "lora-folder-" + index;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", options.id);
+      const title = document.createElement("span"), total = document.createElement("small");
+      const path = parts?.slice(depth).join(" / ");
+      title.textContent = key === null ? "All" : !path ? "Root" : /^(all|root)$/i.test(path) ? path + "/" : path;
+      tab.title = parts?.join(" / ") || title.textContent;
+      total.textContent = count;
+      total.setAttribute("aria-hidden", "true");
+      tab.append(title, total);
+      tab.onclick = () => {
+        folder = key;
+        selectFolder(tab);
+        render();
+        tab.focus({ preventScroll: true });
+      };
+      tabs.append(tab);
+    }
+    selectFolder(tabs.children[folders.findIndex(item => item.key === folder)], true);
+  }
+  function selectFolder(selected, resize = false) {
+    for (const tab of tabs.children) {
+      tab.setAttribute("aria-selected", String(tab === selected));
+      tab.tabIndex = tab === selected ? 0 : -1;
+    }
+    options.setAttribute("aria-labelledby", selected.id);
+    syncFolderBar(resize);
   }
   function cardFor(name) {
     if (cards.has(name)) return cards.get(name);
@@ -250,6 +325,7 @@ export async function pickLora(choices, current, onPick) {
       entries[normalized(name)] = next;
       cards.delete(name);
       sortChoices();
+      if (!next) renderFolders();
       render(name, selector);
     }
     star.disabled = manage.disabled = !editable;
@@ -278,7 +354,8 @@ export async function pickLora(choices, current, onPick) {
   }
   function render(focusName, control) {
     const terms = normalized(search.value.trim()).replace(/_+/g, "_").split(/\s+/);
-    const matches = sorted.filter(({ searchPath }) => terms.every((term) => searchPath.includes(term)));
+    const matches = sorted.filter(item => (folder === null || item.folder === folder)
+      && terms.every(term => item.searchPath.includes(term)));
     const results = document.createDocumentFragment();
     for (const { name } of matches) results.append(cardFor(name));
     const focus = focusName && cards.get(focusName)?.querySelector(control);
@@ -290,14 +367,16 @@ export async function pickLora(choices, current, onPick) {
     }
     options.replaceChildren(results);
     if (!focus) options.scrollTop = 0;
-    (focus ?? search).focus();
+    if (focus || !tabs.contains(document.activeElement)) (focus ?? search).focus();
   }
   function close() {
     if (dialog.open) return;
     search.oninput = dialog.onkeydown = dialog.onclose = null;
+    tabs.replaceChildren();
     options.replaceChildren();
   }
   dialog.onclose = close;
+  bar.hidden = true;
   options.replaceChildren();
   options.style.height = "";
   dialog.showModal();
@@ -307,10 +386,19 @@ export async function pickLora(choices, current, onPick) {
   if (!dialog.open || dialog.onclose !== close) return;
   search.readOnly = false;
   sortChoices();
+  renderFolders();
   render();
   options.style.height = options.offsetHeight + "px";
   search.oninput = () => render();
   dialog.onkeydown = (event) => {
+    if (tabs.contains(event.target)) {
+      const tab = event.target;
+      const next = { ArrowRight: tab.nextElementSibling || tabs.firstElementChild,
+        ArrowLeft: tab.previousElementSibling || tabs.lastElementChild, Home: tabs.firstElementChild, End: tabs.lastElementChild }[event.key];
+      if (next) { event.preventDefault(); next.click(); }
+      if (event.key === "ArrowDown") { event.preventDefault(); options.querySelector(".lora-option")?.focus(); }
+      return;
+    }
     const field = event.target === search;
     if (!field && !event.target.matches(".lora-option")) return;
     const first = options.querySelector(".lora-option");

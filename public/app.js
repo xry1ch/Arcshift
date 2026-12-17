@@ -2226,7 +2226,7 @@ setupLoraPicker(api, (name) => {
   if (panel === "character") characterProfiles.refreshLoras();
   renderLoras();
   syncButtons();
-});
+}, syncSelectionIndicator);
 
 function openLoraPicker(lora = null) {
   if (!bootstrap?.catalog) { error("Connect to ComfyUI to view available LoRAs."); return; }

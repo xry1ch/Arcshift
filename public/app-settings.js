@@ -60,6 +60,20 @@ export function createAppSettings({
     }
   }
 
+  function showScan(scan, version) {
+    if (!dialog.open || version !== session) return;
+    const summary = find("#app-settings-civitai-status");
+    summary.hidden = !scan || !saved.autoFillLoras;
+    if (summary.hidden) return;
+    const progress = scan.running ? `Checking LoRAs… ${scan.checked} of ${scan.total}`
+      : scan.failed ? "Scan interrupted" : `Scan complete · ${scan.checked} checked`;
+    summary.textContent = `${progress} · ${scan.updated} updated${scan.errors ? " · " + scan.errors + " errors" : ""}`;
+    if (scan.running) setTimeout(async () => {
+      if (!dialog.open || version !== session || !saved.autoFillLoras) return;
+      showScan(await api("/api/loras/scan").catch(() => null), version);
+    }, 1500);
+  }
+
   async function loadHardware() {
     const version = session, info = connection;
     for (const field of hardware) field.textContent = "—";
@@ -160,7 +174,8 @@ export function createAppSettings({
       if (changes.loraFolders || changes.storage) void refresh();
       try {
         if (Object.hasOwn(changes, "rememberInputs")) await onRememberInputsChange(result.rememberInputs);
-        report("Changes saved.", "success");
+        if (changes.autoFillLoras === false) find("#app-settings-civitai-status").hidden = true;
+        report(changes.autoFillLoras ? "Changes saved. Restart Arcshift to scan your LoRAs." : "Changes saved.", "success");
       } catch { report("Settings saved. Could not update drafts in this browser.", "error"); }
     } catch (failure) { report(failure.message, "error"); }
     finally { saving = false; syncActions(); }
@@ -189,11 +204,12 @@ export function createAppSettings({
           ...storage, theme: info.theme || appearance?.current || "midnight",
           rememberInputs: info.rememberInputs, saveOutputMetadata: info.saveOutputMetadata,
           startupWorkspace: info.startupWorkspace, generateShortcut: info.generateShortcut, simplifyQueue: info.simplifyQueue,
-          normalizeLoraNames: info.normalizeLoraNames,
+          normalizeLoraNames: info.normalizeLoraNames, autoFillLoras: info.autoFillLoras,
         };
         preferences.show(saved);
         baseline = preferences.collect();
         renderConnection(info);
+        showScan(info.loraScan, version);
         if (panelFor(activeTab).id === "app-settings-comfy") void loadHardware();
         report("");
       } catch (failure) {

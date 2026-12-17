@@ -1345,6 +1345,11 @@
       <input type="search" id="lora-search" aria-label="Search LoRAs" aria-controls="lora-options" placeholder="Search by name or folder…" autocomplete="off" autofocus>
       <output id="lora-results" for="lora-search"></output>
     </div>
+    <div id="lora-folder-bar" hidden>
+      <button type="button" class="icon-button" id="lora-scroll-left" aria-label="Scroll folders left" tabindex="-1">‹</button>
+      <nav id="lora-folders" class="inspector-nav" role="tablist" aria-label="LoRA folders"></nav>
+      <button type="button" class="icon-button" id="lora-scroll-right" aria-label="Scroll folders right" tabindex="-1">›</button>
+    </div>
     <div id="lora-library-error" class="error-message" role="alert" hidden></div>
     <div id="lora-options" class="lora-options"></div>
   </dialog>

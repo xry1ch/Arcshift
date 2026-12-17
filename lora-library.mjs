@@ -8,6 +8,12 @@ import { boolean, InputError, text } from "./workflow.mjs";
 
 const coverId = /^[a-f0-9-]{36}$/;
 
+export function loraPath(name) {
+  const path = storagePath(name, "LoRA");
+  if (!path || path !== name.replaceAll("\\", "/") || !/\.(safetensors|ckpt|pt|pth|bin|sft|pkl)$/i.test(path)) throw new InputError("Select a LoRA file.");
+  return path;
+}
+
 function sourceUrl(value) {
   const url = text(value, "Source URL", 2048).trim();
   if (!url) return "";
@@ -54,9 +60,8 @@ export function createLoraLibrary(directory, modelsDirectory, catalogNames) {
     }
   }
 
-  async function change({ action, name, favorite, url, cover, triggerWords, confirm }) {
-    const path = storagePath(name, "LoRA");
-    if (!path || path !== name.replaceAll("\\", "/") || !/\.(safetensors|ckpt|pt|pth|bin|sft|pkl)$/i.test(path)) throw new InputError("Select a LoRA file.");
+  async function change({ action, name, favorite, url, cover, triggerWords, confirm }, observed) {
+    const path = loraPath(name);
     const key = path.toLowerCase();
     const entries = await read();
     const previous = entries[key] ?? { favorite: false, url: "", cover: null };
@@ -64,6 +69,13 @@ export function createLoraLibrary(directory, modelsDirectory, catalogNames) {
     let bytes;
     if (action === "favorite") entry.favorite = boolean(favorite, "Favorite");
     else if (action === "save") {
+      // Merge inside the write queue so edits made during a lookup win, including removals.
+      if (observed) {
+        if (previous.url || observed.url) url = previous.url;
+        if (previous.triggerWords || observed.triggerWords) triggerWords = undefined;
+        if (previous.cover || observed.cover) cover = undefined;
+        if (url === previous.url && !triggerWords && !cover) return {};
+      }
       entry.url = sourceUrl(url);
       if (triggerWords !== undefined) {
         entry.triggerWords = text(triggerWords, "Trigger words", 4096).trim();
@@ -101,8 +113,8 @@ export function createLoraLibrary(directory, modelsDirectory, catalogNames) {
 
   return {
     read,
-    update(data) {
-      const result = pending.then(() => change(data));
+    update(data, observed) {
+      const result = pending.then(() => change(data, observed));
       pending = result.catch(() => {});
       return result;
     },

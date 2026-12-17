@@ -2177,6 +2177,14 @@ dialog.refmod-modal { padding: 0; overflow: hidden; }
 .lora-search-bar:focus-within { border-color: var(--accent-muted); }
 #lora-search { min-width: 0; flex: 1; background: transparent; padding: 8px 0; border: 0; box-shadow: none; outline: none; }
 .lora-search-bar output { color: var(--muted); font: 12px var(--mono-font); }
+#lora-folder-bar { display: flex; flex: none; margin-top: -8px; border-bottom: 1px solid var(--line); }
+#lora-folder-bar .icon-button { flex: 0 0 32px; }
+#lora-folder-bar .icon-button:disabled { opacity: .3; }
+#lora-folders { flex: 1; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+#lora-folders button { flex: none; gap: 8px; max-width: 100%; padding-inline: 12px; }
+#lora-folders span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#lora-folders small { color: var(--muted); font: 11px var(--mono-font); }
+#lora-folders [aria-selected=true] small { color: inherit; }
 .lora-options {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 164px), 1fr)); gap: 12px;
   max-height: 64dvh; overflow-y: auto; overscroll-behavior: contain; padding: 2px; align-content: start;
