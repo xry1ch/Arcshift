@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { createHash, randomInt } from "node:crypto";
 import { DEFAULTS, InputError, addFinishNode, boolean, number, choice, file, seed } from "./workflow.mjs";
 import { PREPARED_ASSET_PREFIX, inputAssetReference, pngAsset } from "./images.mjs";
-import { saveVideoInputs } from "./video-output.mjs";
+import { saveVideoInputs, enhanceAudio } from "./video-output.mjs";
 import { modelUpscaleSize, WATERMARK_POSITIONS } from "./public/image-input.js";
+import { GRADE_FIELDS, GRADE_PRESETS, compileGrade, gradeName } from "./public/color-suite.js";
 
 const upscale = JSON.parse(readFileSync(new URL("./workflows/SeedVR2_Upscale.json", import.meta.url), "utf8"));
 const downgrade = JSON.parse(readFileSync(new URL("./workflows/LOW QUALITY.json", import.meta.url), "utf8"));
@@ -21,14 +22,20 @@ const REPOST_LOOK = "Social Media Repost";
 const COMFY_REPOST_LOOK = "Twitter repost";
 export const LOW_PRESETS = { [REPOST_LOOK]: [25, 55, 10, 15], "Old phone": [50, 35, 35, 25], "Heavily reposted": [45, 85, 20, 35] };
 export const UPSCALE_SCALES = Array.from({ length: 13 }, (_, index) => 1 + index / 4);
-const VIDEO_EFFECTS = ["deflicker", "interpolation", "motionBlur", "filmGrain"];
-const DEFAULT_EFFECTS = Object.fromEntries(["upscale", "colors", "finish", ...VIDEO_EFFECTS, "downgrade", "watermark"].map(key => [key, false]));
+const VIDEO_EFFECTS = ["deflicker", "interpolation", "motionBlur", "colorSuite", "filmGrain"];
+const OPTIMIZE_CRF = { Quality: 16, Balanced: 20, Compact: 24 };
+const DEFAULT_EFFECTS = Object.fromEntries(["enhanceAudio", "upscale", "colors", "finish", ...VIDEO_EFFECTS, "downgrade", "watermark", "transitions", "optimize"].map(key => [key, false]));
 const EFFECTS = Object.keys(DEFAULT_EFFECTS);
 export const POST_DEFAULTS = { post: {
   effects: DEFAULT_EFFECTS, mediaType: "image", seed: up.seed, randomSeed: true,
+  audioLevel: 30, audioMode: "dialogue", audioDescription: "",
   scale: 2, videoUpscaler: "seedvr2", rtxQuality: "HIGH",
   deflickerStrength: 60, targetFps: 48, shutterAngle: 180, grainAmount: 20,
-  watermarkSize: 15, watermarkPosition: "bottom-right",
+  grade: { ...GRADE_PRESETS.Balanced },
+  startMode: "black", startSeconds: 1, startBlack: 100, startBlur: 60,
+  endMode: "black", endSeconds: 1, endBlack: 100, endBlur: 60,
+  optimizePreset: "Quality",
+  watermarkSize: 15, watermarkPosition: "bottom-right", watermarkOffset: 0,
   imageUpscaler: "seedvr2", upscaleModel: "",
   videoBatch: 5, colorCorrection: up.color_correction,
   temporalOverlap: 0, inputNoise: 0, latentNoise: 0,
@@ -60,7 +67,7 @@ export function postAsset(bytes, kind, mime = "") {
   else if (bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) extension = /webm/.test(mime) ? "webm" : "mkv";
   else if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "AVI ") extension = "avi";
   else throw new InputError("Use an MP4, MOV, WebM, MKV or AVI video.");
-  return { name: `${PREPARED_ASSET_PREFIX}${createHash("sha256").update(bytes).digest("hex")}.${extension}`, mediaType: "video" };
+  return { name: `${PREPARED_ASSET_PREFIX}${createHash("sha256").update(bytes).digest("hex")}.${extension}`, mediaType: "video", bytes: bytes.length };
 }
 
 function postEffects(config) {
@@ -81,7 +88,7 @@ export function buildPostPrompt(settings, catalog, asset, watermark) {
   const media = choice(config.mediaType, ["image", "video"], "Media type");
   const effects = postEffects(config);
   const videoEffects = VIDEO_EFFECTS.some(key => effects[key]);
-  if (videoEffects && media !== "video") throw new InputError("These effects require a video.");
+  if ((videoEffects || effects.enhanceAudio || effects.transitions || effects.optimize) && media !== "video") throw new InputError("These effects require a video.");
   if (effects.interpolation && !catalog.rife) throw new InputError("Install ComfyUI Frame Interpolation with RIFE VFI and rife49.pth, then restart ComfyUI.");
   if (media === "video" && effects.colors) throw new InputError("Image Processing accepts images.");
   if (media === "video" && effects.finish) throw new InputError("Photo Finish accepts images.");
@@ -98,10 +105,17 @@ export function buildPostPrompt(settings, catalog, asset, watermark) {
     return ["alpha", 0];
   }
   if (media === "image" && engine !== "model") output = joinAlpha(output);
-  const usesSharedSeed = engine === "seedvr2" || effects.downgrade || effects.filmGrain;
+  const usesSharedSeed = engine === "seedvr2" || effects.downgrade || effects.filmGrain || effects.enhanceAudio;
   let usedSeed = 0;
   if (usesSharedSeed) {
     usedSeed = config.randomSeed === true ? randomInt(0, 2 ** 32) : seed(config.seed, config.randomSeed, "Post Processing seed");
+  }
+  if (effects.enhanceAudio) {
+    output = enhanceAudio(graph, catalog, { video: output }, {
+      level: number(config.audioLevel, "Background level", 0, 100, true) / 100,
+      followMotion: choice(config.audioMode, ["dialogue", "motion"], "Background sound") === "motion",
+      description: config.audioDescription,
+    }, usedSeed);
   }
   if (effects.upscale) {
     const scale = choice(config.scale, UPSCALE_SCALES, "Upscale factor");
@@ -152,6 +166,13 @@ export function buildPostPrompt(settings, catalog, asset, watermark) {
       grain: effects.filmGrain ? number(config.grainAmount, "Film grain", 1, 100, true) : 0,
       seed: effects.filmGrain ? usedSeed : 0,
     });
+    if (effects.colorSuite) {
+      if (!catalog.colorSuite) throw new InputError("Restart ComfyUI through Arcshift to load Color Suite.");
+      const { grade } = config;
+      for (const { key, label, min, max, step } of GRADE_FIELDS) number(grade?.[key], label, min, max, step === 1);
+      if (!grade.mix || gradeName(grade) === "Original") throw new InputError("Choose a color preset or adjust the image before processing.");
+      graph.video_effects.inputs.color_grade = JSON.stringify(compileGrade(grade));
+    }
     output = ["video_effects", 0];
   }
   if (effects.colors) {
@@ -172,6 +193,13 @@ export function buildPostPrompt(settings, catalog, asset, watermark) {
     add("processed", media === "video" ? "ArcshiftLowQualityVideo" : "ArcshiftLowQualityImage", inputs);
     output = ["processed", 0];
   }
+  function finalVideoEffect(id, inputs) {
+    if (graph[output[0]].class_type === "ArcshiftVideoEffects") Object.assign(graph[output[0]].inputs, inputs);
+    else {
+      add(id, "ArcshiftVideoEffects", { video: output, deflicker: 0, fps: 0, shutter: 0, grain: 0, seed: 0, ...inputs });
+      output = [id, 0];
+    }
+  }
   if (effects.watermark) {
     if (watermark?.mediaType !== "image" || !inputAssetReference(watermark.name)) throw new InputError("Choose a watermark image.");
     add("logo_source", "LoadImage", { image: watermark.name });
@@ -180,22 +208,46 @@ export function buildPostPrompt(settings, catalog, asset, watermark) {
       logo: ["logo", 0],
       position: choice(config.watermarkPosition, WATERMARK_POSITIONS, "Watermark position"),
       size: number(config.watermarkSize, "Watermark width", 1, 100, true),
+      offset: number(config.watermarkOffset ?? 0, "Watermark offset", 0, 100, true),
     };
     if (media === "image") {
       add("watermark", "ArcshiftImageWatermark", { image: output, ...mark });
       output = ["watermark", 0];
     } else {
       if (!catalog.nodes.includes("ArcshiftImageWatermark")) throw new InputError("Restart ComfyUI to load Watermark.");
-      // Reuse the video pass when it is already the last effect.
-      if (output[0] === "video_effects") Object.assign(graph.video_effects.inputs, mark);
-      else {
-        add("watermark", "ArcshiftVideoEffects", { video: output, deflicker: 0, fps: 0, shutter: 0, grain: 0, seed: 0, ...mark });
-        output = ["watermark", 0];
-      }
+      finalVideoEffect("watermark", mark);
     }
   }
-  add("47", media === "video" ? "ArcshiftVideoApproval" : "ArcshiftImageApproval", { [media === "video" ? "video" : "images"]: output });
-  add("69", media === "video" ? "SaveVideo" : "ArcshiftSaveImageMinimal", media === "video" ? saveVideoInputs(["47", 0], POST_OUTPUT) : { images: ["47", 0], filename_prefix: POST_OUTPUT });
+  if (effects.transitions) {
+    if (!catalog.transitions) throw new InputError("Restart ComfyUI through Arcshift to load Start & end.");
+    const inputs = {};
+    for (const edge of ["start", "end"]) {
+      const mode = choice(config[edge + "Mode"], ["off", "black", "blur", "both"], edge + " transition");
+      if (mode === "off") continue;
+      inputs[edge + "_seconds"] = number(config[edge + "Seconds"], edge + " duration", 0.1, 30);
+      if (mode !== "blur") inputs[edge + "_black"] = number(config[edge + "Black"], edge + " black intensity", 1, 100, true);
+      if (mode !== "black") inputs[edge + "_blur"] = number(config[edge + "Blur"], edge + " blur intensity", 1, 100, true);
+    }
+    if (!Object.keys(inputs).length) throw new InputError("Choose a start or end transition.");
+    finalVideoEffect("transitions", inputs);
+  }
+  if (media === "video") {
+    const review = { video: output };
+    if (effects.optimize) {
+      if (!catalog.optimize) throw new InputError("Restart ComfyUI through Arcshift to load Optimize.");
+      const preset = choice(config.optimizePreset, Object.keys(OPTIMIZE_CRF), "Optimization preset");
+      review.optimize_crf = OPTIMIZE_CRF[preset];
+      review.source_bytes = asset.bytes;
+      // Only the last streaming pass can encode the final picture.
+      const last = graph[output[0]];
+      if (last.class_type === "ArcshiftVideoEffects") last.inputs.optimize_crf = review.optimize_crf;
+    }
+    add("47", "ArcshiftVideoApproval", review);
+    add("69", "SaveVideo", saveVideoInputs(["47", 0], POST_OUTPUT, { reuseStreams: effects.optimize }));
+  } else {
+    add("47", "ArcshiftImageApproval", { images: output });
+    add("69", "ArcshiftSaveImageMinimal", { images: ["47", 0], filename_prefix: POST_OUTPUT });
+  }
   const missing = [...new Set(Object.values(graph).map((node) => node.class_type))].filter((type) => !catalog.nodes.includes(type));
   if (missing.length) throw new InputError(`Missing ComfyUI nodes: ${missing.join(", ")}. Restart ComfyUI to load the Post Processing nodes.`);
   return { prompt: graph, seed: usedSeed };

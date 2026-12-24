@@ -5,10 +5,11 @@ import { fileURLToPath } from "node:url";
 import { CHARACTER_SECTIONS } from "./i2i.mjs";
 import { EDIT_PRESETS } from "./klein.mjs";
 import { FINISH_FIELDS, FINISH_PRESETS, InputError } from "./workflow.mjs";
+import { MAX_VIDEO_SECONDS, videoPresetSettings } from "./public/video-size.js";
 
-const SCOPES = ["generation", "edit", "qwen", "i2i", "pruna", "video", "character", "character-remix", "character-swap", "enhance", "image-enhance", "finish"];
+const SCOPES = ["generation", "edit", "qwen", "i2i", "pruna", "video", "video-settings", "character", "character-remix", "character-swap", "enhance", "image-enhance", "finish"];
 const CHARACTER_KEYS = [
-  "character_trigger", "character_info", "nsfw_level", "identity_mode", "output_style", "prompt_detail", "additional_instructions",
+  "character_trigger", "character_info", "identity_mode", "output_style", "prompt_detail", "additional_instructions",
   ...CHARACTER_SECTIONS.flatMap(({ ignore, override }) => [ignore, override]),
 ];
 const BUILT_IN_ENHANCE_NAMES = {
@@ -23,6 +24,20 @@ const validStrength = (value) => Number.isFinite(value) && Math.abs(value) <= 10
 function normalizePreset(scope, preset) {
   const name = presetName(preset?.name);
   if (!name) return null;
+
+  if (scope === "video-settings") {
+    const value = preset.settings;
+    if (!value || !["mp", "dimensions"].includes(value.scaleMode)
+      || ![value.width, value.height].every(n => Number.isInteger(n) && n >= 32 && n <= 4096 && n % 32 === 0)
+      || value.width * value.height > 16_000_000
+      || !Number.isFinite(value.megapixels) || value.megapixels < 0.1 || value.megapixels > 16
+      || !Number.isInteger(value.steps) || value.steps < 1 || value.steps > 10000
+      || !Number.isInteger(value.duration) || value.duration < 1 || value.duration > MAX_VIDEO_SECONDS
+      || !Number.isFinite(value.sparseRatio) || value.sparseRatio < 0 || value.sparseRatio > 0.95
+      || ![value.sampler, value.scheduler].every(id => typeof id === "string" && id.trim() && id.length <= 256)
+      || ![value.lowVram, value.h3Cache, value.unloadTextEncoder, value.unloadH3].every(flag => typeof flag === "boolean")) return null;
+    return { name, settings: videoPresetSettings(value) };
+  }
 
   if (scope === "finish") {
     const { finish } = preset;
@@ -41,7 +56,6 @@ function normalizePreset(scope, preset) {
   if (scope === "character") {
     const { character } = preset;
     if (!character || !CHARACTER_KEYS.every((key) => key.startsWith("ignore_") ? typeof character[key] === "boolean"
-      : key === "nsfw_level" ? Number.isInteger(character[key]) && character[key] >= 0 && character[key] <= 100
       : typeof character[key] === "string" && character[key].length <= 100_000)
       || !["prepend_exact", "model_integrates"].includes(character.identity_mode)
       || !["natural_language", "hybrid", "booru_tags"].includes(character.output_style)

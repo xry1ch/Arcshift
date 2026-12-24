@@ -81,7 +81,7 @@ class ArcshiftVideoEnhance:
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {
-            "model": ("STRING", {"default": "qwen3-vl-8b-abliterated-caption-it"}),
+            "model": ("STRING", {"default": ""}),
             "prompt": ("STRING", {"multiline": True}),
             "system_prompt": ("STRING", {"multiline": True}),
         }, "optional": {

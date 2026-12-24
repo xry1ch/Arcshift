@@ -1,6 +1,6 @@
 import { insertDirection, uploadVideoAsset } from "./video-media.js";
-import { loraTitle, pickLora } from "./lora-picker.js";
-import { maxExtension, extensionFrames, videoDimensions, VIDEO_CONTEXTS } from "./video-size.js";
+import { loraTitle, loraWords, pickLora } from "./lora-picker.js";
+import { videoDimensions, VIDEO_CONTEXTS } from "./video-size.js";
 
 const $ = (selector) => document.querySelector(selector);
 const seconds = (frames) => (frames / 24).toFixed(2) + " s";
@@ -84,6 +84,8 @@ export function addAdapter(stack, catalog, initial) {
     name.querySelector("span").textContent = catalog?.loras.includes(value) ? title : "Missing · " + title;
     name.title = value;
     name.setAttribute("aria-label", "Replace LoRA · " + title);
+    row.querySelector(".lora-words")?.remove();
+    name.after(loraWords(value));
     remove.setAttribute("aria-label", "Remove LoRA · " + title);
   }
   setName(initial.name);
@@ -392,54 +394,38 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
   };
 
   const context = $("#continuation-context"), method = $("#continuation-transition");
-  const duration = $("#continue-video-duration"), seed = $("#continuation-seed");
-  function updateTiming() {
-    const frames = Number(context.value);
-    duration.max = maxExtension(frames);
-    showSlider(duration, " s");
-    const added = extensionFrames(duration.valueAsNumber, frames) - frames;
-    $("#continuation-timing").textContent = duration.validity.valid
-      ? `Adds ${seconds(added)} at 24 fps. Samples ${frames + added} frames and removes the ${frames} context frames.` : `Choose 1 to ${duration.max} seconds.`;
+  const original = $("#continuation-ref-model"), hint = $("#continuation-ref-hint");
+  original.onchange = () => {
+    hint.textContent = original.disabled ? "Install a REF2VA model and update ComfyUI to use the original image."
+      : !original.value ? "Choose a REF2VA model to help keep the character and setting consistent."
+      : (/ref2va/i.test(original.value) ? "" : "Check that this model supports REF2VA. ")
+        + "Use <Picture 1> in your prompt to refer to the original image.";
+  };
+  method.onchange = () => {
     $("#continuation-method").textContent = {
-      native: "Uses the previous picture and sound as guides. Keeps the original model and references.",
+      native: "Uses the previous picture and sound as guides.",
       lock: "Experimental. Holds the full video context fixed and guides sound from the previous clip.",
       blend: "Experimental. Render MP4 replaces the last part of the previous shot with the new transition. Clip previews keep the original cut.",
     }[method.value];
   }
-  context.onchange = method.onchange = duration.oninput = updateTiming;
-  const stack = $("#continuation-loras");
-  const add = $("#continuation-add"), reset = $("#continuation-reset");
-  let edited = false;
-  function countAdapters() {
-    $("#continuation-count").textContent = stack.childElementCount + (edited ? " · Custom" : " · From clip");
-    const catalog = getCatalog();
-    add.disabled = !(catalog?.loraChoices ?? catalog?.loras)?.length || stack.childElementCount >= 64;
-    reset.disabled = !edited;
-  }
-  function markEdited() { edited = true; countAdapters(); }
-  stack.oninput = markEdited;
-  add.onclick = () => chooseAdapter(stack, getCatalog());
-  function configure(id, nodes) {
-    reset.onclick = () => {
-      stack.replaceChildren();
-      for (const lora of clips.get(id)?.loras ?? []) {
-        addAdapter(stack, getCatalog(), lora);
-      }
-      edited = false;
-      countAdapters();
-    };
-    reset.onclick();
-    const available = clips.get(id)?.available ?? 39;
+  function configure(clip) {
+    const { nodes, refModels = [] } = getCatalog() ?? {};
+    $("#continuation-original").hidden = hint.hidden = !clip?.hasOriginalImage;
+    original.replaceChildren(new Option("Off", ""), ...refModels.map(name => new Option(name, name)));
+    original.disabled = !refModels.length || !nodes?.includes("MiniMaxH3ReferenceToVideo");
+    if (!original.disabled && refModels.includes(clip?.originalRefModel)) original.value = clip.originalRefModel;
+    original.onchange();
+    const available = clip?.available ?? 39;
     context.replaceChildren(...VIDEO_CONTEXTS.filter((n) => n <= available).map((n) => new Option(`${n} frames · ${seconds(n)}`, n)));
     context.value = "39";
     method.value = "native";
     for (const option of method.options) option.disabled = option.value !== "native" && !nodes?.includes("ArcshiftH3MaskedContext");
     method.title = method.options[1].disabled ? "Restart ComfyUI through Arcshift to load the experimental transitions." : "";
-    seed.value = "";
-    updateTiming();
+    method.onchange();
   }
   return {
     activate, highlight, configure, takes,
+    clip: id => clips.get(id),
     path: () => path,
     restoreClips(completed) {
       const added = completed.filter((clip) => !clips.has(clip.id));
@@ -449,6 +435,7 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
       store("sequence", leaf, "video");
       render();
     },
-    continuation: () => ({ ...(edited && { loras: readAdapters(stack) }), contextFrames: Number(context.value), transition: method.value, seed: seed.value ? seed.valueAsNumber : null }),
+    continuation: () => ({ contextFrames: Number(context.value), transition: method.value,
+      ...(original.value && { originalRefModel: original.value }) }),
   };
 }

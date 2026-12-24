@@ -28,10 +28,11 @@ import { createImageLibrary } from "./image-library.mjs";
 import { createLoraLibrary } from "./lora-library.mjs";
 import { civitaiDetails } from "./civitai.mjs";
 import { scanLoras } from "./lora-scan.mjs";
+import { AUDIO_CLASSES } from "./video-output.mjs";
 import { buildPostPrompt, POST_DEFAULTS, POST_CLASSES, POST_INPUT, AUDIO_INPUT, POST_OUTPUT, MAX_POST_BYTES, COLOR_FIELDS, LOW_FIELDS, LOW_PRESETS, postAsset } from "./post.mjs";
 import { APP_ID, APP_NAME, APP_REPOSITORY, APP_VERSION, SERVER_VERSION } from "./server-version.mjs";
 import { createGitHubReleaseCheck } from "./github-releases.mjs";
-import { VIDEO_DEFAULTS, VIDEO_CLASSES, VIDEO_OPTIONAL_CLASSES, DEROPE_CLASSES, VIDEO_ENHANCE_NODE, buildVideoPrompt, buildVideoImport, buildVideoFinish, buildSequencePrompt, buildSoundtrack, continuationSource, videoReferences, trackVideoTime } from "./video.mjs";
+import { VIDEO_DEFAULTS, VIDEO_CLASSES, VIDEO_OPTIONAL_CLASSES, DEROPE_CLASSES, VIDEO_ENHANCE_NODE, buildVideoPrompt, buildVideoImport, buildVideoFinish, buildSequencePrompt, buildSoundtrack, continuationSource, originalReference, videoReferences, trackVideoTime } from "./video.mjs";
 import { PRUNA_DEFAULTS, PRUNA_CLASSES, buildPrunaPrompt, prunaImages, refmodDraft, buildRefmodPrompt, savedRefmod } from "./pruna.mjs";
 import { REFMOD_NODES, STUDIO_REFMODS_DIRECTORY, checkUserRefmodDirectory, deleteLibraryRefmod, refmodIsEnabled, sameRefmodPath } from "./refmod-library.mjs";
 import { createPresetStore } from "./preset-store.mjs";
@@ -92,6 +93,8 @@ const ASSETS = new Map([
   ["/character-profiles.js", ["character-profiles.js", "text/javascript; charset=utf-8"]],
   ["/character-swap.js", ["character-swap.js", "text/javascript; charset=utf-8"]],
   ["/post-media.js", ["post-media.js", "text/javascript; charset=utf-8"]],
+  ["/color-suite.js", ["color-suite.js", "text/javascript; charset=utf-8"]],
+  ["/color-editor.js", ["color-editor.js", "text/javascript; charset=utf-8"]],
   ["/video-media.js", ["video-media.js", "text/javascript; charset=utf-8"]],
   ["/soundtrack.js", ["soundtrack.js", "text/javascript; charset=utf-8"]],
   ["/video-templates.js", ["video-templates.js", "text/javascript; charset=utf-8"]],
@@ -584,7 +587,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }));
     const info = Object.assign({}, ...responses);
     const optionalClasses = panel === "video" ? VIDEO_OPTIONAL_CLASSES
-      : panel === "post" ? ["RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale", "ArcshiftVideoEffects", "ArcshiftImageWatermark", "RIFE VFI"]
+      : panel === "post" ? [...AUDIO_CLASSES, "RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale", "ArcshiftVideoEffects", "ArcshiftImageWatermark", "RIFE VFI"]
       : panel === "character-swap" ? CHARACTER_SWAP_UPSAMPLER_CLASSES
       : ["generation", "edit", "qwen"].includes(panel) ? ["ArcshiftPromptTrigger"] : [];
     if (optionalClasses.length) {
@@ -601,6 +604,10 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       }
       return {
         nodes: [...Object.keys(info), "LoadImage", "LoadVideo"], rtxDefaults,
+        transitions: !!info.ArcshiftVideoEffects?.input?.optional?.start_seconds,
+        colorSuite: !!info.ArcshiftVideoEffects?.input?.optional?.color_grade,
+        optimize: !!info.ArcshiftVideoApproval?.input?.optional?.optimize_crf,
+        mmaudio: options("MMAudioModelLoader", "mmaudio_model"),
         rife: options("RIFE VFI", "ckpt_name").includes("rife49.pth"),
         upscaleModels: options("UpscaleModelLoader", "model_name"),
         ditModels: options("SeedVR2LoadDiTModel", "model"), upscaleVaes: options("SeedVR2LoadVAEModel", "model"), devices: options("SeedVR2LoadDiTModel", "device"),
@@ -934,7 +941,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         isImageApproval(graph) && typeof prompt === "string" ? prompt : undefined;
       const images = pending.images.map(mediaResult);
       const { enhanced_prompt: enhancedPrompt, ...approval } = pending;
-      return { status: "approval", ...timing, ...swap, ...imageComparison(graph, images, panel), enhancedPrompt, approval: { ...approval, images, animationPrompt } };
+      const originalVideo = (imageCaptures.get(id) ?? workflow?.[3]?.framefield_saved_image)?.originalVideo;
+      return { status: "approval", originalVideo, ...timing, ...swap, ...imageComparison(graph, images, panel), enhancedPrompt, approval: { ...approval, images, animationPrompt } };
     }
     if (record) {
       const refmod = savedRefmod(record.outputs?.refmod_save?.text?.[0]);
@@ -1039,25 +1047,39 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
 
   async function videoSource(id) {
     if (typeof id !== "string" || !idPattern.test(id)) throw new InputError("Select an approved video to continue.");
-    const source = await workspaceStore.videoSource(id) ?? continuationSource((await comfy(`/history/${id}`))[id]);
+    const stored = await workspaceStore.videoSource(id);
+    if (stored) return stored;
+    const record = (await comfy(`/history/${id}`))[id];
+    const source = continuationSource(record);
     if (!source) throw new InputError("This video's continuation state is unavailable. Generate and approve a new video with at least 39 frames.", 404);
-    return source;
+    return { ...source, image: record.outputs["69"].images[0] };
   }
 
-  async function continueVideo({ id, prompt, duration, queueLabel, contextFrames = 39, transition, seed, loras, enhance,
+  async function continueVideo({ id, prompt, duration, queueLabel, contextFrames = 39, transition, seed, loras, enhance, originalRefModel,
     unloadTextEncoder = VIDEO_DEFAULTS.unloadTextEncoder, unloadH3 = VIDEO_DEFAULTS.unloadH3 }, clientResponse) {
     const source = await videoSource(id);
     if (contextFrames > source.frames) throw new InputError("Select a shorter context for this clip.");
-    const settings = { ...VIDEO_DEFAULTS, ...source.profile, mode: source.profile.references ? "ref2va" : "t2va",
+    const settings = { ...VIDEO_DEFAULTS, ...source.profile, ...originalReference(source, originalRefModel),
+      mode: source.profile.references || originalRefModel ? "ref2va" : "t2va",
       loras: loras === undefined ? source.loras ?? source.profile.loras : loras,
       prompt, duration, randomSeed: seed == null, seed, unloadTextEncoder, unloadH3 };
     settings[videoEnhanceSetting(settings)] = enhance?.enabled === true;
     if (enhance?.enabled === true) Object.assign(settings, videoEnhanceFields(enhance));
     const generate = async () => {
       const models = await catalog("video");
+      const originalImage = originalRefModel && source.originalImage;
+      if (originalImage) {
+        choice(originalRefModel, models.refModels, "H3 reference model");
+        if (!models.nodes.includes("MiniMaxH3ReferenceToVideo")) throw new InputError("Update ComfyUI to use REF2VA.");
+        try { await postInput(originalImage.name, "image", originalImage.type); }
+        catch (error) {
+          if (!(error instanceof InputError)) throw error;
+          throw new InputError("The original image is unavailable or changed. Turn off the original image reference to continue.");
+        }
+      }
       await prepareVideoEnhance(settings, models);
       return submit(buildVideoPrompt(settings, models, null, null, source.checkpoint, {
-        contextFrames, transition, chainLoras: source.profile.loras,
+        contextFrames, transition, originalImage, chainLoras: source.profile.loras, previousVideo: source.image,
       }), { clientResponse, panel: "video", settings, queueLabel, fallbackLabel: "Continue video" });
     };
     return typeof settings.refmod === "string" && settings.refmod ? withRefmod(settings.refmod, generate) : generate();

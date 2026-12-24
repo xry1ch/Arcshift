@@ -219,6 +219,19 @@ try {
   assert.equal(graph.h3_ref_video_0.inputs.quality, "balanced");
   assert.deepEqual(graph.h3_conditioning.inputs["ref_video_audios.ref_video_audio_0"], ["h3_ref_video_0", 1]);
   await save(first);
+  await page.click("#open-soundtrack");
+  await page.locator("#mix-level").press("Home");
+  const audioId = await submit("#soundtrack-form [type=submit]", "/api/video/enhance-audio");
+  mock.jobs.get(audioId).status = "approval";
+  await page.check('#compare-audio [value=original]');
+  await shot("director-audio-review");
+  assert.match(await page.getAttribute("#preview-video", "src"), /type=output/);
+  await page.check('#compare-audio [value=enhanced]');
+  assert.match(await page.getAttribute("#preview-video", "src"), /type=temp/);
+  await page.click("#deny");
+  await page.locator("#deny").waitFor({ state: "hidden" });
+  assert.equal(mock.jobs.get(audioId).status, "discarded");
+  assert.equal(mock.jobs.get(first).status, "saved");
   await page.reload(); await page.locator("#startup-cover").waitFor({ state: "hidden" });
   await page.click("#inspector-tab-input");
   await page.locator(`[data-clip="${first}"]`).click();
@@ -243,51 +256,61 @@ try {
   mock.jobs.delete(first);
   for (const [seed, transition] of [[11, "lock"], [12, "blend"]]) {
     await page.locator(`[data-clip="${first}"]`).click();
-    await page.click("#continue-video");
-    await page.fill("#continue-video-prompt", "The boat glides under the bridge.");
-    await openTemplates("#continuation-templates");
+    await page.check("#continue-video");
+    assert.ok(await page.isHidden("#continuation-original"));
+    await page.fill("#prompt", "The boat glides under the bridge.");
+    await openTemplates("#prompt-templates");
     await option("Natural continuation").focus();
     await page.keyboard.press("ArrowDown");
     assert.match(await page.textContent("#template-text"), /off camera/);
     if (seed === 11) await shot("continuation-templates");
     await page.keyboard.press("Enter");
-    assert.match(await page.inputValue("#continue-video-prompt"), /off camera/);
-    assert.equal(await page.inputValue("#prompt"), prompt);
-    await page.click("#continuation-applied button");
-    assert.equal(await page.inputValue("#continue-video-prompt"), "The boat glides under the bridge.");
+    assert.match(await page.inputValue("#prompt"), /off camera/);
+    await page.click("#prompt-applied button");
+    assert.equal(await page.inputValue("#prompt"), "The boat glides under the bridge.");
     if (seed === 11) {
-      await openTemplates("#continuation-templates");
+      await openTemplates("#prompt-templates");
       await option("Natural continuation").click();
     }
     await page.selectOption("#continuation-transition", transition);
-    await page.fill("#continuation-seed", String(seed));
+    assert.equal(await page.inputValue("#video-duration"), "5");
+    assert.equal(await page.getAttribute("#video-duration", "max"), "14");
+    if (seed === 11) await shot("director-transition");
+    await page.uncheck('[data-setting="randomSeed"]');
+    await page.fill("#seed", String(seed));
     if (seed === 12) {
-      await page.check("#continuation-enhance");
-      await page.click("#continuation-add");
+      await page.click("#inspector-tab-enhance");
+      await page.check("#video-enhance-enabled");
+      await page.locator("#video-enhance-first-frame").waitFor({ state: "visible" });
+      assert.match(await page.textContent("#video-enhance-frame-hint"), /last frame/);
+      await page.click("#inspector-tab-loras");
+      await page.click("#add-lora");
       await page.fill("#lora-search", "other H3/");
       await page.click("#lora-options button");
-      await page.fill("#continuation-loras input[type=number]", "0.65");
+      await page.dblclick("#lora-list .lora-value");
+      await page.fill("#lora-list input[type=number]", "0.65");
+      await page.press("#lora-list input[type=number]", "Enter");
       for (const name of MOTION_LORAS) {
-        await page.click("#continuation-add");
+        await page.click("#add-lora");
         await page.fill("#lora-search", name);
         await page.press("#lora-search", "Enter");
       }
-      await page.click("#continuation-loras .adapter-name");
+      await page.click("#lora-list .lora-name");
       await page.fill("#lora-search", "no matches");
       await page.getByText("No matching LoRAs.").waitFor();
       await page.fill("#lora-search", "h3/other");
       await page.press("#lora-search", "ArrowDown");
       await page.keyboard.press("Enter");
-      assert.equal(await page.inputValue("#continuation-loras input[type=number]"), "0.65");
+      assert.equal(await page.locator("#lora-list .lora-value").first().textContent(), "0.65");
       await shot("director-continue");
       for (const width of [1024, 780, 390, 300]) {
         await page.setViewportSize({ width, height: 800 });
         if (width === 390) await shot("director-continue-mobile");
-        assert.ok(await page.locator(".continuation-body").evaluate((el) => el.scrollWidth <= el.clientWidth));
+        assert.ok(await page.locator("#inspector-panel-loras").evaluate((el) => el.scrollWidth <= el.clientWidth));
       }
       await page.setViewportSize({ width: 1540, height: 940 });
     }
-    const id = await submit("#continue-video-submit", "/api/video/continue");
+    const id = await submit("#generate", "/api/video/continue");
     const extended = mock.jobs.get(id).graph;
     if (seed === 11) assert.match(extended.h3_conditioning.inputs.prompt, /^Continue from the last frame/);
     assert.deepEqual(extended.h3_ref_image_0, graph.h3_ref_image_0);
@@ -301,22 +324,24 @@ try {
     assert.equal(extended.h3_continue.inputs.model_id, graph.h3_continue.inputs.model_id);
     if (seed === 12) {
       assert.deepEqual(extended.h3_conditioning.inputs.prompt, ["h3_enhance", 0]);
+      assert.deepEqual(extended.h3_enhance.inputs.image, ["h3_enhance_frame", 0]);
       const [lora] = JSON.parse(extended.h3_loras.inputs.stack_data);
       assert.equal(lora.lora, "H3/other.safetensors");
       assert.equal(lora.str, 0.65);
     }
+    await page.uncheck("#continue-video");
+    assert.equal(await page.inputValue("#prompt"), prompt);
     await save(id);
     assert.equal(await page.locator("[data-clip]").count(), 2);
   }
   assert.equal(await page.locator("#sequence-select option").count(), 2);
-  assert.equal(await page.textContent("#sequence-duration"), "9.42 s");
-  await page.click("#continue-video");
-  assert.equal(await page.getAttribute("#continuation-loras .adapter-row", "data-name"), "H3/other.safetensors");
-  await page.click("#continuation-loras .adapter-remove");
-  assert.equal(await page.locator("#continuation-loras .adapter-row").count(), 5);
-  await page.click("#continuation-reset");
-  assert.equal(await page.inputValue("#continuation-loras input[type=number]"), "0.65");
-  await page.click("#continue-video-close");
+  assert.equal(await page.textContent("#sequence-duration"), "10.13 s");
+  await page.check("#continue-video");
+  await page.click("#inspector-tab-loras");
+  assert.equal(await page.locator("#lora-list .lora-value").first().textContent(), "0.65");
+  await page.locator("#lora-list .remove-lora").first().click();
+  assert.equal(await page.locator("#lora-list .lora-row").count(), 5);
+  await page.uncheck("#continue-video");
   await page.click("#sequence-clear");
   assert.equal(await page.locator("[data-clip]").count(), 0);
   await page.click("#sequence-restore");
@@ -388,6 +413,21 @@ try {
   for (const selector of ["#video-image-file", "#last-frame-file"]) {
     await page.setInputFiles(selector, { name: "still.png", mimeType: "image/png", buffer: makePng(256, 256) });
   }
+  const imageId = await submit("#generate", "/api/generate");
+  mock.jobs.get(imageId).status = "saved";
+  await page.locator(`[data-clip="${imageId}"]`).click();
+  await page.check("#continue-video");
+  await page.locator("#continuation-ref-model").waitFor();
+  assert.equal(await page.inputValue("#continuation-ref-model"), "");
+  await page.selectOption("#continuation-ref-model", model);
+  await page.fill("#prompt", "Follow the boat from <Picture 1> downstream.");
+  const guidedId = await submit("#generate", "/api/video/continue");
+  const guided = mock.jobs.get(guidedId).graph;
+  assert.deepEqual(guided.h3_ref_image_0, mock.jobs.get(imageId).graph.source);
+  assert.equal(guided.h3_model.inputs.unet_name, model);
+  assert.equal(guided.h3_first_guide, undefined);
+  mock.jobs.get(guidedId).status = "discarded";
+  await page.uncheck("#continue-video");
   await page.check('#video-takes [value="3"]');
   const before = mock.jobs.size;
   await submit("#generate", "/api/generate");

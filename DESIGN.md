@@ -80,9 +80,9 @@ Use the Standard and Director segments only in Video Generation, next to MiniMax
 
 Place the Identity only switch under each reference photo. Give each video reference its own Fast, Balanced, Quality and Native segments and a Use soundtrack switch. Explain the reference size beside these controls and keep the output resolution independent.
 
-Put Templates beside Prompt in both video views and beside What happens next? in Continue video. Scope the list and favorites to the active mode. Preview the text and missing references on hover or keyboard focus. Apply only on selection and keep Undo close to the edited field.
+Put Templates beside Prompt in both video views. Use the same editor for continuations with the placeholder What happens next? Scope the list and favorites to the active mode. Preview the text and missing references on hover or keyboard focus. Apply only on selection and keep Undo close to the edited field.
 
-In Director, place timing and take controls below the prompt. Span the horizontal timeline across Prompt, Preview and Settings, with approved clip thumbnails, durations, the selected cut, playback, import and render. Make Continue video a primary action below the approved preview. Keep continuation controls exclusive to Director. Keep Standard as the initial view.
+In Director, place timing and take controls below the prompt. Span the horizontal timeline across Prompt, Preview and Settings, with approved clip thumbnails, durations, the selected cut, playback, import and render. Put the Continue video switch below the prompt. When enabled, identify the approved source, change the primary action to Continue and show the transition method and previous frames in Settings. Reuse Timing, Seed, LoRAs and Enhance. Keep continuation controls exclusive to Director. Keep Standard as the initial view.
 
 Group reference photos in a responsive grid with the prompt tag and a visible remove button above each thumbnail. Keep video and audio controls full width. Use three segments for Takes. Show each clip’s start time and duration and keep Clear timeline reversible. Keep LoRA sections visible in Sequence Builder, Continue video and Finish clip. Show strength sliders and make it clear which settings come from the global stack or the previous clip.
 
@@ -124,15 +124,17 @@ Show Compare beside Sound for Image Edit and for image results in Post Processin
 
 Give the exact LoRA editor short keyboard guidance and a readable invalid range. Confirm the applied value in its own row.
 
+Show a small tag icon beside applied LoRAs with saved trigger words. On hover or keyboard focus, show the phrases in their saved order. Let users copy a single phrase or the full list and confirm the copy inside the card.
+
 Use the shared LoRA dialog in every workflow, including the character editor and Director. Keep search above a responsive grid of covers, names and folders. Apply the workflow’s folder scope before sorting favorites first. Select a LoRA from its card and keep Favorite, Manage and Open source separate. Let users paste a cover and edit the source URL in Manage. Show the file path before permanent deletion and focus Cancel.
 
-In Sequence Builder and Continue video, place an Enhance switch beside the prompt settings. Start from the active video mode’s Enhance preference and reuse its model and preset. Apply changes to pending clips or the current continuation without changing the workspace preference.
+In Sequence Builder, place an Enhance switch beside the prompt settings. In Continue video, use the regular Enhance tab. Start from the active video mode’s Enhance preference and reuse its model and preset. Apply changes to pending clips or the current continuation without changing the workspace preference.
 
 Separate distinct settings with a visible divider, a short heading, and consistent padding. Give settings groups a disclosure beside their heading. Keep expanded settings open initially and expand optional groups on activation. Allow active groups to fold while their settings remain in effect. Give Enhance its own inspector tab where the workflow supports prompt enhancement. Put model selection, temperature, and preset actions in its main view. Group connection, generation limits, seed and unloading options together. Use the same Photo Finish presets and grouped tone, texture, and seed controls in image workflows and Post Processing.
 
 Give RefMod an independent switch and keep the chosen reference available while it is off. Group library actions below the reference controls. Use a photo grid and a fixed action footer in the creation dialog. Name the selected item in the permanent deletion dialog and give Cancel initial focus.
 
-In Post Processing, put icon-labelled Image and Video segments above the source controls. Keep the upload hint inside the empty drop area. Once a file is attached, show its name and dimensions or file size below the preview. Give Replace original a separate row above the process button. Show effects compatible with the selected medium in execution order. When the medium changes, expand or collapse the image-only rows with a short fade. Each row has an independent switch and a disclosure for its controls. Place the labelled Reset settings action in the Effects header.
+In Post Processing, put icon-labelled Image and Video segments above the source controls. Keep the upload hint inside the empty drop area. Once a file is attached, show its name and dimensions or file size below the preview. Give Replace original a separate row above the process button. Show effects compatible with the selected medium in execution order. Offer Enhance audio first for video. Review the enhanced result before saving in both Post Processing and Video Generation. When the medium changes, expand or collapse the image-only rows with a short fade. Each row has an independent switch and a disclosure for its controls. Place the labelled Reset settings action in the Effects header.
 
 Show the mask selection action and its status together. Keep Margin and Feather visible in the expanded Mask settings. Center the mask editor around the image, group paint and view controls, and keep Cancel and Use mask together just below the image.
 

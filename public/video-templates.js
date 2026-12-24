@@ -31,7 +31,6 @@ export function setupVideoTemplates({ api, read, store, videoMedia, mode }) {
     }
     undo.onclick = () => { if (previous && !field.disabled) replace(previous.before); };
     field.addEventListener("input", clear);
-    field.closest("dialog")?.addEventListener("close", clear);
     field.addEventListener("keydown", (event) => {
       if (previous && (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
         event.preventDefault(); undo.click();
@@ -39,8 +38,6 @@ export function setupVideoTemplates({ api, read, store, videoMedia, mode }) {
     });
     trigger.onclick = () => {
       if (menu.matches(":popover-open")) return;
-      // The popover has to be inside the open modal to keep its controls interactive.
-      (trigger.closest("dialog") || document.body).append(menu);
       editor = { field, trigger, apply };
       context = getMode();
     };
@@ -51,7 +48,6 @@ export function setupVideoTemplates({ api, read, store, videoMedia, mode }) {
     };
   }
   const main = connect("prompt", $("#prompt"), mode);
-  const continuation = connect("continuation", $("#continue-video-prompt"), () => "continuation");
 
   function requirements(text) {
     if (context === "i2va") return { tags: ["First frame"], missing: videoMedia.hasSource() ? [] : ["First frame"] };
@@ -162,7 +158,7 @@ export function setupVideoTemplates({ api, read, store, videoMedia, mode }) {
     if (!menu.matches(":popover-open")) return;
     const rect = editor.trigger.getBoundingClientRect();
     const top = rect.bottom + 6;
-    const left = context === "continuation" ? rect.right - menu.offsetWidth : rect.left;
+    const left = rect.left;
     menu.style.setProperty("--anchor-x", left + "px");
     menu.style.top = Math.max(8, Math.min(top, innerHeight - menu.offsetHeight - 8)) + "px";
   }
@@ -195,5 +191,5 @@ export function setupVideoTemplates({ api, read, store, videoMedia, mode }) {
     const current = rows.indexOf(event.target.closest(".template-row").querySelector(".template-use"));
     rows[(current + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
   };
-  return { sync() { main(); continuation(); } };
+  return { sync: main };
 }

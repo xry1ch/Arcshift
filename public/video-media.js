@@ -1,5 +1,5 @@
 import { openImage, isImageFile } from "./image-input.js";
-import { videoDimensions, videoFrames, REFERENCE_LIMITS, REFERENCE_QUALITIES, referenceTags } from "./video-size.js";
+import { videoDimensions, videoFrames, maxExtension, extensionFrames, MAX_VIDEO_SECONDS, REFERENCE_LIMITS, REFERENCE_QUALITIES, referenceTags } from "./video-size.js";
 import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -51,14 +51,14 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   const imageCount = (items) => identityPictures.length + items.filter(item => item.kind === "image").length;
   const config = () => getSettings();
   const profileControls = $("#video-profiles");
-  profileControls.onchange = (event) => {
-    const profile = profiles[event.target.value];
+  profileControls.onchange = event => applyProfile(profiles[event.target.value]);
+  function applyProfile(profile) {
     Object.assign(config(), profile);
     for (const [key, value] of Object.entries(profile)) {
       for (const control of $$('[data-setting="' + key + '"]')) setControl(control, value);
     }
     onChange();
-  };
+  }
   const identityHint = () => !catalog?.nodes.includes("ArcshiftH3Identity") ? "Restart ComfyUI through Arcshift to use Identity only."
     : !catalog.maskModels?.length ? "Install SAM3 for Identity only, then refresh the connection." : "";
   const supportsQuality = (value) => value === "native" || catalog?.referenceQualities?.includes(value);
@@ -89,11 +89,17 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
       if (input.checked !== (input.value === profile)) setControl(input, profile);
     }
     $("#video-profile-info").textContent = `${profile ?? "Custom"} · ${value.steps} steps · ${value.sparseRatio} sparse · cache ${value.h3Cache ? "on" : "off"}. New shots only.`;
+    const duration = $("#video-duration");
+    const context = $("#continue-video").checked ? Number($("#continuation-context").value) : 0;
+    duration.max = context ? maxExtension(context) : MAX_VIDEO_SECONDS;
+    duration.value = value.duration;
+    value.duration = duration.valueAsNumber;
+    duration.closest(".scale-slider").querySelector(".scale-labels span:last-child").textContent = duration.max + " s";
     $("#video-duration-value").value = `${value.duration} s`;
     const cue = $("#shot-time");
     if (cue.max !== String(value.duration)) { cue.max = value.duration; cue.oninput(); }
-    $("#video-duration").setAttribute("aria-valuetext", `${value.duration} seconds`);
-    $("#video-duration").style.setProperty("--range-fill", `${(value.duration - 1) / 15 * 100}%`);
+    duration.setAttribute("aria-valuetext", `${value.duration} seconds`);
+    duration.style.setProperty("--range-fill", `${(value.duration - 1) / (duration.max - 1) * 100}%`);
     $("#video-image-body").hidden = value.mode !== "i2va";
     $("#video-reference-body").hidden = value.mode !== "ref2va";
     const refHint = $("#video-ref-hint");
@@ -118,8 +124,8 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     $("#video-dimensions").classList.toggle("sr-only", value.scaleMode === "dimensions");
     const size = videoDimensions(value, value.mode === "ref2va" ? frames["ref-first-frame"] : source?.bitmap);
     $("#video-dimensions").textContent = value.mode === "i2va" && !source && value.scaleMode === "mp" ? "Attach a first frame to use its aspect ratio." : size && Number.isFinite(size.width + size.height) ? `${size.width} × ${size.height} px` : "Choose a valid video size.";
-    const frameCount = videoFrames(value.duration);
-    $("#video-timing").textContent = Number.isFinite(frameCount) ? `Output: ~${(frameCount / 24).toFixed(2)} s at 24 fps` : "";
+    const frameCount = context ? extensionFrames(value.duration, context) - context : videoFrames(value.duration);
+    $("#video-timing").textContent = Number.isFinite(frameCount) ? `${context ? "Adds" : "Output"} ~${(frameCount / 24).toFixed(2)} s at 24 fps` : "";
     onBusyChange();
   }
   async function readAttachment(file) {
@@ -499,7 +505,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     const image = [...event.clipboardData.files].find(isImageFile); if (image) { event.preventDefault(); attach(image); }
   });
   return {
-    refresh, transfer, animationDraft: () => source?.animationDraft,
+    refresh, transfer, applyProfile, animationDraft: () => source?.animationDraft,
     setIdentityPictures(count) {
       identityPictures = Array.from({ length: count }, () => ({ kind: "image" }));
       const tags = referenceTags(identityPictures).flat();
@@ -535,7 +541,6 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
       if (catalog && !catalog.models.length && refModels.length) value.mode = "ref2va";
       if (!refModels.includes(value.refModel)) value.refModel = refModels[0] || "";
       fillSelect("#video-ref-model", refModels, value.refModel);
-      const duration = $("#video-duration"); duration.value = value.duration; value.duration = duration.valueAsNumber;
       for (const [id, options, selected] of [["#sampler", catalog?.samplers, value.sampler], ["#scheduler", catalog?.schedulers, value.scheduler], ["#video-model", catalog?.models, value.model], ["#video-text-encoder", catalog?.textEncoders, value.textEncoder], ["#video-vae", catalog?.vaes, value.vae], ["#video-audio-vae", catalog?.audioVaes, value.audioVae]]) fillSelect(id, options || [], selected);
       for (const element of $$("[data-setting]")) setControl(element, value[element.dataset.setting]);
       refresh();

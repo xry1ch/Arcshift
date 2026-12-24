@@ -266,7 +266,7 @@ class ArcshiftImageApproval:
         raise comfy.model_management.InterruptProcessingException()
 
 
-def _save_video_preview(video, directory, filename):
+def _save_video_preview(video, directory, filename, optimize_crf=0):
     import av
     from pathlib import Path
     from comfy_api.latest import Types
@@ -274,9 +274,12 @@ def _save_video_preview(video, directory, filename):
     # ComfyUI's encoder can inherit input tags. Remux the encoded preview
     # before publishing it so the source tags stay out of the preview.
     with tempfile.TemporaryDirectory(dir=directory, prefix=".arcshift-preview-") as temporary:
-        encoded_path = str(Path(temporary) / filename)
-        video.save_to(encoded_path, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264,
-                      preset="ultrafast", crf=18)
+        if optimize_crf and getattr(video, "_arcshift_optimized_crf", None) == optimize_crf:
+            encoded_path = video.get_stream_source()
+        else:
+            encoded_path = str(Path(temporary) / filename)
+            video.save_to(encoded_path, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264,
+                          preset="slow" if optimize_crf else "ultrafast", crf=optimize_crf or 18)
         clean_path = str(Path(temporary) / "clean.mp4")
         with av.open(encoded_path) as source, av.open(clean_path, "w", options={"movflags": "faststart"}) as clean:
             streams = {}
@@ -296,14 +299,17 @@ def _save_video_preview(video, directory, filename):
 class ArcshiftVideoApproval(ArcshiftImageApproval):
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"video": ("VIDEO",)}, "hidden": {"unique_id": "UNIQUE_ID"}}
+        return {"required": {"video": ("VIDEO",)}, "hidden": {"unique_id": "UNIQUE_ID"},
+                "optional": {"enhanced_prompt": ("STRING", {"forceInput": True}),
+                             "optimize_crf": ("INT", {"default": 0, "min": 0, "max": 51}),
+                             "source_bytes": ("INT", {"default": 0, "min": 0, "max": 256 * 1024 * 1024})}}
 
     RETURN_TYPES = ("VIDEO",)
     RETURN_NAMES = ("video",)
     FUNCTION = "review_video"
     CATEGORY = "Arcshift/Video"
 
-    async def review_video(self, video, unique_id=None):
+    async def review_video(self, video, unique_id=None, optimize_crf=0, source_bytes=0, enhanced_prompt=None):
         import os
         from pathlib import Path
         import folder_paths
@@ -317,9 +323,15 @@ class ArcshiftVideoApproval(ArcshiftImageApproval):
                     raise ValueError("Linked temporary folders are not supported.")
         os.makedirs(directory, exist_ok=True)
         filename = f"arcshift-review-{uuid.uuid4().hex}.mp4"
-        await asyncio.to_thread(_save_video_preview, video, directory, filename)
+        await asyncio.to_thread(_save_video_preview, video, directory, filename, optimize_crf)
         preview = [{"filename": filename, "subfolder": "", "type": "temp", "media_type": "video"}]
-        return await self.review_images(video, unique_id=unique_id, preview_images=preview)
+        if optimize_crf:
+            from comfy_api.latest import InputImpl
+            # SaveVideo can remux the reviewed streams without another lossy encode.
+            path = Path(directory) / filename
+            preview[0].update(source_bytes=source_bytes, optimized_bytes=path.stat().st_size)
+            video = InputImpl.VideoFromFile(str(path))
+        return await self.review_images(video, unique_id=unique_id, preview_images=preview, enhanced_prompt=enhanced_prompt)
 
 
 NODE_CLASS_MAPPINGS = {

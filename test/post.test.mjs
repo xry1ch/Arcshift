@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { buildPostPrompt, POST_DEFAULTS, postAsset, COLOR_FIELDS, UPSCALE_SCALES } from "../post.mjs";
 import { FINISH_FIELDS, FINISH_PRESETS } from "../workflow.mjs";
+import { captureSavedImage } from "../saved-images.mjs";
 import { createApp } from "../server.mjs";
 import { CATALOG, createMockComfy } from "./mock-comfy.mjs";
 import { makePng } from "./png.mjs";
+import { GRADE_PRESETS, compileGrade, paintGrade } from "../public/color-suite.js";
+import { optimizeNote } from "../public/post-media.js";
 
 const imageBytes = makePng(321, 481), image = postAsset(imageBytes, "image");
 const videoBytes = Buffer.from("00000018667479706d703432000000006d70343269736f6d", "hex"), video = postAsset(videoBytes, "video");
@@ -27,24 +30,148 @@ const oneNode = (graph, classType) => {
   return { id, inputs };
 };
 
+test("Optimize encodes once at the selected quality and saves the reviewed video streams", () => {
+  const catalog = { ...CATALOG, optimize: true };
+  const settings = suite({ optimize: true }, "video");
+  assert.equal(POST_DEFAULTS.post.effects.optimize, false);
+  assert.throws(() => buildPostPrompt(suite({ optimize: true }), catalog, image), /require a video/);
+  assert.throws(() => buildPostPrompt(settings, CATALOG, video), /Restart ComfyUI/);
+  for (const [preset, crf] of Object.entries({ Quality: 16, Balanced: 20, Compact: 24 })) {
+    settings.post.optimizePreset = preset;
+    const graph = buildPostPrompt(settings, catalog, video).prompt;
+    assert.deepEqual(graph["47"].inputs, { video: ["source", 0], optimize_crf: crf, source_bytes: videoBytes.length });
+    assert.equal(graph.video_effects, undefined);
+    assert.equal(graph["69"].inputs["format.codec.encoding"], "auto");
+    assert.equal(graph["69"].inputs["format.codec.encoding.crf"], undefined);
+  }
+  settings.post.optimizePreset = "unknown";
+  assert.throws(() => buildPostPrompt(settings, catalog, video), /Optimization preset/);
+  const stacked = suite({ filmGrain: true, transitions: true, optimize: true }, "video");
+  const full = { ...catalog, nodes: [...catalog.nodes, "ArcshiftVideoEffects"], transitions: true };
+  const build = () => buildPostPrompt(stacked, full, video).prompt;
+  assert.equal(build().video_effects.inputs.optimize_crf, 16);
+  stacked.post.effects.downgrade = true;
+  const separate = build();
+  assert.equal(separate.video_effects.inputs.optimize_crf, undefined);
+  assert.equal(separate.transitions.inputs.optimize_crf, 16);
+  stacked.post.effects.optimize = false;
+  assert.equal(build()["69"].inputs["format.codec.encoding.crf"], 10);
+  assert.equal(build()["47"].inputs.optimize_crf, undefined);
+  assert.equal(optimizeNote({}), "");
+  assert.match(optimizeNote({ source_bytes: 4096, optimized_bytes: 1024 }), /75% smaller/);
+  assert.match(optimizeNote({ source_bytes: 4096, optimized_bytes: 6144 }), /50% larger/);
+});
+
+test("Enhance audio feeds the shared video review, alone or before visual effects", () => {
+  const catalog = { ...CATALOG, nodes: [...CATALOG.nodes, "ArcshiftEnhanceVideoAudio", "ArcshiftVideoEffects"] };
+  const settings = suite({ enhanceAudio: true }, "video");
+  settings.post.audioLevel = 0;
+  settings.post.audioDescription = "Private sound prompt";
+  const graph = buildPostPrompt(settings, catalog, video).prompt;
+  assert.deepEqual(graph.enhance_audio.inputs.video, ["source", 0]);
+  assert.equal(graph.enhance_audio.inputs.level, 0);
+  const saved = captureSavedImage("post", POST_DEFAULTS, settings, { prompt: graph }, { seed: 42 }, false);
+  assert.equal(saved.settings.post.audioDescription, undefined);
+  assert.equal(saved.settings.post.seed, 42);
+  assert.deepEqual(graph["47"].inputs.video, ["enhance_audio", 0]);
+  assert.deepEqual(graph["69"].inputs.video, ["47", 0]);
+  settings.post.effects.deflicker = true;
+  const stack = buildPostPrompt(settings, catalog, video).prompt;
+  assert.deepEqual(stack.video_effects.inputs.video, ["enhance_audio", 0]);
+  assert.deepEqual(stack["47"].inputs.video, ["video_effects", 0]);
+  assert.throws(() => buildPostPrompt(suite({ enhanceAudio: true }), catalog, image), /require a video/);
+  settings.post.audioLevel = 101;
+  assert.throws(() => buildPostPrompt(settings, catalog, video), /level/);
+});
+
 test("watermark is last, shares the video pass when possible and requires a valid logo", () => {
   const catalog = { ...CATALOG, nodes: [...CATALOG.nodes, "ArcshiftVideoEffects", "ArcshiftImageWatermark"] };
   const settings = suite({ watermark: true });
   const still = buildPostPrompt(settings, catalog, image, image).prompt;
   assert.deepEqual(still["47"].inputs.images, ["watermark", 0]);
-  assert.deepEqual(still.watermark.inputs, { image: ["alpha", 0], logo: ["logo", 0], position: "bottom-right", size: 15 });
+  assert.deepEqual(still.watermark.inputs, { image: ["alpha", 0], logo: ["logo", 0], position: "bottom-right", size: 15, offset: 0 });
   assert.deepEqual(still.logo.inputs.alpha, ["logo_source", 1]);
   const clip = suite({ filmGrain: true, watermark: true }, "video");
+  clip.post.watermarkOffset = 32;
   const fused = buildPostPrompt(clip, catalog, video, image).prompt;
+  assert.equal(fused.video_effects.inputs.offset, 32);
   assert.deepEqual(fused.video_effects.inputs.logo, ["logo", 0]);
   assert.deepEqual(fused["47"].inputs.video, ["video_effects", 0]);
   clip.post.effects.downgrade = true;
   const separate = buildPostPrompt(clip, catalog, video, image).prompt;
   assert.deepEqual(separate.watermark.inputs.video, ["processed", 0]);
+  assert.equal(separate.watermark.inputs.offset, 32);
+  settings.post.watermarkOffset = 101;
+  assert.throws(() => buildPostPrompt(settings, catalog, image, image), /Watermark offset/);
+  settings.post.watermarkOffset = 0;
   assert.deepEqual(separate["47"].inputs.video, ["watermark", 0]);
   assert.throws(() => buildPostPrompt(settings, catalog, image, video), /watermark image/);
   settings.post.watermarkSize = 101;
   assert.throws(() => buildPostPrompt(settings, catalog, image, image), /Watermark width/);
+});
+
+test("Color Suite uses the preview grade throughout the video and skips the selected frame time", () => {
+  const catalog = { ...CATALOG, colorSuite: true, transitions: true, nodes: [...CATALOG.nodes, "ArcshiftVideoEffects"] };
+  const settings = suite({ colorSuite: true }, "video");
+  const build = () => buildPostPrompt(settings, catalog, video).prompt;
+  assert.throws(() => buildPostPrompt(suite({ colorSuite: true }), catalog, image), /require a video/);
+  assert.throws(() => buildPostPrompt(settings, CATALOG, video), /Restart ComfyUI/);
+  const source = { width: 2, height: 1, data: Uint8ClampedArray.of(71, 33, 184, 255, 246, 198, 12, 255) };
+  const result = structuredClone(source);
+  paintGrade(source, result, GRADE_PRESETS.Original);
+  assert.deepEqual(result, source);
+  for (const [name, grade] of Object.entries(GRADE_PRESETS)) {
+    settings.post.grade = structuredClone(grade);
+    if (name === "Original") {
+      assert.throws(build, /color preset/);
+      continue;
+    }
+    const graph = build();
+    assert.deepEqual(graph["47"].inputs.video, ["video_effects", 0]);
+    assert.deepEqual(JSON.parse(graph.video_effects.inputs.color_grade), compileGrade(grade));
+  }
+  paintGrade(source, result, GRADE_PRESETS.Noir);
+  assert.equal(result.data[0], result.data[2]);
+  assert.notDeepEqual(result, source);
+  Object.assign(settings.post.effects, { filmGrain: true, transitions: true });
+  const { inputs } = oneNode(build(), "ArcshiftVideoEffects");
+  assert.ok(inputs.color_grade && inputs.grain && inputs.start_seconds);
+  settings.post.grade.exposure = 10;
+  assert.throws(build, /Exposure/);
+});
+
+test("start and end transitions are independent and run after the last visual effect", () => {
+  const catalog = { ...CATALOG, nodes: [...CATALOG.nodes, "ArcshiftVideoEffects", "ArcshiftImageWatermark"], transitions: true };
+  const settings = suite({ transitions: true }, "video");
+  const post = settings.post;
+  const build = () => buildPostPrompt(settings, catalog, video, image).prompt;
+  assert.throws(() => buildPostPrompt(suite({ transitions: true }), catalog, image), /require a video/);
+  assert.throws(() => buildPostPrompt(settings, CATALOG, video), /Restart ComfyUI/);
+  Object.assign(post, { startMode: "both", startSeconds: 2.5, startBlack: 85, endMode: "off" });
+  const graph = build();
+  assert.deepEqual(graph["47"].inputs.video, ["transitions", 0]);
+  assert.deepEqual(graph.transitions.inputs, {
+    video: ["source", 0], deflicker: 0, fps: 0, shutter: 0, grain: 0, seed: 0,
+    start_seconds: 2.5, start_black: 85, start_blur: 60,
+  });
+  for (const [key, value] of Object.entries({ startSeconds: 0, startBlack: 101, startBlur: -1, startMode: "unknown" })) {
+    assert.throws(() => buildPostPrompt({ post: { ...post, [key]: value } }, catalog, video), /start/);
+  }
+  post.startMode = "off";
+  assert.throws(build, /Choose a start or end/);
+  post.endMode = "blur";
+  post.effects.filmGrain = true;
+  const fused = oneNode(build(), "ArcshiftVideoEffects").inputs;
+  assert.equal(fused.end_blur, 60);
+  assert.equal(fused.end_black, undefined);
+  post.effects.downgrade = true;
+  const stack = build();
+  assert.deepEqual(stack.processed.inputs.video, ["video_effects", 0]);
+  assert.deepEqual(stack.transitions.inputs.video, ["processed", 0]);
+  post.effects.watermark = true;
+  const marked = build();
+  assert.equal(marked.watermark.inputs.end_blur, 60);
+  assert.deepEqual(marked["47"].inputs.video, ["watermark", 0]);
 });
 
 test("video effects work independently and together without an upscaler", () => {

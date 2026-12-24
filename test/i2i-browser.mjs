@@ -73,7 +73,7 @@ try {
   const content = {
     ignore_character_appearance: true, ignore_character_clothing: true, ignore_character_pose: true, ignore_background: true,
     appearance_override: "Blue eyes", clothing_override: "A blue coat", pose_override: "Standing", background_override: "A garden",
-    character_trigger: "xaster", character_info: "Aster, short black hair", nsfw_level: 75,
+    character_trigger: "xaster", character_info: "Aster, short black hair",
     identity_mode: "model_integrates", output_style: "hybrid", prompt_detail: "precise_reconstruction", additional_instructions: "Soft lighting",
   };
   const legacyCharacter = { ...content, model: "other-vision-model", server_url: "http://127.0.0.1:1235" };
@@ -83,7 +83,7 @@ try {
     action: "import", presets: {
       character: [
         { name: "Aster", character: { ...content, model: "must-not-apply", api_token: "must-not-apply" } },
-        { name: "Invalid", character: { nsfw_level: 200 } },
+        { name: "Invalid", character: { identity_mode: 200 } },
       ],
       i2i: [legacyLora], enhance: [legacyEnhance],
     },

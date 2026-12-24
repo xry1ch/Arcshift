@@ -17,8 +17,8 @@ test("H3 separates renamed image, video and audio VAEs by header", () => {
   assert.deepEqual(workspaceModelStatus("pruna", catalog).modelChoices.vae, [vaes[0]]);
 });
 
-test("H3 discovers renamed encoders by header and Heretic by filename on older nodes", () => {
-  const textEncoders = ["Custom.safetensors", "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors"];
+test("H3 discovers renamed encoders by header and H3 encoders by filename on older nodes", () => {
+  const textEncoders = ["Custom.safetensors", "qwen3vl_32b_minimax_h3_nvfp4.safetensors"];
   const families = { "text_encoders/custom.safetensors": "h3-image-text-encoder" };
   for (const panel of ["video", "pruna"]) {
     const catalog = { nodes: loaders, families, textEncoders: [...textEncoders, "qwen3vl_4b.safetensors"] };

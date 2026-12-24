@@ -198,6 +198,11 @@
             <label class="sr-only" for="prompt">Prompt</label>
             <textarea id="prompt" form="generation-form" data-setting="prompt" rows="3" spellcheck="false" required></textarea>
             <div class="template-applied" id="prompt-applied" hidden><span role="status"></span><button type="button" class="text-button">Undo</button></div>
+            <div class="module-heading video-continuation" data-director-only>
+              <label for="continue-video" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-video"/></svg>Continue video</label>
+              <label class="switch"><input id="continue-video" role="switch" type="checkbox" aria-controls="continuation-settings" aria-describedby="continue-video-source" disabled><span></span></label>
+            </div>
+            <p class="input-hint" id="continue-video-source" data-director-only></p>
             <div class="director-tools" data-director-only>
               <div id="shot-cue"><input type="range" id="shot-time" min="0" max="16" value="0" step="0.1" aria-label="Cue time in seconds"><output for="shot-time">0 s</output>
                 <button type="button" class="text-button" id="insert-time"><svg class="heading-icon" aria-hidden="true"><use href="#heading-timing"/></svg>Insert cue</button>
@@ -515,12 +520,6 @@
                     <p class="input-hint" id="video-ref-help" hidden>Click a tag to insert it. Check the numbers after removing a reference or changing a soundtrack. Videos use up to the first 15 seconds, limited to the output length.</p>
                     <label data-director-only>Image detail<select data-setting="refImageSize"><option value="match">Match canvas</option><option value="max">Maximum · slower</option></select></label>
                   </section>
-                  <section class="form-section video-continuation" data-director-only>
-                    <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-timing"/></svg>Continuation</h2></div>
-                    <p id="continue-last-video-hint" class="input-hint">Approve a video with at least 39 frames to continue it here.</p>
-                    <p id="continue-last-video-file" class="input-hint" role="status" hidden></p>
-                    <button id="continue-last-video" class="workspace-jump" type="button" aria-describedby="continue-last-video-file" disabled>Continue last approved video<svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
-                  </section>
                 </aside>
               </section>
               <div data-panel-only="post" hidden>
@@ -531,6 +530,25 @@
                     <button id="post-reset" type="button" class="preset-cancel heading-with-icon" title="Reset Post Processing settings"><svg class="heading-icon" aria-hidden="true"><use href="#heading-restart"/></svg>Reset settings</button>
                   </div>
                   <div class="post-effects">
+                    <section class="post-effect" data-post-effect="enhanceAudio" data-post-video hidden>
+                      <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Enhance audio" data-setting="post.effects.enhanceAudio"><span></span></label>
+                      <details class="post-effect-details">
+                        <summary>
+                          <svg class="heading-icon post-effect-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 8v4m4-8v12m4-14v16m4-12v8m4-6v4"/></svg>
+                          <span class="post-effect-caption"><strong>Enhance audio</strong><small>Clean up speech</small></span>
+                          <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                        </summary>
+                        <div class="post-effect-body" data-post-effect-options="enhanceAudio">
+                          <div id="post-audio-level" class="post-sliders"></div>
+                          <div class="segment-options" role="radiogroup" aria-label="Background sound">
+                            <label><input type="radio" name="post-audio-mode" value="dialogue" data-setting="post.audioMode"><span>Dialogue</span></label>
+                            <label><input type="radio" name="post-audio-mode" value="motion" data-setting="post.audioMode"><span>Follow action</span></label>
+                          </div>
+                          <label>Describe the sounds (optional)<textarea data-setting="post.audioDescription" rows="2" maxlength="500" placeholder="Soft wind, distant train wheels…"></textarea></label>
+                          <p id="post-audio-hint" class="input-hint"></p>
+                        </div>
+                      </details>
+                    </section>
                     <section class="post-effect" data-post-effect="upscale">
                       <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Upscale" data-setting="post.effects.upscale"><span></span></label>
                       <details class="post-effect-details">
@@ -678,6 +696,25 @@
                         </div>
                       </details>
                     </section>
+                    <section class="post-effect" data-post-effect="colorSuite" data-post-video hidden>
+                      <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Color Suite" data-setting="post.effects.colorSuite"><span></span></label>
+                      <details class="post-effect-details">
+                        <summary>
+                          <svg class="heading-icon post-effect-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="5"/><circle cx="6.5" cy="13" r="5"/><circle cx="13.5" cy="13" r="5"/></svg>
+                          <span class="post-effect-caption"><strong>Color Suite</strong><small>Correct light and color</small></span>
+                          <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                        </summary>
+                        <div class="post-effect-body" data-post-effect-options="colorSuite">
+                          <div class="grade-time"><label for="grade-frame">Preview frame</label><output for="grade-frame"></output></div>
+                          <input type="range" min="0" step="0.001" value="0" id="grade-frame" disabled>
+                          <button id="grade-open" class="preset-cancel" type="button" aria-haspopup="dialog" aria-controls="grade-dialog" disabled>
+                            <canvas width="96" height="54" aria-hidden="true"></canvas>
+                            <span>Edit color</span><svg class="heading-icon" aria-hidden="true"><use href="#heading-expand"/></svg>
+                          </button>
+                          <p class="input-hint" id="grade-hint">Attach a video to choose a preview frame.</p>
+                        </div>
+                      </details>
+                    </section>
                     <section class="post-effect" data-post-effect="filmGrain" data-post-video hidden>
                       <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Film Grain" data-setting="post.effects.filmGrain"><span></span></label>
                       <details class="post-effect-details">
@@ -725,7 +762,62 @@
                             <div class="segment-options" id="post-watermark-position" role="radiogroup" aria-label="Watermark position"></div>
                           </div>
                           <div id="post-watermark-size" class="post-sliders"></div>
-                          <p class="input-hint">Use a transparent PNG for a logo. Applied after all other effects.</p>
+                          <p class="input-hint">Use a transparent PNG for a logo.</p>
+                        </div>
+                      </details>
+                    </section>
+                    <section class="post-effect" data-post-effect="transitions" data-post-video hidden>
+                      <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Start &amp; end" data-setting="post.effects.transitions"><span></span></label>
+                      <details class="post-effect-details">
+                        <summary>
+                          <svg class="heading-icon post-effect-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="4" width="16" height="12" rx="2"/><path d="m3 15 5-10m4 0 5 10"/></svg>
+                          <span class="post-effect-caption"><strong>Start &amp; end</strong><small>Fade or blur</small></span>
+                          <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                        </summary>
+                        <div class="post-effect-body" data-post-effect-options="transitions">
+                          <fieldset class="segment-control">
+                            <legend>Start</legend>
+                            <div class="segment-options">
+                              <label><input type="radio" name="post-start" data-setting="post.startMode" value="off"><span>Off</span></label>
+                              <label><input type="radio" name="post-start" data-setting="post.startMode" value="black"><span>Black</span></label>
+                              <label><input type="radio" name="post-start" data-setting="post.startMode" value="blur"><span>Blur</span></label>
+                              <label><input type="radio" name="post-start" data-setting="post.startMode" value="both"><span>Both</span></label>
+                            </div>
+                            <div id="post-start" class="post-sliders"></div>
+                          </fieldset>
+                          <fieldset class="segment-control">
+                            <legend>End</legend>
+                            <div class="segment-options">
+                              <label><input type="radio" name="post-end" data-setting="post.endMode" value="off"><span>Off</span></label>
+                              <label><input type="radio" name="post-end" data-setting="post.endMode" value="black"><span>Black</span></label>
+                              <label><input type="radio" name="post-end" data-setting="post.endMode" value="blur"><span>Blur</span></label>
+                              <label><input type="radio" name="post-end" data-setting="post.endMode" value="both"><span>Both</span></label>
+                            </div>
+                            <div id="post-end" class="post-sliders"></div>
+                          </fieldset>
+                          <p id="post-transitions-hint" class="input-hint"></p>
+                        </div>
+                      </details>
+                    </section>
+                    <section class="post-effect" data-post-effect="optimize" data-post-video hidden>
+                      <label class="switch post-effect-switch"><input type="checkbox" role="switch" aria-label="Enable Optimize" data-setting="post.effects.optimize"><span></span></label>
+                      <details class="post-effect-details">
+                        <summary>
+                          <svg class="heading-icon post-effect-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3l5 5m-5 0h5V3m9 14-5-5m5 0h-5v5M12 3h5v5M3 12v5h5"/></svg>
+                          <span class="post-effect-caption"><strong>Optimize</strong><small>Reduce video size</small></span>
+                          <svg class="post-effect-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                        </summary>
+                        <div class="post-effect-body" data-post-effect-options="optimize">
+                          <fieldset class="segment-control" aria-describedby="post-optimize-hint">
+                            <legend>Compression preset</legend>
+                            <div class="segment-options">
+                              <label><input type="radio" name="post-optimize" data-setting="post.optimizePreset" value="Quality"><span>Quality</span></label>
+                              <label><input type="radio" name="post-optimize" data-setting="post.optimizePreset" value="Balanced"><span>Balanced</span></label>
+                              <label><input type="radio" name="post-optimize" data-setting="post.optimizePreset" value="Compact"><span>Compact</span></label>
+                            </div>
+                            <p id="post-optimize-hint" class="input-hint" aria-live="polite"></p>
+                          </fieldset>
+                          <p class="input-hint">Keeps resolution and frame rate. Compare file sizes before saving.</p>
                         </div>
                       </details>
                     </section>
@@ -793,6 +885,28 @@
                     </div>
                   </fieldset>
                   <output id="photo-remix-output-size" class="input-hint">Attach a photo to see the output size.</output>
+                </section>
+                <section id="continuation-settings" class="form-section settings-section" hidden>
+                  <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-timing"/></svg>Transition</h2></div>
+                  <div id="continuation-options">
+                    <label>Method<select id="continuation-transition"><option value="native">Native guides</option><option value="lock">Lock context</option><option value="blend">Blend tail</option></select></label>
+                    <label>Previous frames<select id="continuation-context"></select></label>
+                  </div>
+                  <p class="input-hint" id="continuation-method"></p>
+                  <label id="continuation-original" hidden>Original image reference (REF2VA)
+                    <select id="continuation-ref-model" aria-describedby="continuation-ref-hint"></select>
+                  </label>
+                  <p class="input-hint" id="continuation-ref-hint" hidden></p>
+                </section>
+                <section class="form-section settings-section" data-panel-only="video" data-new-video hidden>
+                  <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>Settings presets</h2></div>
+                  <div class="lora-presets">
+                    <label class="sr-only" for="video-settings-preset">Video settings preset</label>
+                    <select id="video-settings-preset"><option value="">Custom</option></select>
+                    <button type="button" class="preset-save" id="save-video-settings-preset" aria-label="Save video settings preset">Save</button>
+                    <button type="button" class="preset-delete" id="delete-video-settings-preset" aria-label="Delete video settings preset" title="Delete video settings preset" disabled><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 5h14M8 3h4M5 5l1 12h8l1-12M8 8v6m4-6v6"/></svg></button>
+                  </div>
+                  <p class="input-hint">Size, sampling, timing and performance. Seeds stay unchanged.</p>
                 </section>
                 <section class="form-section video-size-section" data-panel-only="video" hidden>
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-expand"/></svg>Video size</h2></div>
@@ -953,14 +1067,14 @@
                 <section class="form-section settings-section" data-panel-only="video" hidden>
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-performance"/></svg>Performance</h2></div>
                   <div class="video-controls">
-                    <div class="segment-options" id="video-profiles" role="radiogroup" aria-label="Video performance profile">
+                    <div data-new-video class="segment-options" id="video-profiles" role="radiogroup" aria-label="Video performance profile">
                       <label><input type="radio" name="video-profile" value="Fast"><span>Fast</span></label>
                       <label><input type="radio" name="video-profile" value="Balanced"><span>Balanced</span></label>
                       <label><input type="radio" name="video-profile" value="Quality"><span>Quality</span></label>
                     </div>
-                    <p class="input-hint" id="video-profile-info"></p>
-                    <div class="slider-field"><label for="video-sparse">Sparse ratio</label><input id="video-sparse" data-setting="sparseRatio" type="range" min="0" max="0.95" step="0.05"><input aria-label="Sparse ratio value" data-setting="sparseRatio" type="number" min="0" max="0.95" step="0.05"></div>
-                    <div class="video-switches"><div class="module-heading"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>Low VRAM</h3><label class="switch"><input data-setting="lowVram" type="checkbox" aria-label="Low VRAM"><span></span></label></div><div class="module-heading"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>H3 cache</h3><label class="switch"><input data-setting="h3Cache" type="checkbox" aria-label="H3 cache"><span></span></label></div></div>
+                    <p class="input-hint" data-new-video id="video-profile-info"></p>
+                    <div data-new-video class="slider-field"><label for="video-sparse">Sparse ratio</label><input id="video-sparse" data-setting="sparseRatio" type="range" min="0" max="0.95" step="0.05"><input aria-label="Sparse ratio value" data-setting="sparseRatio" type="number" min="0" max="0.95" step="0.05"></div>
+                    <div data-new-video class="video-switches"><div class="module-heading"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>Low VRAM</h3><label class="switch"><input data-setting="lowVram" type="checkbox" aria-label="Low VRAM"><span></span></label></div><div class="module-heading"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>H3 cache</h3><label class="switch"><input data-setting="h3Cache" type="checkbox" aria-label="H3 cache"><span></span></label></div></div>
                     <div class="module-heading" id="video-unload-encoder"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>Unload text encoder</h3><label class="switch"><input data-setting="unloadTextEncoder" type="checkbox" aria-label="Unload text encoder" aria-describedby="video-unload-hint"><span></span></label></div>
                     <p class="input-hint" id="video-unload-hint"></p>
                     <div class="module-heading" id="video-unload-h3"><h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>Unload H3 model</h3><label class="switch"><input data-setting="unloadH3" type="checkbox" aria-label="Unload H3 model" aria-describedby="video-unload-h3-hint"><span></span></label></div>
@@ -1023,7 +1137,15 @@
                 </section>
                 <section class="form-section" id="video-enhance" data-panel-only="video" data-settings-disclosure hidden>
                   <div class="module-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-enhance"/></svg>Enhance video prompt</h2><label class="switch"><input id="video-enhance-enabled" data-setting="enhanceEnabled" type="checkbox" aria-label="Enhance video prompt"><span></span></label></div>
-                  <p class="input-hint">Use LM Studio to write a video prompt.</p>
+                  <p class="input-hint" id="video-enhance-description">Use LM Studio to write a video prompt.</p>
+                  <div class="enhance-group" id="video-reuse-group" hidden>
+                    <div class="module-heading">
+                      <label for="video-reuse-prompt">Use last enhanced prompt</label>
+                      <label class="switch"><input id="video-reuse-prompt" type="checkbox" role="switch" aria-describedby="video-reuse-hint" disabled><span></span></label>
+                    </div>
+                    <p class="input-hint" id="video-reuse-hint"></p>
+                    <textarea id="video-reuse-text" aria-label="Last enhanced prompt" readonly rows="8" spellcheck="false" hidden></textarea>
+                  </div>
                   <div class="enhance-body" id="video-enhance-body" hidden>
                     <div class="enhance-group">
                       <div class="enhance-model-label"><label for="video-enhance-model">Language model</label><button id="video-vision-refresh" class="text-button" type="button">Refresh models</button></div>
@@ -1097,7 +1219,6 @@
                       <details class="subdetails"><summary><span class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-person"/></svg>Character Prompt options</span> <span aria-hidden="true">⌄</span></summary><div class="subdetails-content">
                         <label>Extra direction<textarea form="generation-form" rows="2" data-setting="character.additional_instructions"></textarea></label>
                         <label>Identity handling<select form="generation-form" data-setting="character.identity_mode"><option value="prepend_exact">Prepend verbatim</option><option value="model_integrates">Let the model integrate</option></select></label>
-                        <div class="slider-field"><label for="character-nsfw">NSFW intensity</label><input form="generation-form" id="character-nsfw" type="range" data-setting="character.nsfw_level" min="0" max="100" step="1"><input form="generation-form" aria-label="NSFW intensity value" type="number" data-setting="character.nsfw_level" min="0" max="100" step="1"></div>
                         <div class="slider-field"><label for="character-creativity">Creativity</label><input form="generation-form" id="character-creativity" type="range" data-setting="character.temperature" min="0" max="1" step="0.05"><input form="generation-form" aria-label="Creativity value" type="number" data-setting="character.temperature" min="0" max="1" step="0.05"></div>
                         <div class="slider-field"><label for="character-max-tokens">Max tokens</label><input form="generation-form" id="character-max-tokens" type="range" data-setting="character.max_output_tokens" min="64" max="2048" step="1"><input form="generation-form" aria-label="Max tokens value" type="number" data-setting="character.max_output_tokens" min="64" max="2048" step="1"></div>
                         <label>Server URL<input form="generation-form" type="url" data-setting="character.server_url"></label>
@@ -1262,7 +1383,6 @@
             <div class="job-status" id="job-status" role="status" aria-live="polite"></div>
             <div class="progress-track" id="progress-track" hidden><div id="progress-fill"></div></div>
             <div class="review-toolbar" id="review-toolbar" role="group" aria-label="Preview actions" hidden>
-              <button type="button" class="accept-button" id="continue-video" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 4v12l9-6zM16 5v10"/></svg>Continue video</button>
               <button type="button" class="preview-secondary" id="open-soundtrack" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 8v4m4-8v12m4-14v16m4-12v8m4-6v4"/></svg>Enhance audio</button>
               <div class="segment-options" id="compare-audio" role="radiogroup" aria-label="Compare audio" hidden>
                 <label><input type="radio" name="audio-version" value="original"><span>Original</span></label>
@@ -1371,6 +1491,19 @@
     <div id="lora-library-error" class="error-message" role="alert" hidden></div>
     <div id="lora-options" class="lora-options"></div>
   </dialog>
+  <template id="lora-words">
+    <div class="lora-words" hidden>
+      <button type="button" class="lora-tags" popovertargetaction="show">
+        <svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M3 3h7l7 7a1.5 1.5 0 0 1 0 2l-5 5a1.5 1.5 0 0 1-2 0l-7-7Z"/><circle cx="7" cy="7" r="1"/>
+        </svg>
+      </button>
+      <div class="lora-words-card" popover role="group" aria-label="Trigger words">
+        <div><strong>Trigger words</strong><span role="status"></span><button type="button" class="text-button">Copy all</button></div>
+        <div class="lora-words-list"></div>
+      </div>
+    </div>
+  </template>
   <template id="lora-trigger">
     <button type="button" class="lora-copy">
       <span></span>
@@ -1715,9 +1848,11 @@
   <template id="adapter-template">
     <div class="adapter-row">
       <svg class="adapter-grip" viewBox="0 0 12 20" aria-hidden="true"><path d="M3 5h.1M9 5h.1M3 10h.1M9 10h.1M3 15h.1M9 15h.1"/></svg>
-      <button class="adapter-name" type="button" aria-haspopup="dialog">
-        <span></span><svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m12 12 5 5"/></svg>
-      </button>
+      <div class="adapter-heading">
+        <button class="adapter-name" type="button" aria-haspopup="dialog">
+          <span></span><svg class="heading-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m12 12 5 5"/></svg>
+        </button>
+      </div>
       <input type="range" min="-2" max="2" step="0.01" value="1" aria-label="Adjust LoRA strength">
       <input type="number" min="-100" max="100" step="0.01" value="1" required aria-label="LoRA strength">
       <button class="adapter-remove text-button" type="button" title="Remove LoRA"><svg class="heading-icon" aria-hidden="true"><use href="#heading-trash"/></svg></button>
@@ -1786,6 +1921,44 @@
       <div class="plan-loras"><h4>Clip LoRAs <span></span></h4></div>
     </section>
   </template>
+  <dialog id="grade-dialog" aria-labelledby="grade-title">
+    <header>
+      <h2 class="heading-with-icon" id="grade-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tone"/></svg>Color Suite</h2>
+      <span id="grade-name"></span>
+      <label class="grade-compare">Compare<span class="switch"><input id="grade-compare" type="checkbox" role="switch"><span></span></span></label>
+    </header>
+    <div id="grade-body">
+      <div id="grade-view">
+        <div id="grade-monitor">
+          <div id="grade-picture">
+            <canvas id="grade-canvas" aria-label="Color corrected preview frame"></canvas>
+            <input type="range" id="grade-split" min="0" max="100" value="50" aria-label="Reveal original image" hidden>
+          </div>
+        </div>
+        <div class="grade-time">
+          <label for="grade-seek">Frame</label><input id="grade-seek" type="range" min="0" value="0" step="0.001"><output for="grade-seek"></output>
+        </div>
+        <div class="grade-time"><strong>Presets</strong><span>Changes apply to the entire video</span></div>
+        <div id="grade-presets" role="group" aria-label="Color presets"></div>
+      </div>
+      <div id="grade-tools">
+        <div class="grade-time"><strong>RGB histogram</strong><span id="grade-size"></span></div>
+        <canvas id="grade-scope" width="512" height="112" aria-label="Red, green and blue levels after correction"></canvas>
+        <div id="grade-mix"></div>
+        <div id="grade-tabs" class="segment-options" role="radiogroup" aria-label="Color controls">
+          <label><input type="radio" name="grade-tab" value="Light" checked><span>Light</span></label>
+          <label><input type="radio" name="grade-tab" value="Color"><span>Color</span></label>
+          <label><input type="radio" name="grade-tab" value="Toning"><span>Toning</span></label>
+        </div>
+        <div id="grade-fields"></div>
+      </div>
+    </div>
+    <footer class="preset-dialog-actions">
+      <button type="button" class="text-button" id="grade-reset">Reset all</button>
+      <button type="button" class="preset-cancel" data-close="grade-dialog">Cancel</button>
+      <button type="button" class="accept-button" id="grade-apply">Apply to video</button>
+    </footer>
+  </dialog>
   <dialog id="import-clip-dialog" class="preset-dialog" aria-labelledby="import-clip-title">
     <form id="import-clip-form">
       <h2 class="heading-with-icon" id="import-clip-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-video"/></svg>Import a clip</h2>
@@ -1815,7 +1988,7 @@
         <div class="slider-field"><label for="mix-level">Background level</label><input id="mix-level" type="range" min="0" max="100" value="30" name="level"><output for="mix-level"></output></div>
       </fieldset>
       <div class="error-message" id="soundtrack-error" role="alert" hidden></div>
-      <div class="preset-dialog-actions"><button type="button" class="preset-cancel" data-close="soundtrack-dialog">Cancel</button><button type="submit" class="accept-button">Save enhanced copy</button></div>
+      <div class="preset-dialog-actions"><button type="button" class="preset-cancel" data-close="soundtrack-dialog">Cancel</button><button type="submit" class="accept-button">Preview audio</button></div>
     </form>
   </dialog>
   <dialog id="dialogue-dialog" class="preset-dialog director-dialog" aria-labelledby="dialogue-title">
@@ -1908,47 +2081,6 @@
       <button type="button" class="template-delete"><svg class="heading-icon" aria-hidden="true"><use href="#heading-trash"/></svg></button>
     </div>
   </template>
-  <dialog id="continue-video-dialog" class="preset-dialog" aria-labelledby="continue-video-title">
-    <form id="continue-video-form">
-      <header class="plan-bar">
-        <h2 id="continue-video-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-video"/></svg>Continue video</h2>
-        <p id="continue-video-source" class="input-hint"></p>
-      </header>
-      <div class="continuation-body">
-        <div class="continuation-shot">
-          <div class="continuation-prompt">
-            <div class="module-heading"><label for="continue-video-prompt">What happens next?</label><button class="template-trigger" id="continuation-templates" type="button" popovertarget="video-templates">Templates<svg class="heading-icon" aria-hidden="true"><use href="#template-chevron"/></svg></button></div>
-            <textarea id="continue-video-prompt" rows="5" maxlength="10000" required autofocus></textarea>
-            <div class="template-applied" id="continuation-applied" hidden><span role="status"></span><button type="button" class="text-button">Undo</button></div>
-          </div>
-          <div class="director-enhance">
-            <label for="continuation-enhance" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-enhance"/></svg>Enhance prompt</label>
-            <label class="switch"><input id="continuation-enhance" type="checkbox" aria-describedby="continuation-enhance-hint"><span></span></label>
-            <p class="input-hint" id="continuation-enhance-hint">Use LM Studio and your Enhance preset for this continuation.</p>
-          </div>
-          <div class="slider-field"><label for="continue-video-duration">New footage</label><input id="continue-video-duration" type="range" min="1" max="14" step="1" value="4"><output for="continue-video-duration"></output></div>
-          <div id="continuation-options">
-            <label>Previous frames<select id="continuation-context"></select></label>
-            <label>Transition<select id="continuation-transition"><option value="native">Native guides</option><option value="lock">Lock context</option><option value="blend">Blend tail</option></select></label>
-            <label>Noise seed<input type="number" placeholder="Random" min="0" max="9007199254740991" id="continuation-seed"></label>
-          </div>
-          <p class="input-hint" id="continuation-method"></p>
-        </div>
-        <section id="continuation-adapters">
-          <h3 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>LoRAs <span id="continuation-count"></span></h3>
-          <p class="input-hint">Changes apply to this shot and any clips you continue from it.</p>
-          <div class="module-heading"><button type="button" class="text-button" id="continuation-add">+ Add LoRA</button><button type="button" class="text-button" id="continuation-reset">Reset to clip</button></div>
-          <div id="continuation-loras"></div>
-        </section>
-      </div>
-      <div id="continue-video-error" class="error-message" role="alert" hidden></div>
-      <footer class="preset-dialog-actions">
-        <p class="input-hint" id="continuation-timing"></p>
-        <button id="continue-video-close" type="button" class="preset-cancel" data-close="continue-video-dialog">Cancel</button>
-        <button id="continue-video-submit" type="submit" class="accept-button">Generate continuation</button>
-      </footer>
-    </form>
-  </dialog>
 
   <dialog id="swap-picker-dialog" class="preset-dialog refmod-modal character-picker-dialog" aria-labelledby="swap-picker-title">
     <header class="refmod-modal-header character-dialog-header">
