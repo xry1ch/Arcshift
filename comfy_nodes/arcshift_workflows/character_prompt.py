@@ -343,23 +343,6 @@ def _image_data_url(image, max_side=1536):
     return f"data:image/jpeg;base64,{encoded}"
 
 
-def _nsfw_guidance(level: int) -> str:
-    config = _character_system_prompt_config()
-    if level <= 10:
-        key = "0_10"
-    elif level <= 30:
-        key = "11_30"
-    elif level <= 50:
-        key = "31_50"
-    elif level <= 70:
-        key = "51_70"
-    elif level <= 85:
-        key = "71_85"
-    else:
-        key = "86_100"
-    return _prompt_text(config, "nsfw_guidance", key)
-
-
 def _character_system_prompt_config():
     return _load_prompt_file("character_prompt.system.json")
 
@@ -491,7 +474,6 @@ def _omission_guidance(
 def _balanced_system_prompt(
     output_style,
     identity_mode,
-    nsfw_level,
     ignore_character_appearance=False,
     ignore_character_clothing=False,
     ignore_character_pose=False,
@@ -521,10 +503,6 @@ def _balanced_system_prompt(
     format_rule = _prompt_text(config, "balanced_system", "format", format_key)
     audit = _prompt_text(config, "balanced_system", "audit")
 
-    direct_anatomy = ""
-    if nsfw_level >= 26 and not ignore_character_appearance:
-        direct_anatomy = _prompt_text(config, "balanced_system", "direct_anatomy")
-
     return "\n".join(
         [
             *_prompt_text_list(config, "balanced_system", "role"),
@@ -533,12 +511,10 @@ def _balanced_system_prompt(
                 _prompt_text(config, "balanced_system", "focus_template"),
                 focus_items="\n- ".join(focus),
             ),
-            audit + direct_anatomy,
+            audit,
             format_rule,
             _prompt_text(config, "balanced_system", "style"),
             identity_rule,
-            _nsfw_guidance(nsfw_level),
-            _prompt_text(config, "shared", "security", "adult_content"),
             _omission_guidance(
                 ignore_character_appearance,
                 ignore_character_clothing,
@@ -549,7 +525,6 @@ def _balanced_system_prompt(
                 pose_override,
                 background_override,
             ),
-            _prompt_text(config, "shared", "security", "balanced_adult"),
             _prompt_text(config, "balanced_system", "output"),
         ]
     )
@@ -558,7 +533,6 @@ def _balanced_system_prompt(
 def _system_prompt(
     output_style,
     identity_mode,
-    nsfw_level,
     ignore_character_appearance=False,
     ignore_character_clothing=False,
     ignore_character_pose=False,
@@ -579,7 +553,6 @@ def _system_prompt(
         return _balanced_system_prompt(
             output_style,
             identity_mode,
-            nsfw_level,
             ignore_character_appearance,
             ignore_character_clothing,
             ignore_character_pose,
@@ -657,8 +630,6 @@ def _system_prompt(
                 _prompt_text(config, "precise_system", "transfer_template"),
                 transferable="; ".join(transferable),
             ),
-            _nsfw_guidance(nsfw_level),
-            _prompt_text(config, "shared", "security", "adult_content"),
             _omission_guidance(
                 ignore_character_appearance,
                 ignore_character_clothing,
@@ -669,7 +640,6 @@ def _system_prompt(
                 pose_override,
                 background_override,
             ),
-            _prompt_text(config, "shared", "security", "precise_adult"),
             _prompt_text(config, "precise_system", "output"),
         ]
     )
@@ -757,7 +727,7 @@ def _user_prompt(
             ignore_character_clothing,
             clothing_override,
             (
-                "garments, bikini, swimsuit, underwear, nudity state, footwear, jewelry, "
+                "garments, footwear, jewelry, "
                 "accessories, colors, or wearable materials"
             ),
         ),
@@ -818,7 +788,7 @@ _STRUCTURED_CATEGORY_FIELDS = (
 )
 
 
-def _structured_analysis_system_prompt(nsfw_level, prompt_detail="balanced"):
+def _structured_analysis_system_prompt(prompt_detail="balanced"):
     config = _character_system_prompt_config()
     prompt_detail = str(prompt_detail or "balanced")
     detail_key = (
@@ -834,15 +804,7 @@ def _structured_analysis_system_prompt(nsfw_level, prompt_detail="balanced"):
             *_prompt_text_list(config, "structured_analysis", "categories"),
             _prompt_text(config, "structured_analysis", "capture"),
             detail_rule,
-            _render_prompt(
-                _prompt_text(
-                    config, "structured_analysis", "security", "content"
-                ),
-                nsfw_guidance=_nsfw_guidance(nsfw_level),
-            ),
-            _prompt_text(
-                config, "structured_analysis", "security", "adult_and_schema"
-            ),
+            _prompt_text(config, "structured_analysis", "schema"),
         ]
     )
 
@@ -1177,7 +1139,7 @@ class ArcshiftCharacterPrompt:
                         "label_off": "Ignore",
                         "display_name": "Clothing",
                         "tooltip": (
-                            "Prevents LM Studio from describing garments, nudity state, "
+                            "Prevents LM Studio from describing garments, "
                             "footwear, jewelry, or wearable accessories."
                         ),
                     },
@@ -1205,21 +1167,6 @@ class ArcshiftCharacterPrompt:
                         "tooltip": (
                             "Prevents LM Studio from describing the place, scenery, room, "
                             "architecture, furniture, and background props."
-                        ),
-                    },
-                ),
-                "nsfw_level": (
-                    "INT",
-                    {
-                        "default": 50,
-                        "min": 0,
-                        "max": 100,
-                        "step": 1,
-                        "display": "slider",
-                        "display_name": "NSFW intensity",
-                        "tooltip": (
-                            "0 = SFW, 50 = sexy/sensual, 75 = erotic, 100 = maximally "
-                            "explicit consenting-adult prompt."
                         ),
                     },
                 ),
@@ -1370,10 +1317,10 @@ class ArcshiftCharacterPrompt:
                     {
                         "default": "",
                         "display_name": "Replacement clothing (optional)",
-                        "placeholder": "e.g. black string bikini, silver bracelet",
+                        "placeholder": "e.g. black jacket, silver bracelet",
                         "tooltip": (
                             "Shown when Clothing is ignored. If set, use this outfit instead "
-                            "of clothing or nudity information from the reference image."
+                            "of clothing information from the reference image."
                         ),
                     },
                 ),
@@ -1470,7 +1417,6 @@ class ArcshiftCharacterPrompt:
         ignore_character_clothing,
         ignore_character_pose,
         ignore_background,
-        nsfw_level,
         identity_mode,
         output_style,
         additional_instructions,
@@ -1519,9 +1465,7 @@ class ArcshiftCharacterPrompt:
         )
         if structured_categories:
             request_text = _structured_analysis_user_prompt(prompt_detail)
-            system_prompt = _structured_analysis_system_prompt(
-                nsfw_level, prompt_detail
-            )
+            system_prompt = _structured_analysis_system_prompt(prompt_detail)
             request_temperature = min(float(temperature), 0.2)
             if random_fields:
                 random_instruction = _render_prompt(
@@ -1563,7 +1507,6 @@ class ArcshiftCharacterPrompt:
             system_prompt = _system_prompt(
                 output_style,
                 identity_mode,
-                nsfw_level,
                 ignore_character_appearance,
                 ignore_character_clothing,
                 ignore_character_pose,

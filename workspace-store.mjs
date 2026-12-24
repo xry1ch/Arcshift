@@ -63,12 +63,28 @@ function withoutSavedInputs(entry) {
   return { ...entry, settings: historySettingsWithoutInputs(entry.settings) };
 }
 
+function withoutOriginalImage(clip) {
+  if (!clip.source?.originalImage) return clip;
+  const { originalImage, originalRefModel, ...source } = clip.source;
+  return { ...clip, source };
+}
+
 function withoutInputs(values) {
   return Object.fromEntries(Object.entries(values).filter(([key]) => !key.endsWith(".lastEnhancedPrompt")).map(([key, value]) => {
     if (key === imagesKey && Array.isArray(value)) return [key, value.map(withoutSavedInputs)];
+    if (key === clipsKey && Array.isArray(value)) return [key, value.map(withoutOriginalImage)];
     if (!key.endsWith(".settings") || !value || typeof value !== "object" || Array.isArray(value)) return [key, value];
-    return [key, Object.fromEntries(Object.entries(value).filter(([field]) => !inputFields.includes(field)))];
+    const settings = Object.fromEntries(Object.entries(value).filter(([field]) => !inputFields.includes(field)));
+    if (settings.post) settings.post = historySettingsWithoutInputs(settings.post);
+    return [key, settings];
   }));
+}
+
+function timelineClip({ source, ...clip }) {
+  return {
+    ...clip, ...(source.profile && { width: source.profile.width, height: source.profile.height, loras: source.loras ?? source.profile.loras }),
+    ...(source.originalImage && { hasOriginalImage: true, originalRefModel: source.originalRefModel ?? "" }),
+  };
 }
 
 function persistedWorkspace(values, rememberInputs) {
@@ -155,9 +171,7 @@ export function createWorkspaceStore(directory, remembersInputs) {
     async read() {
       const values = await readState();
       delete values[inputsRevisionKey];
-      if (values[clipsKey]) values[clipsKey] = values[clipsKey].map(({ source, ...clip }) => ({
-        ...clip, ...(source.profile && { width: source.profile.width, height: source.profile.height, loras: source.loras ?? source.profile.loras }),
-      }));
+      if (values[clipsKey]) values[clipsKey] = values[clipsKey].map(timelineClip);
       return persistedWorkspace(values, await remembersInputs());
     },
     async approvedVideo(id) {
@@ -166,7 +180,8 @@ export function createWorkspaceStore(directory, remembersInputs) {
       return saved?.image ?? values[clipsKey]?.find(clip => clip.id === id)?.image;
     },
     async videoSource(id) {
-      return (await readState())[clipsKey]?.find((clip) => clip.id === id)?.source;
+      const clip = (await readState())[clipsKey]?.find((item) => item.id === id);
+      return clip?.image ? { ...clip.source, image: clip.image } : clip?.source;
     },
     async videoSequence(id) {
       const clips = (await readState())[clipsKey] ?? [];
@@ -184,12 +199,14 @@ export function createWorkspaceStore(directory, remembersInputs) {
         const values = await readState();
         const clips = values[clipsKey] ?? [];
         const parent = clips.find((item) => item.source.checkpoint === source.previous);
-        const entry = { ...clip, parent: parent?.id ?? null };
-        if (!clips.some((item) => item.id === clip.id)) {
-          values[clipsKey] = [...clips, { ...entry, source }].slice(-256);
-          await writeState(values);
-        }
-        return { ...entry, loras: source.loras ?? source.profile?.loras };
+        const existing = clips.find((item) => item.id === clip.id);
+        if (existing) return timelineClip(existing);
+        const remember = await remembersInputs();
+        if (!source.originalImage && parent?.source.originalImage) source = { ...source, originalImage: parent.source.originalImage };
+        const entry = { ...clip, parent: parent?.id ?? null, source };
+        values[clipsKey] = [...clips, entry].slice(-256);
+        await writeState(values, remember);
+        return timelineClip(remember ? entry : withoutOriginalImage(entry));
       });
     },
     savedImageInputPolicy() {

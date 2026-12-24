@@ -726,7 +726,7 @@
         "Node name for S&R": "> LMStudio"
       },
       "widgets_values": [
-        "gemma-4-e4b-it-ultra-uncensored-heretic",
+        "",
         "",
         "",
         "think",
@@ -740,7 +740,7 @@
         false
       ],
       "widgets_values_named": {
-        "model_identifier": "gemma-4-e4b-it-ultra-uncensored-heretic",
+        "model_identifier": "",
         "draft_model": "",
         "system_message": "",
         "reasoning_tag": "think",

@@ -1,6 +1,6 @@
 const omittedKeys = new Set(["api_token", "gridImage", "animationDraftId"]);
 const promptKeys = new Set([
-  "prompt", "negative", "systemPrompt", "triggerWord", "character_trigger", "character_info", "additional_instructions",
+  "prompt", "negative", "audioDescription", "systemPrompt", "triggerWord", "character_trigger", "character_info", "additional_instructions",
   "appearance_override", "clothing_override", "pose_override", "background_override",
 ]);
 
@@ -35,7 +35,7 @@ const fixSeed = (target, seed) => {
 export function captureSavedImage(panel, defaults, submitted, built, seeds, rememberInputs) {
   const { prompt: graph } = built;
   const settings = captureProfile(defaults, submitted);
-  const postSeedUsed = graph.upscale || graph.video_effects?.inputs.grain || ["ArcshiftLowQualityImage", "ArcshiftLowQualityVideo"].includes(graph.processed?.class_type);
+  const postSeedUsed = graph.enhance_audio || graph.upscale || graph.video_effects?.inputs.grain || ["ArcshiftLowQualityImage", "ArcshiftLowQualityVideo"].includes(graph.processed?.class_type);
   if (panel === "post") {
     if (postSeedUsed) fixSeed(settings.post, seeds.seed);
     fixSeed(settings.post?.finish, seeds.finishSeed);

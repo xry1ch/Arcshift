@@ -1,5 +1,7 @@
 import { openImage, modelUpscaleSize, isImageFile, MAX_INPUT_BYTES, WATERMARK_POSITIONS } from "./image-input.js";
 import { readDraftAsset, writeDraftAsset } from "./draft-media.js";
+import { createColorEditor } from "./color-editor.js";
+import { gradeName } from "./color-suite.js";
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -11,13 +13,27 @@ function encodeImage(bitmap, type = "image/png") {
     else reject(new Error("Could not encode the image in the requested format."));
   }, type, 0.96));
 }
-const VIDEO_EFFECTS = { deflicker: "Deflicker", interpolation: "Frame Interpolation", motionBlur: "Motion Blur", filmGrain: "Film Grain" };
-const EFFECTS = { upscale: "Upscale", colors: "Image Processing", finish: "Photo Finish", ...VIDEO_EFFECTS, downgrade: "Low quality", watermark: "Watermark" };
-const compatible = (effect, media) => media === "image" ? !(effect in VIDEO_EFFECTS) : !["colors", "finish"].includes(effect);
+const VIDEO_EFFECTS = { deflicker: "Deflicker", interpolation: "Frame Interpolation", motionBlur: "Motion Blur", colorSuite: "Color Suite", filmGrain: "Film Grain" };
+const EFFECTS = { enhanceAudio: "Enhance audio", upscale: "Upscale", colors: "Image Processing", finish: "Photo Finish", ...VIDEO_EFFECTS, downgrade: "Low quality", watermark: "Watermark", transitions: "Start & end", optimize: "Optimize" };
+const compatible = (effect, media) => media === "image" ? !["enhanceAudio", "transitions", "optimize"].includes(effect) && !(effect in VIDEO_EFFECTS) : !["colors", "finish"].includes(effect);
 const activeEffects = (value) => Object.keys(EFFECTS).filter((effect) => value?.effects?.[effect] && compatible(effect, value.mediaType));
+const optimizeOnly = post => post.mediaType === "video" && post.effects.optimize && activeEffects(post).length === 1;
 export const postUpscaler = (post) => (post.mediaType === "video" ? post.videoUpscaler : post.imageUpscaler) ?? "seedvr2";
-export const usesPostSeed = (post) => post.effects.downgrade || (post.mediaType === "video" && post.effects.filmGrain) || (post.effects.upscale && postUpscaler(post) === "seedvr2");
+export const usesPostSeed = (post) => post.effects.downgrade || (post.mediaType === "video" && (post.effects.filmGrain || post.effects.enhanceAudio)) || (post.effects.upscale && postUpscaler(post) === "seedvr2");
 const ENGINE_LABELS = { seedvr2: "SeedVR2", rtx: "NVIDIA RTX VSR", model: "Model Upscaler" };
+const OPTIMIZE_HINTS = {
+  Quality: "Light compression to retain fine detail. Already compressed clips may grow.",
+  Balanced: "A smaller file for everyday sharing. Some fine detail may soften.",
+  Compact: "Strongest compression. Check textures and fast motion for artifacts.",
+};
+const videoSize = bytes => bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+export function optimizeNote({ source_bytes: source, optimized_bytes: output } = {}) {
+  if (!(source > 0 && output > 0)) return "";
+  const percent = Math.round(Math.abs(output - source) * 100 / source);
+  const change = percent ? `${percent}% ${output < source ? "smaller" : "larger"}` : "Similar size";
+  return `Source ${videoSize(source)} → Preview ${videoSize(output)} · ${change}`;
+}
 
 function upscaleSize(width, height, value) {
   if (postUpscaler(value) === "model") return modelUpscaleSize(width, height, value.scale);
@@ -72,13 +88,14 @@ async function checkVideo(blob) {
   } finally { URL.revokeObjectURL(video.src); }
 }
 
-async function replaceFile({ kind, type, handle, file, hash }, output) {
+async function replaceFile({ kind, type, handle, file, hash }, output, onlyIfSmaller) {
   if (output?.type !== "output" || output.media_type !== kind) throw new Error("Missing processed file.");
   const response = await fetch(output.url, { cache: "no-store" });
   if (response.status !== 200) throw new Error("Could not read the processed file.");
   let blob = await response.blob();
   if (kind === "video") {
     if (!/\.mp4$/i.test(output.filename)) throw new Error("Missing processed MP4.");
+    if (onlyIfSmaller && blob.size >= file.size) return null;
     await checkVideo(blob);
   }
   else {
@@ -109,6 +126,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
   const imageEffects = $("#post-image-effects");
   let busy = false, loaded = false, loadPromise, bootstrap;
   const config = () => getSettings()?.post;
+  const refreshGrade = createColorEditor(config, onChange);
   const presets = $$("#post-model-presets input");
   const modelSelect = $("#post-upscale-model");
   let blocked = false;
@@ -138,8 +156,10 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     const pad = Math.round(Math.min(width, height) * 0.02);
     const index = WATERMARK_POSITIONS.indexOf(value.watermarkPosition);
     function offset(space, anchor) {
-      const gap = Math.min(pad, Math.floor(space / 2));
-      return [gap, Math.floor(space / 2), space - gap][anchor];
+      const center = Math.floor(space / 2);
+      const gap = Math.min(pad, center);
+      const start = [gap, center, space - gap][anchor];
+      return Math.round(start + (center - start) * value.watermarkOffset / 100);
     }
     preview.style.width = w * scale + "px";
     preview.style.height = h * scale + "px";
@@ -223,8 +243,29 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
   function syncValues() {
     for (const element of $$('[data-setting^="post."]')) {
       const value = element.dataset.setting.split(".").slice(1).reduce((object, key) => object?.[key], config());
+      if (element === document.activeElement && element.type === "number" && Number(element.value) === value) continue;
       setControl(element, value);
     }
+  }
+  for (const edge of ["start", "end"]) {
+    sliders("#post-" + edge, [
+      { key: edge + "Seconds", label: "Duration (s)", min: 0.1, max: 30, step: 0.1 },
+      { key: edge + "Black", label: edge === "start" ? "Fade from black (%)" : "Fade to black (%)", min: 1, max: 100, step: 1 },
+      { key: edge + "Blur", label: "Blur intensity (%)", min: 1, max: 100, step: 1 },
+    ], "post");
+  }
+  function transitionCaption(value) {
+    const captions = [];
+    for (const edge of ["start", "end"]) {
+      const mode = value[edge + "Mode"];
+      const sliders = $("#post-" + edge);
+      sliders.hidden = mode === "off";
+      if (sliders.hidden) continue;
+      $("#post-" + edge + "Black").closest(".slider-field").hidden = mode === "blur";
+      $("#post-" + edge + "Blur").closest(".slider-field").hidden = mode === "black";
+      captions.push(`${edge === "start" ? "Start" : "End"} ${value[edge + "Seconds"]} s`);
+    }
+    return captions.join(" · ");
   }
   function refresh() {
     const value = config();
@@ -241,6 +282,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     $("#post-replace-hint").textContent = !type ? (video ? "Only MP4 files can be replaced." : "Replacement supports PNG, JPEG and WebP.")
       : !supported ? "This browser can only save a copy."
       : checking ? "Confirm access to the original file…"
+      : overwrite.checked && optimizeOnly(value) ? "Replaces the original only if the saved file is smaller. Keep this tab open."
       : overwrite.checked ? "Overwrites the original after approval. Keep this tab open."
       : "The original stays unchanged.";
     $("#post-source-frame").hidden = !source;
@@ -260,6 +302,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       if (!url) { if (kind === "video") $(id).pause(); $(id).removeAttribute("src"); }
     }
     if (!video) $("#post-source-video").pause();
+    refreshGrade();
     drawWatermark();
     const width = video ? $("#post-source-video").videoWidth : source?.bitmap?.width, height = video ? $("#post-source-video").videoHeight : source?.bitmap?.height;
     if (source && width && height) {
@@ -269,14 +312,28 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     } else $("#post-output-size").textContent = source ? "Output size is calculated from the source when processing." : "Attach a source to see the output size.";
     $("#post-source-info").hidden = !source;
     $("#post-source-name").textContent = $("#post-source-name").title = source?.name ?? "";
-    $("#post-source-details").textContent = !source ? "" : source.bitmap ? `${width} × ${height}` : `${(source.blob.size / 1024 / 1024).toFixed(1)} MB`;
+    $("#post-source-details").textContent = !source ? "" : source.bitmap ? `${width} × ${height}` : videoSize(source.blob.size);
     const active = activeEffects(value);
     const missingRife = video && bootstrap?.catalog && !bootstrap.catalog.rife;
+    const transitions = video && transitionCaption(value);
+    const missingTransitions = active.includes("transitions") && bootstrap?.catalog && !bootstrap.catalog.transitions;
+    const missingGrade = active.includes("colorSuite") && bootstrap?.catalog && !bootstrap.catalog.colorSuite;
+    const missingOptimize = active.includes("optimize") && bootstrap?.catalog && !bootstrap.catalog.optimize;
+    $("#post-optimize-hint").textContent = OPTIMIZE_HINTS[value.optimizePreset] ?? "Restart Arcshift and reload this page to enable Optimize.";
+    $("#post-transitions-hint").textContent = !transitions ? "Choose a start or end transition."
+      : "Effects ease out from the first frame and build up to the last. Overlapping durations shrink to fit the clip.";
+    $("#post-audio-hint").textContent = value.audioLevel
+      ? "ClearVoice isolates speech. MMAudio replaces the background. Set the level to 0 for speech only."
+      : "ClearVoice keeps speech and removes the background.";
     const captions = {
+      enhanceAudio: value.audioLevel ? `Background · ${value.audioLevel}%` : "Speech only",
       deflicker: `Exposure smoothing · ${value.deflickerStrength}%`,
       interpolation: missingRife ? "RIFE · Setup needed" : `RIFE · ${value.targetFps} fps`,
       motionBlur: `Shutter angle · ${value.shutterAngle}°`,
+      colorSuite: value.grade && `${gradeName(value.grade)} · ${value.grade.mix}%`,
       filmGrain: `Monochrome · ${value.grainAmount}%`,
+      transitions: transitions || "Choose a start or end transition",
+      optimize: value.optimizePreset ? `${value.optimizePreset} · H.264 MP4` : "Restart Arcshift to enable",
       watermark: sources.watermark ? `${positionName(value.watermarkPosition)} · ${value.watermarkSize}%` : "Choose a logo or image",
     };
     imageEffects.inert = video;
@@ -310,6 +367,8 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     const status = active.length ? `${active.length} ${active.length === 1 ? "effect" : "effects"} enabled · One job` : `Enable an effect to process this ${value.mediaType}.`;
     if ($("#post-stack-status").textContent !== status) $("#post-stack-status").textContent = status;
     const effectNodes = {
+      enhanceAudio: ["ArcshiftEnhanceVideoAudio"],
+      optimize: [],
       upscale: rtx ? ["RTXVideoSuperResolution"] : model ? ["UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale"]
         : ["SeedVR2VideoUpscaler", "SeedVR2LoadDiTModel", "SeedVR2LoadVAEModel", "GetImageSize", "ComfyMathExpression"],
       downgrade: [video ? "ArcshiftLowQualityVideo" : "ArcshiftLowQualityImage"],
@@ -326,9 +385,13 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     }
     const missingNodes = bootstrap?.catalog ? [...new Set(required)].filter((name) => !bootstrap.catalog.nodes.includes(name) && name !== "RTXVideoSuperResolution") : [];
     const needRife = missingRife && active.includes("interpolation");
-    blocked = (active.includes("watermark") && !sources.watermark) || !!needRife || missingNodes.length > 0 || ((missingModel || missingRtx) && active.includes("upscale"));
-    $("#post-node-notice").hidden = !missingNodes.length && !needRife;
+    blocked = (active.includes("watermark") && !sources.watermark) || !!needRife || missingNodes.length > 0 || ((missingModel || missingRtx) && active.includes("upscale"))
+      || (active.includes("transitions") && !transitions) || !!missingTransitions || !!missingGrade || !!missingOptimize;
+    $("#post-node-notice").hidden = !missingNodes.length && !needRife && !missingTransitions && !missingGrade && !missingOptimize;
     $("#post-node-notice").textContent = needRife ? "Install ComfyUI Frame Interpolation with RIFE VFI and rife49.pth, then restart ComfyUI."
+      : missingTransitions ? "Restart ComfyUI through Arcshift to load Start & end."
+      : missingGrade ? "Restart ComfyUI through Arcshift to load Color Suite."
+      : missingOptimize ? "Restart ComfyUI through Arcshift to load Optimize."
       : missingNodes.length ? `Restart ComfyUI to load: ${missingNodes.join(", ")}.` : "";
     onBusyChange();
   }
@@ -413,12 +476,20 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       $("#post-replace-result").hidden = true;
       if (!overwrite.checked) return;
       const kind = config().mediaType, source = sources[kind], target = destination;
+      const onlyIfSmaller = optimizeOnly(config());
       if (target?.kind !== kind) throw new Error("Allow access to the original file first.");
       resetOverwrite();
       refresh();
       return async (output) => {
-        const blob = await replaceFile(target, output);
+        const blob = await replaceFile(target, output, onlyIfSmaller);
         if (sources[kind] !== source) return;
+        if (!blob) {
+          if (config()?.mediaType === kind) {
+            $("#post-replace-result").textContent = "Copy saved. Original kept because the copy was not smaller.";
+            $("#post-replace-result").hidden = false;
+          }
+          return;
+        }
         const name = target.file.name;
         const bitmap = kind === "image" ? await createImageBitmap(blob).catch(() => null) : null;
         if (sources[kind] !== source) { bitmap?.close(); return; }
@@ -437,7 +508,10 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     label: ({ post }) => `${post.mediaType === "video" ? "Video" : "Image"} · ${activeEffects(post).map((effect) => effect === "upscale" ? ENGINE_LABELS[postUpscaler(post)] : EFFECTS[effect]).join(" + ")}`,
     disabled: (element) => (config().mediaType === "video" && !!element.closest("[data-post-image-effect]"))
       || (config().mediaType !== "video" && !!element.closest("[data-post-video]"))
+      || (!config().optimizePreset && !!element.closest('[data-post-effect="optimize"]'))
+      || !!element.closest('[data-post-effect-options="transitions"] [hidden]')
       || !!element.closest("#post-seedvr-options, #post-rtx-options, #post-image-engine, #post-model-options")?.hidden
+      || (!config().audioLevel && ["post.audioMode", "post.audioDescription"].includes(element.dataset.setting))
       || (element.name === "post-model-preset" && !element.value)
       || (element === modelSelect && !bootstrap?.catalog?.upscaleModels?.length)
       || (element.dataset.setting === "post.seed" && config().randomSeed) || !!element.closest("#post-seed-row")?.hidden
@@ -453,6 +527,10 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       if (path === "post.mediaType") { resetOverwrite(); $("#post-replace-result").hidden = true; error(); }
       if (path === "post.look") [config().blur, config().blockiness, config().noise, config().motion_smearing] = bootstrap.postFields.looks[config().look];
       const effect = effectRows.find((row) => path === `post.effects.${row.dataset.postEffect}`);
+      if (path === "post.effects.colorSuite" && config().effects.colorSuite &&
+          (!config().grade.mix || gradeName(config().grade) === "Original")) {
+        config().grade = { ...bootstrap.defaults.post.grade };
+      }
       if (effect && config().effects[effect.dataset.postEffect]) effect.querySelector("details").open = true;
       syncValues(); refresh();
     },
@@ -460,10 +538,14 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       bootstrap = data;
       if (destination && destination.kind !== config().mediaType) resetOverwrite();
       sliders("#post-colors", data.postFields.colors, "post.colors"); sliders("#post-low", data.postFields.low, "post");
+      sliders("#post-audio-level", [{ key: "audioLevel", label: "Background level (%)", min: 0, max: 100, step: 1 }], "post");
       sliders("#post-deflicker", [{ key: "deflickerStrength", label: "Strength", min: 1, max: 100, step: 1 }], "post");
       sliders("#post-motionBlur", [{ key: "shutterAngle", label: "Shutter angle (°)", min: 1, max: 360, step: 1 }], "post");
       sliders("#post-filmGrain", [{ key: "grainAmount", label: "Amount", min: 1, max: 100, step: 1 }], "post");
-      sliders("#post-watermark-size", [{ key: "watermarkSize", label: "Width (%)", min: 1, max: 100, step: 1 }], "post");
+      sliders("#post-watermark-size", [
+        { key: "watermarkSize", label: "Width (%)", min: 1, max: 100, step: 1 },
+        { key: "watermarkOffset", label: "Offset toward center (%)", min: 0, max: 100, step: 1 },
+      ], "post");
       const value = config(), catalog = data.catalog;
       renderUpscaleModels();
       const scale = $("#post-scale"); scale.value = value.scale; value.scale = scale.valueAsNumber;
@@ -481,7 +563,8 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     async prepare(snapshot) {
       const kind = snapshot.post.mediaType, source = sources[kind];
       if (!source || busy) throw new Error("Attach a source file first.");
-      for (const key of Object.keys(EFFECTS)) if (!compatible(key, kind)) snapshot.post.effects[key] = false;
+      for (const key of Object.keys(snapshot.post.effects)) if (!compatible(key, kind)) snapshot.post.effects[key] = false;
+      if (!snapshot.post.effects.enhanceAudio || !snapshot.post.audioLevel) snapshot.post.audioDescription = "";
       async function upload(media, file) {
         const blob = media === "image" ? await encodeImage(file.bitmap) : file.blob;
         const response = await fetch(`/api/post-upload?kind=${media}&panel=post`, { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob, signal: AbortSignal.timeout(120_000) });

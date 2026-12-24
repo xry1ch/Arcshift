@@ -6,7 +6,7 @@ from importlib import import_module
 import nodes
 
 _NODE_MODULES = (
-    ("soundtrack", ("ArcshiftEnhanceAudio",)),
+    ("soundtrack", ("ArcshiftLastVideoFrame", "ArcshiftEnhanceVideoAudio", "ArcshiftSaveEnhancedAudio")),
     ("image_approval", ("ArcshiftImageApproval", "ArcshiftVideoApproval", "ArcshiftPreviewImage")),
     ("image_prompt", ("ArcshiftPromptTrigger",)),
     ("save_image_minimal", ("ArcshiftSaveImageMinimal",)),

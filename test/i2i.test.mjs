@@ -11,7 +11,7 @@ import { CATALOG, createImageLibraryFixture, createMockComfy } from "./mock-comf
 import { makePng } from "./png.mjs";
 
 const asset = { name: `workflow-studio-${"a".repeat(64)}.png`, width: 640, height: 480 };
-const settings = (extra = {}) => ({ ...structuredClone(I2I_DEFAULTS), gridEnabled: true, prompt: "A sunlit garden", source: "pasted/portrait.png", ...extra });
+const settings = (extra = {}) => ({ ...structuredClone(I2I_DEFAULTS), character: { ...I2I_DEFAULTS.character, model: CATALOG.visionModels[0] }, gridEnabled: true, prompt: "A sunlit garden", source: "pasted/portrait.png", ...extra });
 
 test("I2I encodes and center-crops the source, keeps KREA settings and always approves before saving", () => {
   for (const gridEnabled of [true, false]) for (const characterEnabled of [true, false]) {
@@ -68,6 +68,8 @@ test("Character Prompt supports a blank manual prompt, replacements, extra direc
 test("I2I validates image paths, LM connection, dimensions and required nodes before submission", () => {
   for (const name of ["image.png", "../image.png", "pasted/../image.png", "pasted//image.png", "pasted/C:/image.png", "pasted\\image.png", "pasted/image\0.png"]) assert.throws(() => libraryImageName(name));
   for (const extra of [{ gridEnabled: "true" }, { width: 16384, height: 16384 }, { denoise: 1.1 }, { gridEnabled: false }]) assert.throws(() => buildI2iPrompt(settings(extra), CATALOG));
+  assert.equal(I2I_DEFAULTS.character.model, "");
+  assert.throws(() => buildI2iPrompt(settings({ characterEnabled: true, character: I2I_DEFAULTS.character }), CATALOG), /Select a vision model/);
   const values = settings({ characterEnabled: true });
   for (const server_url of ["http://example.com:1234", "file:///C:/image", "http://user:pass@127.0.0.1:1234", "http://127.0.0.1:1234/path"]) assert.throws(() => buildI2iPrompt({ ...values, character: { ...values.character, server_url } }, CATALOG), /local LM Studio/);
   assert.throws(() => buildI2iPrompt(values, { ...CATALOG, nodes: CATALOG.nodes.filter((node) => node !== "ArcshiftCharacterPrompt") }), /Missing ComfyUI nodes/);

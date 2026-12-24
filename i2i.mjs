@@ -23,7 +23,7 @@ export const I2I_DEFAULTS = {
   finish: { ...Object.fromEntries(FINISH_FIELDS.map(({ key }) => [key, finish[key]])), seed: finish.seed, randomSeed: finish.control_after_generate === "randomize" },
   gridEnabled: false, gridImage: "", characterEnabled: false,
   character: Object.fromEntries([
-    "model", "character_trigger", "character_info", "nsfw_level", "identity_mode", "output_style", "prompt_detail",
+    "model", "character_trigger", "character_info", "identity_mode", "output_style", "prompt_detail",
     "additional_instructions", "server_url", "api_token", "temperature", "max_output_tokens", "timeout_seconds", "manual_model", "unload_model_after_use",
     ...CHARACTER_SECTIONS.flatMap(({ ignore, override }) => [ignore, override]),
   ].map((key) => [key, character[key]])),
@@ -57,7 +57,6 @@ export function buildI2iPrompt(settings, catalog, asset) {
     inputs.identity_mode = choice(config.identity_mode, ["prepend_exact", "model_integrates"], "Identity handling");
     inputs.output_style = choice(config.output_style, ["natural_language", "hybrid", "booru_tags"], "Prompt format");
     inputs.prompt_detail = choice(config.prompt_detail, ["balanced", "precise_reconstruction"], "Prompt detail");
-    inputs.nsfw_level = number(config.nsfw_level, "NSFW intensity", 0, 100, true);
     inputs.temperature = number(config.temperature, "Creativity", 0, 1);
     inputs.max_output_tokens = number(config.max_output_tokens, "Maximum prompt tokens", 64, 2048, true);
     inputs.timeout_seconds = number(config.timeout_seconds, "Timeout", 10, 1800, true);

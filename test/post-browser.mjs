@@ -87,7 +87,9 @@ try {
   await media("Image").check();
   assert.equal(await effect("upscale").isChecked(), false);
   assert.deepEqual(await page.locator("[data-post-effect]").evaluateAll((modules) => modules.map((module) => module.dataset.postEffect)),
-    ["upscale", "colors", "finish", "deflicker", "interpolation", "motionBlur", "filmGrain", "downgrade", "watermark"], "The order matches the processing order");
+    ["enhanceAudio", "upscale", "colors", "finish", "deflicker", "interpolation", "motionBlur", "colorSuite", "filmGrain", "downgrade", "watermark", "transitions", "optimize"], "The order matches the processing order");
+  assert.equal(await effect("transitions").isVisible(), false);
+  assert.equal(await effect("optimize").isVisible(), false);
   const postSeed = page.locator('[data-setting="post.seed"]');
   const randomPostSeed = page.getByRole("switch", { name: "Randomize seed", exact: true });
   const legacySettings = await page.request.post(origin + "/api/workspace/state", { data: {
@@ -126,6 +128,16 @@ try {
   await page.locator('#post-watermark-position input[value="bottom-right"]').check();
   const last = await mark.boundingBox();
   assert.ok(last.x > first.x && last.y > first.y);
+  const inset = page.locator('[data-setting="post.watermarkOffset"][type="number"]');
+  await inset.fill("50");
+  const halfway = await mark.boundingBox();
+  await inset.fill("100");
+  const center = await mark.boundingBox();
+  assert.ok(last.x > halfway.x && halfway.x > center.x && last.y > halfway.y && halfway.y > center.y);
+  assert.ok(Math.abs(center.x - (first.x + last.x) / 2) < 2 && Math.abs(center.y - (first.y + last.y) / 2) < 2);
+  if (process.env.STUDIO_QA_ARTIFACTS) await page.locator('[data-post-effect="watermark"]').screenshot({
+    path: join(process.env.STUDIO_QA_ARTIFACTS, "watermark-offset.png"), animations: "disabled",
+  });
   await page.click("#post-watermark-remove");
   assert.equal(await mark.isVisible(), false);
   await effect("watermark").uncheck();
@@ -312,7 +324,93 @@ try {
   });
   assert.equal(await page.locator("#generate").isDisabled(), true);
   assert.deepEqual(await page.locator("[data-post-effect]:visible").evaluateAll((modules) => modules.map((module) => module.dataset.postEffect)),
-    ["upscale", "deflicker", "interpolation", "motionBlur", "filmGrain", "downgrade", "watermark"], "Video only displays compatible effects");
+    ["enhanceAudio", "upscale", "deflicker", "interpolation", "motionBlur", "colorSuite", "filmGrain", "downgrade", "watermark", "transitions", "optimize"], "Video only displays compatible effects");
+  const mockVideoPicker = () => page.evaluate((base64) => {
+    const file = new File([Uint8Array.fromBase64(base64)], "sample.mp4");
+    window.showOpenFilePicker = async () => [{
+      name: file.name, requestPermission: async () => "granted", getFile: async () => file,
+      createWritable: async () => ({
+        write: async (result) => { window.writtenBytes = result.size; },
+        close: async () => { window.closedWriter = true; },
+      }),
+    }];
+  }, clip.toString("base64"));
+  await mockVideoPicker();
+  await effect("optimize").check();
+  const compression = page.getByRole("group", { name: "Compression preset" });
+  assert.ok(await compression.getByRole("radio", { name: "Quality" }).isChecked());
+  await compression.getByRole("radio", { name: "Compact" }).check();
+  assert.match(await page.textContent("#post-optimize-hint"), /Strongest/);
+  await page.check("#post-replace-original");
+  await waitFor(() => page.isEnabled("#post-replace-original"));
+  assert.match(await page.textContent("#post-replace-hint"), /only if/);
+  if (process.env.STUDIO_QA_ARTIFACTS) await page.locator('[data-post-effect="optimize"]').screenshot({
+    path: join(process.env.STUDIO_QA_ARTIFACTS, "post-optimize.png"), animations: "disabled",
+  });
+  const optimized = await submit();
+  assert.equal(mock.jobs.get(optimized).graph["47"].inputs.optimize_crf, 24);
+  mock.jobs.get(optimized).status = "approval";
+  await page.locator("#result-note").filter({ hasText: "Similar size" }).waitFor();
+  await effect("optimize").uncheck();
+  await approve(optimized);
+  await page.locator("#post-replace-result").filter({ hasText: "Original kept" }).waitFor();
+  assert.equal(await page.evaluate(() => window.writtenBytes), undefined);
+  await effect("colorSuite").check();
+  await page.locator("#grade-frame").press("End");
+  await page.locator("#grade-frame").press("Home");
+  await page.locator("#grade-open").click();
+  const editor = page.locator("#grade-dialog");
+  await page.locator("#grade-seek").press("ArrowRight");
+  await waitFor(() => page.locator("#post-source-video").evaluate(v => v.currentTime > 0 && !v.seeking));
+  assert.equal(await editor.locator("#grade-presets button").count(), 12);
+  await editor.getByRole("button", { name: "Teal & gold" }).click();
+  await page.locator("#grade-compare").check();
+  await page.locator("#grade-split").press("ArrowLeft");
+  await editor.getByRole("radio", { name: "Color", exact: true }).check();
+  await page.locator("#grade-vibrance-range").press("ArrowRight");
+  await page.locator("#grade-name").filter({ hasText: "Custom" }).waitFor();
+  if (process.env.STUDIO_QA_ARTIFACTS) await editor.screenshot({
+    path: join(process.env.STUDIO_QA_ARTIFACTS, "color-suite.png"), animations: "disabled",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+  await editor.getByRole("radio", { name: "Toning" }).check();
+  await page.locator("#grade-vignette-range").press("ArrowRight");
+  if (process.env.STUDIO_QA_ARTIFACTS) await editor.screenshot({
+    path: join(process.env.STUDIO_QA_ARTIFACTS, "color-suite-mobile.png"), animations: "disabled",
+  });
+  await page.setViewportSize({ width: 1800, height: 1050 });
+  await page.locator("#grade-apply").click();
+  await page.locator("#grade-open").click();
+  await page.locator("#grade-reset").click();
+  await editor.getByRole("button", { name: "Cancel" }).click();
+  const graded = await submit();
+  assert.equal(JSON.parse(mock.jobs.get(graded).graph.video_effects.inputs.color_grade).vibrance, 0.01);
+  await approve(graded, false);
+  await effect("colorSuite").uncheck();
+  await effect("transitions").check();
+  const transitions = page.locator('[data-post-effect="transitions"]');
+  const mode = (edge, value) => transitions.locator(`[name="post-${edge}"][value="${value}"]`);
+  assert.ok(await mode("start", "black").isChecked());
+  assert.equal(await page.isVisible("#post-startBlur"), false);
+  await mode("start", "off").check();
+  await mode("end", "off").check();
+  assert.ok(await page.isDisabled("#generate"));
+  await mode("start", "both").check();
+  await mode("end", "blur").check();
+  await page.fill('[data-setting="post.startSeconds"][type=number]', "1.5");
+  await page.locator("#post-endBlur").press("ArrowLeft");
+  assert.equal(await page.isVisible("#post-endBlack"), false);
+  if (process.env.STUDIO_QA_ARTIFACTS) await transitions.screenshot({
+    path: join(process.env.STUDIO_QA_ARTIFACTS, "post-transitions.png"), animations: "disabled",
+  });
+  const fade = await submit();
+  assert.deepEqual(mock.jobs.get(fade).graph.transitions.inputs, {
+    video: ["source", 0], deflicker: 0, fps: 0, shutter: 0, grain: 0, seed: 0,
+    start_seconds: 1.5, start_black: 100, start_blur: 60, end_seconds: 1, end_blur: 59,
+  });
+  await approve(fade, false);
+  await effect("transitions").uncheck();
   assert.equal(await postFinish.isVisible(), false);
   await media("Image").check();
   assert.equal(await effect("finish").isChecked(), true);
@@ -323,7 +421,16 @@ try {
   await openEffect("upscale");
   const dimensions = await page.locator("#post-source-video").evaluate((video) => `${video.videoWidth} × ${video.videoHeight} →`);
   assert.ok((await page.locator("#post-output-size").textContent()).startsWith(dimensions));
+  await effect("enhanceAudio").check();
+  if (process.env.STUDIO_QA_ARTIFACTS) await page.locator('[data-post-effect="enhanceAudio"]').screenshot({
+    path: join(process.env.STUDIO_QA_ARTIFACTS, "post-enhance-audio.png"), animations: "disabled",
+  });
+  await page.locator("#post-audioLevel").press("Home");
+  assert.equal(await page.isDisabled('[data-setting="post.audioDescription"]'), true);
   const videoUpscale = await submit();
+  assert.equal(mock.jobs.get(videoUpscale).graph.enhance_audio.inputs.level, 0);
+  assert.deepEqual(mock.jobs.get(videoUpscale).graph.components.inputs.video, ["enhance_audio", 0]);
+  await effect("enhanceAudio").uncheck();
   assert.equal(mock.jobs.get(videoUpscale).graph.upscale_size.inputs["values.c"], 1.5);
   assert.equal(mock.jobs.get(videoUpscale).graph.upscale.inputs.seed, upscaleSeed);
   assert.equal(mock.jobs.get(videoUpscale).graph.processed.class_type, "CreateVideo");
@@ -386,16 +493,7 @@ try {
   await page.locator("#preview-video").waitFor({ state: "visible" });
   await waitFor(() => page.locator("#post-source-video").evaluate((video) => video.readyState > 0));
   assert.equal(await page.isChecked("#post-replace-original"), false);
-  await page.evaluate((base64) => {
-    const file = new File([Uint8Array.fromBase64(base64)], "sample.mp4");
-    window.showOpenFilePicker = async () => [{
-      name: file.name, requestPermission: async () => "granted", getFile: async () => file,
-      createWritable: async () => ({
-        write: async (result) => { window.writtenBytes = result.size; },
-        close: async () => { window.closedWriter = true; },
-      }),
-    }];
-  }, clip.toString("base64"));
+  await mockVideoPicker();
   await page.check("#post-replace-original");
   await waitFor(() => page.isEnabled("#post-replace-original"));
   assert.equal(await page.isChecked("#post-replace-original"), true);

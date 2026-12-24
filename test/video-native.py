@@ -312,6 +312,33 @@ async def check(directory):
     _save_video_preview(InputImpl.VideoFromFile(tagged_path), directory, "review.mp4")
     from comfy_nodes.arcshift_workflows import video_effects
     effects = ARCSHIFT_WORKFLOW_NODES["ArcshiftVideoEffects"]().apply
+    folder_paths.set_temp_directory(directory)
+    review = ARCSHIFT_WORKFLOW_NODES["ArcshiftVideoApproval"]()
+    def packets(path):
+        with av.open(str(path)) as clip:
+            return [(p.stream.type, bytes(p)) for p in clip.demux() if p.size]
+
+    original = InputImpl.VideoFromFile(tagged_path)
+    streamed, = effects(original, 0, 0, 0, 0, 0, end_seconds=0.1, end_black=100, optimize_crf=20)
+    for candidate in (original, streamed, NativeVideo.execute().result[0]):
+        with patch.object(review, "review_images") as approve:
+            await review.review_video(candidate, optimize_crf=20, source_bytes=Path(tagged_path).stat().st_size,
+                                      enhanced_prompt="A boat on a pond.")
+            assert approve.call_args.kwargs["enhanced_prompt"] == "A boat on a pond."
+            preview_file = approve.call_args.args[0]
+            details = approve.call_args.kwargs["preview_images"][0]
+        preview_path = Path(directory) / details["filename"]
+        assert details["optimized_bytes"] == preview_path.stat().st_size
+        assert details["source_bytes"] == Path(tagged_path).stat().st_size
+        if candidate is streamed:
+            assert packets(streamed.get_stream_source()) == packets(preview_path)
+        saved_path = str(Path(directory) / "optimized.mp4")
+        preview_file.save_to(saved_path, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+        assert packets(saved_path) == packets(preview_path)
+        with av.open(saved_path) as saved:
+            assert tag.keys().isdisjoint(saved.metadata)
+            assert saved.streams.video[0].average_rate == 24 and len(saved.streams.audio) == 1
+            assert sum(1 for _ in saved.decode(video=0)) == 6
     stamp = ARCSHIFT_WORKFLOW_NODES["ArcshiftImageWatermark"]().apply
     logo = torch.ones(1, 16, 32, 4)
     logo[..., 3] = 0.5
@@ -323,6 +350,25 @@ async def check(directory):
         assert marked[..., 3].sum().isclose(torch.tensor(100.)) and not blank.any()
     marked, = effects(InputImpl.VideoFromFile(tagged_path), 0, 0, 0, 0, 0, logo, "center", 30)
     assert marked.get_frame_count() == 6 and marked.get_components().audio["sample_rate"] == 48000
+    invert = json.dumps({"curves": [257 * i for i in reversed(range(256)) for _ in range(3)],
+                         "matrix": torch.eye(3).tolist(), "mix": 1, "vibrance": 0, "vignette": 0})
+    graded, = effects(InputImpl.VideoFromFile(tagged_path), 0, 0, 0, 0, 0, color_grade=invert)
+    graded_parts = graded.get_components()
+    before = InputImpl.VideoFromFile(tagged_path).get_components()
+    assert graded_parts.frame_rate == before.frame_rate and graded_parts.audio["sample_rate"] == 48000
+    assert torch.allclose(graded_parts.images.mean((1, 2, 3)), 1 - before.images.mean((1, 2, 3)), atol=0.03)
+    faded, = effects(InputImpl.VideoFromFile(tagged_path), 0, 0, 0, 0, 0, logo, "center", 30,
+                     start_seconds=1, start_black=100, end_seconds=1, end_black=100)
+    parts = faded.get_components()
+    assert len(parts.images) == 6 and parts.audio["sample_rate"] == 48000
+    assert parts.images[[0, -1]].max() < 0.05 and parts.images[2].mean() > 0.3
+    pattern = torch.arange(65).remainder(2).float().view(1, 1, 65, 1).expand(9, 64, 65, 3).contiguous()
+    pattern_clip = InputImpl.VideoFromComponents(Types.VideoComponents(images=pattern, frame_rate=Fraction(10)))
+    changed = effects(pattern_clip, 0, 0, 0, 0, 0, start_seconds=0.2, start_blur=100,
+                      end_seconds=0.4, end_black=50, end_blur=100)[0].get_components().images
+    assert changed[0].std() < changed[1].std() < changed[2].std()
+    assert torch.equal(changed[2:5], pattern[2:5]) and changed[-1].std() < 0.01
+    assert abs(changed[-1].mean() - 0.25) < 0.01 and pattern[0].max() == 1
     def linear_rife(batch, multiplier):
         samples = [a + (b - a) * (step / multiplier)
                    for a, b in zip(batch, batch[1:]) for step in range(multiplier)]
@@ -338,6 +384,9 @@ async def check(directory):
         b = effects(source_video, 60, 48, 180, 20, 42)[0].get_components()
         assert len(a.images) == 12 and torch.equal(a.images, b.images)
         assert torch.equal(a.audio["waveform"], source_video.get_components().audio["waveform"])
+        fade = effects(source_video, 0, 48, 0, 0, 0, end_seconds=0.125, end_black=100)[0].get_components()
+        assert len(fade.images) == 12 and not fade.images[-1].any()
+        assert torch.allclose(fade.images[-4], source_video.get_components().images[4] * 0.5)
         # A hard cut straddling a batch boundary must never dissolve into gray.
         sequence = [(torch.full((1, 1, 1), float(i >= 25)).numpy(), i in (0, 25)) for i in range(61)]
         for ratio in (Fraction(5, 2), Fraction(1001, 400), Fraction(2)):
@@ -385,6 +434,8 @@ async def check(directory):
         images=ramp, frame_rate=Fraction(50),
         audio={"waveform": tone, "sample_rate": 48000})).save_to(
         portrait, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+    last, = ARCSHIFT_WORKFLOW_NODES["ArcshiftLastVideoFrame"]().load("portrait.mp4", "")
+    assert last.shape == (1, 96, 64, 3) and last.mean() > 0.99
     prepare = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3VideoReference"]().prepare
     with patch.object(InputImpl.VideoFromFile, "get_components", side_effect=AssertionError("full decode")):
         reference = InputImpl.VideoFromFile(portrait)
@@ -424,7 +475,12 @@ async def check(directory):
         assert all(0 < end - start <= 8 * soundtrack.RATE for start, end in sections)
         assert all(a[1] - b[0] == soundtrack.OVERLAP for a, b in zip(sections, sections[1:]))
     with patch.object(soundtrack, "clearvoice", return_value=lambda audio: audio["waveform"][0, 0]):
-        mixed = soundtrack.ArcshiftEnhanceAudio().save("import.mp4", "", 0, False, "", 42, "EnhancedAudio", False)
+        node = soundtrack.ArcshiftEnhanceVideoAudio()
+        preview, = node.enhance(0, False, "", 42, filename="import.mp4")
+        assert not list(Path(directory).glob("EnhancedAudio*.mp4"))
+        uploaded, = node.enhance(0, False, "", 42, video=InputImpl.VideoFromFile(test_clip))
+        assert uploaded.get_dimensions() == preview.get_dimensions()
+        mixed = soundtrack.ArcshiftSaveEnhancedAudio().save(preview, "EnhancedAudio", True, {"test": 1})
     with av.open(str(Path(directory) / mixed["ui"]["images"][0]["filename"])) as enhanced:
         assert enhanced.streams.video[0].frames == 60
         assert enhanced.streams.audio[0].duration == 96000

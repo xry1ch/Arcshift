@@ -28,6 +28,75 @@ function words(value) {
   return [...new Set(value.split(/[,\n]/).map(s => s.trim()).filter(Boolean))];
 }
 
+function triggerCopier(hint) {
+  const instructions = hint.textContent;
+  let timer;
+  return async (value) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      hint.textContent = "Copied";
+    } catch { hint.textContent = "Copy failed"; }
+    clearTimeout(timer);
+    timer = setTimeout(() => { hint.textContent = instructions; }, 1350);
+  };
+}
+
+function triggerButton(word, copy) {
+  const button = $("#lora-trigger").content.firstElementChild.cloneNode(true);
+  button.querySelector("span").textContent = word;
+  button.title = "Copy " + word;
+  button.onclick = () => copy(word);
+  return button;
+}
+
+let library;
+function refreshWords(entries) {
+  library = entries;
+  for (const item of document.querySelectorAll(".lora-words")) {
+    item.hidden = !entries[item.dataset.path]?.triggerWords;
+  }
+}
+
+export function loraWords(name) {
+  const item = $("#lora-words").content.firstElementChild.cloneNode(true);
+  const path = item.dataset.path = normalized(name);
+  if (!library) {
+    library = {};
+    api(endpoint).then(refreshWords).catch(() => { library = null; });
+  }
+  item.hidden = !library[path]?.triggerWords;
+  const icon = item.querySelector(".lora-tags"), card = item.querySelector("[popover]");
+  const list = card.querySelector(".lora-words-list"), all = card.querySelector("button");
+  const copy = triggerCopier(card.querySelector("[role=status]"));
+  icon.setAttribute("aria-label", "Trigger words · " + loraTitle(name));
+  icon.popoverTargetElement = card;
+  card.onbeforetoggle = (event) => {
+    if (event.newState !== "open") return;
+    const tags = words(library[path].triggerWords);
+    list.replaceChildren(...tags.map(word => triggerButton(word, copy)));
+    all.hidden = tags.length < 2;
+    all.onclick = () => copy(tags.join(", "));
+  };
+  let timer;
+  function show() {
+    clearTimeout(timer);
+    if (!card.matches(":popover-open")) card.showPopover({ source: icon });
+  }
+  item.onpointerenter = (event) => { if (event.pointerType !== "touch") show(); };
+  item.onpointerleave = () => {
+    timer = setTimeout(() => {
+      if (!item.querySelector(":focus-visible")) card.hidePopover();
+    }, 180);
+  };
+  icon.onfocus = (event) => {
+    if (!card.contains(event.relatedTarget) && icon.matches(":focus-visible")) show();
+  };
+  item.onfocusout = (event) => {
+    if (!item.contains(event.relatedTarget)) card.hidePopover();
+  };
+  return item;
+}
+
 export function setupLoraPicker(request, deleted, syncSelectionIndicator) {
   api = request;
   const editor = $("#lora-editor"), confirmation = $("#lora-confirm");
@@ -56,7 +125,7 @@ export function setupLoraPicker(request, deleted, syncSelectionIndicator) {
   const url = $("#lora-url");
   const input = $("#lora-triggers"), all = $("#lora-copy-all");
   const hint = $("#lora-trigger-hint"), instructions = hint.textContent;
-  let copyTimer;
+  const copyText = triggerCopier(hint);
   const status = $("#lora-import-status"), load = $("#lora-import"), next = $("#lora-next-cover");
   const save = editor.querySelector("[type=submit]");
   let serial = 0, timer, nextIndex, autoWords, autoCover;
@@ -68,24 +137,10 @@ export function setupLoraPicker(request, deleted, syncSelectionIndicator) {
     if (src) preview.src = src;
     else preview.removeAttribute("src");
   }
-  async function copyText(value) {
-    try {
-      await navigator.clipboard.writeText(value);
-      hint.textContent = "Copied";
-    } catch { hint.textContent = "Copy failed"; }
-    clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => { hint.textContent = instructions; }, 1350);
-  }
   const triggers = createTagInput({
     input, add: $("#lora-trigger-add"), list: $("#lora-trigger-list"), status: $("#lora-trigger-status"),
     parse: words,
-    label(word) {
-      const button = $("#lora-trigger").content.firstElementChild.cloneNode(true);
-      button.querySelector("span").textContent = word;
-      button.title = "Copy " + word;
-      button.onclick = () => copyText(word);
-      return button;
-    },
+    label: word => triggerButton(word, copyText),
     validate: items => items.join(", ").length > input.maxLength ? "Trigger words can contain up to 4096 characters in total." : "",
     onChange() { autoWords = false; all.hidden = !triggers.values.length; },
   });
@@ -323,6 +378,7 @@ export async function pickLora(choices, current, onPick) {
     button.onclick = () => { dialog.close(); onPick(name); };
     function update(next, selector) {
       entries[normalized(name)] = next;
+      refreshWords(entries);
       cards.delete(name);
       sortChoices();
       if (!next) renderFolders();
@@ -381,7 +437,7 @@ export async function pickLora(choices, current, onPick) {
   options.style.height = "";
   dialog.showModal();
   $("#lora-results").value = "Loading…";
-  try { entries = await api(endpoint); }
+  try { entries = await api(endpoint); refreshWords(entries); }
   catch (failure) { editable = false; report(error, failure.message); }
   if (!dialog.open || dialog.onclose !== close) return;
   search.readOnly = false;

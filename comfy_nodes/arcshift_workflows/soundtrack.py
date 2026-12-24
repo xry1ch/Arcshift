@@ -1,7 +1,10 @@
-"""Enhance an approved H3 clip or Director render, copying the original video packets."""
+"""Enhance speech and optionally replace the background before video approval."""
 import json
 import math
 import os
+import shutil
+import tempfile
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +16,7 @@ import nodes
 import torch
 from comfy import model_management as mm
 from comfy.utils import ProgressBar
+from comfy_api.latest import InputImpl
 from torchaudio.functional import resample
 
 from .h3_continuation import _clip_audio, _sample_frames
@@ -63,7 +67,7 @@ def frames(path, begin, duration):
         images = [torch.from_numpy(frame.to_ndarray(width=384, height=384, format="rgb24"))
                   for frame in _sample_frames(source, begin, count, fps=25)]
     if not images:
-        raise ValueError("Could not read the approved video.")
+        raise ValueError("Could not read the video.")
     images.extend([images[-1]] * (count - len(images)))
     return torch.stack(images).float().div_(255)
 
@@ -94,7 +98,7 @@ def soundtrack(path, length, level, follow_motion, description, seed, model, fea
             begin, duration = start / RATE, (end - start) / RATE
             audio = _clip_audio(source, begin, duration)
             if audio is None:
-                raise ValueError("The saved video has no audio to enhance.")
+                raise ValueError("The video has no audio to enhance.")
             samples = fit(enhance(audio), end - start)
             if sampler:
                 effects, = sampler.sample(mmaudio_model=model, feature_utils=features, seed=seed + i,
@@ -117,9 +121,7 @@ def soundtrack(path, length, level, follow_motion, description, seed, model, fea
 def remux(path, output, options):
     with av.open(str(path)) as source:
         stream = source.streams.video[0]
-        length = round(stream.duration * stream.time_base * RATE)
-        if length < RATE // 2 or length > 256 * 16 * RATE:
-            raise ValueError("Choose a saved H3 clip or Director sequence.")
+        length = audio_length(source)
         picture = output.add_stream_from_template(stream)
         sound = output.add_stream("aac", rate=RATE)
         sound.layout = "stereo"
@@ -140,15 +142,99 @@ def remux(path, output, options):
         output.mux(sound.encode())
 
 
-class ArcshiftEnhanceAudio:
+def audio_length(source):
+    stream = source.streams.video[0]
+    duration = stream.duration * stream.time_base if stream.duration else (source.duration or 0) / av.time_base
+    length = round(duration * RATE)
+    if not RATE // 2 <= length <= 256 * 16 * RATE:
+        raise ValueError("Choose a video between 0.5 and 4096 seconds long.")
+    if not source.streams.audio:
+        raise ValueError("The video has no audio to enhance.")
+    return length
+
+
+def _saved_video_path(filename, subfolder):
+    root = Path(folder_paths.get_output_directory()).resolve()
+    relative = Path(subfolder) / filename
+    if relative.anchor or ".." in relative.parts or ":" in str(relative) or relative.suffix.lower() != ".mp4":
+        raise ValueError("Choose a saved MP4 clip.")
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError("The original video is no longer available.")
+    return path
+
+
+class ArcshiftLastVideoFrame:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"filename": ("STRING",), "subfolder": ("STRING", {"default": ""}),
-                             "level": ("FLOAT", {"min": 0, "max": 1}), "follow_motion": ("BOOLEAN",),
-                             "description": ("STRING",), "seed": ("INT", {"min": 0, "max": 2**53 - 1}),
-                             "filename_prefix": ("STRING", {"default": "EnhancedAudio"}),
+        return {"required": {"filename": ("STRING",), "subfolder": ("STRING", {"default": ""})}}
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "load"
+    CATEGORY = "Arcshift/Video"
+
+    def load(self, filename, subfolder):
+        with av.open(str(_saved_video_path(filename, subfolder))) as clip:
+            stream = clip.streams.video[0]
+            if stream.duration:
+                # Seek to the preceding keyframe, then decode through the final displayed frame.
+                clip.seek((stream.start_time or 0) + stream.duration - 1, stream=stream, backward=True)
+            last = None
+            for frame in clip.decode(stream):
+                mm.throw_exception_if_processing_interrupted()
+                last = frame
+            if last is None:
+                raise ValueError("The selected video has no readable frames.")
+            return (torch.from_numpy(last.to_ndarray(format="rgb24")).float().div_(255).unsqueeze(0),)
+
+
+class ArcshiftEnhanceVideoAudio:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"level": ("FLOAT", {"min": 0, "max": 1}), "follow_motion": ("BOOLEAN",),
+                             "description": ("STRING",), "seed": ("INT", {"min": 0, "max": 2**53 - 1})},
+                "optional": {"video": ("VIDEO",), "filename": ("STRING",), "subfolder": ("STRING",),
+                             "model": ("MMAUDIO_MODEL",), "features": ("MMAUDIO_FEATUREUTILS",)}}
+
+    RETURN_TYPES = ("VIDEO",)
+    FUNCTION = "enhance"
+    CATEGORY = "Arcshift/Video"
+
+    def enhance(self, level, follow_motion, description, seed, video=None, filename="", subfolder="",
+                model=None, features=None):
+        options = dict(level=level, follow_motion=follow_motion, description=description,
+                       seed=seed, model=model, features=features)
+        if video is not None:
+            path = video.get_stream_source()
+            # Uploaded containers may have video codecs that MP4 cannot remux.
+            with av.open(path) as source:
+                length = audio_length(source)
+                passthrough = source.streams.video[0].codec_context.name == "h264"
+            if not passthrough:
+                track = torch.cat([chunk for _, chunk in soundtrack(path, length, **options)])
+                audio = {"waveform": track.repeat(1, 2, 1), "sample_rate": RATE}
+                return (InputImpl.VideoFromComponents(replace(video.get_components(), audio=audio),
+                        bit_depth=video.get_bit_depth(), color_space=video.get_color_space()),)
+        else:
+            path = _saved_video_path(filename, subfolder)
+        temp = tempfile.TemporaryDirectory(prefix="arcshift-audio-")
+        try:
+            preview = str(Path(temp.name) / "enhanced.mp4")
+            with av.open(preview, "w") as output:
+                remux(path, output, options)
+            result = InputImpl.VideoFromFile(preview)
+            result._arcshift_audio = temp
+            return (result,)
+        except Exception:
+            temp.cleanup()
+            raise
+
+
+class ArcshiftSaveEnhancedAudio:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"video": ("VIDEO",), "filename_prefix": ("STRING", {"default": "EnhancedAudio"}),
                              "metadata": ("BOOLEAN", {"default": True})},
-                "optional": {"model": ("MMAUDIO_MODEL",), "features": ("MMAUDIO_FEATUREUTILS",)},
                 "hidden": {"prompt": "PROMPT"}}
 
     RETURN_TYPES = ()
@@ -160,28 +246,29 @@ class ArcshiftEnhanceAudio:
     def IS_CHANGED(cls, **kwargs):
         return float("nan")
 
-    def save(self, filename, subfolder, level, follow_motion, description, seed, filename_prefix,
-             metadata, model=None, features=None, prompt=None):
-        root = Path(folder_paths.get_output_directory()).resolve()
-        relative = Path(subfolder) / filename
-        if relative.anchor or ".." in relative.parts or ":" in str(relative) or relative.suffix.lower() != ".mp4":
-            raise ValueError("Choose a saved MP4 clip.")
-        path = (root / relative).resolve()
-        if not path.is_relative_to(root) or not path.is_file():
-            raise ValueError("The original video is no longer available.")
-        folder, name, counter, output_folder, _ = folder_paths.get_save_image_path(filename_prefix, str(root))
+    def save(self, video, filename_prefix, metadata, prompt=None):
+        path = Path(video._arcshift_audio.name) / "enhanced.mp4"
+        root = folder_paths.get_output_directory()
+        folder, name, counter, output_folder, _ = folder_paths.get_save_image_path(filename_prefix, root)
         result = f"{name}_{counter:05}_.mp4"
         temporary = Path(folder) / f".arcshift-{uuid4().hex}.tmp"
         try:
-            with av.open(str(temporary), mode="w", format="mp4") as output:
-                if metadata and prompt:
+            if metadata and prompt:
+                with av.open(str(path)) as source, av.open(str(temporary), "w", format="mp4") as output:
                     output.metadata["comment"] = json.dumps(prompt)
-                remux(path, output, dict(level=level, follow_motion=follow_motion, description=description,
-                                         seed=seed, model=model, features=features))
+                    streams = [output.add_stream_from_template(stream) for stream in source.streams]
+                    for packet in source.demux():
+                        if packet.dts is not None:
+                            packet.stream = streams[packet.stream.index]
+                            output.mux(packet)
+            else:
+                shutil.copyfile(path, temporary)
             os.replace(temporary, Path(folder) / result)
         finally:
             temporary.unlink(missing_ok=True)
         return {"ui": {"images": [{"filename": result, "subfolder": output_folder, "type": "output"}]}}
 
 
-NODE_CLASS_MAPPINGS = {"ArcshiftEnhanceAudio": ArcshiftEnhanceAudio}
+NODE_CLASS_MAPPINGS = {"ArcshiftLastVideoFrame": ArcshiftLastVideoFrame,
+                       "ArcshiftEnhanceVideoAudio": ArcshiftEnhanceVideoAudio,
+                       "ArcshiftSaveEnhancedAudio": ArcshiftSaveEnhancedAudio}

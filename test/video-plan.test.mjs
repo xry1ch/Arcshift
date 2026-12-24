@@ -56,13 +56,18 @@ test("Enhance follows a sequence, can be switched off on resume, and works for s
   first.status = "approval";
   const next = await waitFor((p) => p.completed.length === 1 && p.job);
   const second = jobs.get(next.job.id);
-  assert.deepEqual(second.graph.h3_enhance.inputs, { model: enhance.enhanceModel, prompt: "Turn.", temperature: 0.28, system_prompt: "Keep it short." });
+  const { system_prompt, ...inputs } = second.graph.h3_enhance.inputs;
+  assert.match(system_prompt, /^Keep it short\.\n.*final frame/);
+  assert.deepEqual(inputs, { model: enhance.enhanceModel, prompt: "Turn.", temperature: 0.28, image: ["h3_enhance_frame", 0] });
+  assert.deepEqual(second.graph.h3_enhance_frame, { class_type: "ArcshiftLastVideoFrame", inputs: { filename: "approved.mp4", subfolder: "" } });
   await call({ action: "pause", version: next.version });
   second.status = "approval";
   const paused = await waitFor((p) => p.completed.length === 2);
   const { plan: last } = await call({ action: "resume", version: paused.version, enhance: { enabled: false } });
   assert.equal(jobs.get(last.job.id).graph.h3_enhance, undefined);
-  const job = await call({ id: plan.job.id, prompt: "Jump.", duration: 3, enhance }, "/api/video/continue");
+  const job = await call({ id: plan.job.id, prompt: "Jump.", duration: 3, enhance: { ...enhance, enhanceUseFirstFrame: false } }, "/api/video/continue");
+  assert.equal(jobs.get(job.id).graph.h3_enhance_frame, undefined);
+  assert.equal(jobs.get(job.id).graph.h3_enhance.inputs.image, undefined);
   assert.equal(jobs.get(job.id).graph.h3_enhance.inputs.prompt, "Jump.");
   assert.deepEqual(jobs.get(job.id).graph.h3_conditioning.inputs.prompt, ["h3_enhance", 0]);
 });
@@ -84,6 +89,7 @@ test("Sequence reference tags are checked before submission and references follo
   const second = jobs.get(next.job.id);
   assert.deepEqual(second.graph.h3_ref_image_0, first.graph.h3_ref_image_0);
   assert.equal(second.graph.h3_enhance.inputs.prompt, "Turn to <Picture 1>.");
+  assert.deepEqual(second.graph.h3_enhance.inputs.image, ["h3_enhance_frame", 0]);
   assert.equal(second.graph.h3_continue.inputs.transition, "lock");
 });
 

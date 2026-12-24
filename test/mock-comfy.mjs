@@ -29,7 +29,7 @@ export const CATALOG = {
   loras: ["KREA/studio-portrait.safetensors", "KREA/nested/other.safetensors", "H3/other.safetensors", "KREA 2/other.safetensors", "Other/KREA/other.safetensors"],
   maskModels: [EDIT_DEFAULTS.maskModel],
   referenceQualities: REFERENCE_QUALITIES,
-  visionModels: [I2I_DEFAULTS.character.model, "other-vision-model"],
+  visionModels: ["vision-model", "other-vision-model"],
   samplers: ["euler", "heun"], schedulers: ["beta", "normal"],
   nodes: ["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoader", "EmptyLatentImage", "CLIPTextEncode",
     "RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel",
@@ -88,13 +88,15 @@ export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisio
       "RIFE VFI": { ckpt_name: [["rife49.pth"]] }, H3InjectSchedule: { scheduler: [["beta"]] },
       CheckpointLoaderSimple: { ckpt_name: [CATALOG.maskModels] },
       ArcshiftCharacterPrompt: { model: [CATALOG.visionModels] },
-      [VIDEO_ENHANCE_NODE]: { model: bundledVideoEnhance ? ["STRING", { default: "qwen3-vl-8b-abliterated-caption-it" }] : [videoVisionModels] },
+      [VIDEO_ENHANCE_NODE]: { model: bundledVideoEnhance ? ["STRING", { default: "" }] : [videoVisionModels] },
       SeedVR2LoadDiTModel: { model: ["COMBO", { options: CATALOG.ditModels }], device: ["COMBO", { options: CATALOG.devices }] },
       SeedVR2LoadVAEModel: { model: ["COMBO", { options: CATALOG.upscaleVaes }] },
       UpscaleModelLoader: { model_name: ["COMBO", { options: CATALOG.upscaleModels }] },
       RTXVideoSuperResolution: { quality: ["COMBO", { options: ["LOW", "MEDIUM", "HIGH", "ULTRA"] }], strength: ["FLOAT", { default: 1 }], image_encoding: ["COMBO", { default: "8-bit RGB" }] },
     }[name] || {};
     if (name === "ArcshiftH3VideoReference") return { [name]: { input: { required, optional: { quality: [CATALOG.referenceQualities] } } } };
+    if (name === "ArcshiftVideoEffects") return { [name]: { input: { required, optional: { start_seconds: ["FLOAT"], color_grade: ["STRING"], optimize_crf: ["INT"] } } } };
+    if (name === "ArcshiftVideoApproval") return { [name]: { input: { required, optional: { optimize_crf: ["INT"], source_bytes: ["INT"] } } } };
     const optional = { image: ["IMAGE"], reference_image: ["IMAGE"] };
     if (videoEnhanceTemperature) optional.temperature = ["FLOAT", { default: 0.7, min: 0, max: 1, step: 0.01 }];
     if (name === VIDEO_ENHANCE_NODE && bundledVideoEnhance) Object.assign(optional, {
@@ -171,7 +173,7 @@ export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisio
           outputs: { "69": { audio: [{ filename: "voice.flac", subfolder: "", type: "temp" }] } } } });
       }
       if (job?.status === "saved") {
-        const video = ["SaveVideo", "ArcshiftSaveVideoWithoutMetadata", "ArcshiftH3RenderSequence", "ArcshiftEnhanceAudio"].includes(job.graph["69"].class_type);
+        const video = ["SaveVideo", "ArcshiftSaveVideoWithoutMetadata", "ArcshiftH3RenderSequence", "ArcshiftSaveEnhancedAudio"].includes(job.graph["69"].class_type);
         const outputs = { "69": { images: [{ filename: video ? "approved.mp4" : "approved.png", subfolder: "", type: "output" }] } };
         if (job.enhancedPrompt) outputs["47"] = { enhanced_prompt: [job.enhancedPrompt] };
         if (job.graph.h3_save_state) outputs.h3_save_state = { text: [`Saved H3 candidate: ${job.graph.h3_save_state.inputs.filename_prefix}_20261121_000000_${id.replaceAll("-", "")}.safetensors`] };
@@ -206,7 +208,10 @@ export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisio
       }
       return json({ pending: [...jobs].filter(([, job]) => pending(job)).map(([id, job]) => ({
         enhanced_prompt: job.enhancedPrompt,
-        prompt_id: id, node_id: "47", request_id: job.approvalId, images: [{ filename: job.graph["47"].class_type.endsWith("VideoApproval") ? "preview.mp4" : "preview.png", subfolder: "", type: "temp" }],
+        prompt_id: id, node_id: "47", request_id: job.approvalId, images: [{
+          filename: job.graph["47"].class_type.endsWith("VideoApproval") ? "preview.mp4" : "preview.png", subfolder: "", type: "temp",
+          ...(job.graph["47"].inputs.optimize_crf && { source_bytes: job.graph["47"].inputs.source_bytes, optimized_bytes: videoBytes.length }),
+        }],
       })) });
     }
     if (["/arcshift/image-approval/decision", "/framefield/image-approval/decision", "/lmstudio/image-approval/decision"].includes(url.pathname)) {

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DEFAULTS, InputError, number, choice, file, seed, text, boolean, lmNodeOptions } from "./workflow.mjs";
 import { videoDimensions, videoFrames, extensionFrames, MAX_VIDEO_SECONDS, VIDEO_CONTEXTS, maxExtension, REFERENCE_LIMITS, REFERENCE_QUALITIES, referenceTags, promptReferenceTags, videoEnhanceSetting } from "./public/video-size.js";
-import { saveVideoInputs } from "./video-output.mjs";
+import { saveVideoInputs, AUDIO_CLASSES, enhanceAudio } from "./video-output.mjs";
 import { REFMOD_DEFAULTS, applyVisualRefmod } from "./refmod-library.mjs";
 import { inputAssetReference } from "./images.mjs";
 import { AUDIO_INPUT, POST_INPUT } from "./post.mjs";
@@ -26,35 +26,15 @@ export const DEROPE_CLASSES = ["H3JerkOracle", "H3TimeSmear", "H3V2VInit", "H3In
 export const VIDEO_OPTIONAL_CLASSES = [...VIDEO_CONTINUATION_CLASSES, "MiniMaxH3ReferenceToVideo", "ArcshiftH3VideoReference", "ArcshiftH3MaskedContext", "ArcshiftH3RenderSequence", "ArcshiftH3ImportClip", "ArcshiftH3UnloadTextEncoder", "ArcshiftH3UnloadModel", "ArcshiftH3SamplingHeadroom",
   "MiniMaxH3AddGuide", "CheckpointLoaderSimple", "CLIPTextEncode", "SAM3_Detect", "ArcshiftH3Identity", "ArcshiftH3EncoderHeadroom",
   "LatentUpscaleModelLoader", "MiniMaxH3LatentUpscaleWithModel", "ArcshiftH3TakeTiming", "ArcshiftH3DialoguePreview",
-  ...DEROPE_CLASSES, "RIFE VFI", "ArcshiftH3RifeTiming", "ArcshiftEnhanceAudio",
-  "MMAudioModelLoader", "MMAudioFeatureUtilsLoader", "MMAudioSampler"];
+  ...DEROPE_CLASSES, "RIFE VFI", "ArcshiftH3RifeTiming", "ArcshiftLastVideoFrame", "ArcshiftSaveEnhancedAudio", ...AUDIO_CLASSES];
 
 export function buildSoundtrack(settings, catalog, original) {
   if (!original || original.type !== "output" || !/\.mp4$/i.test(original.filename)) throw new InputError("Choose an approved H3 video.");
-  if (!catalog.nodes.includes("ArcshiftEnhanceAudio")) throw new InputError("Restart ComfyUI with the updated Arcshift audio node.");
-  const level = number(settings.level, "Background level", 0, 1);
-  const follow_motion = boolean(settings.followMotion, "Follow motion");
-  const description = text(settings.description, "Background sounds", 500).trim();
   const usedSeed = seed(0, true, "Effects seed");
-  const inputs = {
-    filename: original.filename, subfolder: original.subfolder || "", level, follow_motion, seed: usedSeed,
-    description: description || (follow_motion ? "" : "Quiet natural ambience, soft background room tone"),
-    filename_prefix: "EnhancedAudio", metadata: true,
-  };
-  const graph = { "69": { class_type: "ArcshiftEnhanceAudio", inputs } };
-  if (level) {
-    if (!catalog.nodes.includes("MMAudioSampler")) throw new InputError("Install ComfyUI-MMAudio or set the background level to zero.");
-    const model = name => file(name + ".safetensors", catalog.mmaudio ?? [], "MMAudio " + name);
-    graph.sound_model = { class_type: "MMAudioModelLoader", inputs: {
-      mmaudio_model: model("mmaudio_large_44k_v2_fp16"), base_precision: "fp16",
-    } };
-    graph.features = { class_type: "MMAudioFeatureUtilsLoader", inputs: {
-      vae_model: model("mmaudio_vae_44k_fp16"), synchformer_model: model("mmaudio_synchformer_fp16"),
-      clip_model: model("apple_DFN5B-CLIP-ViT-H-14-384_fp16"), mode: "44k", precision: "fp16",
-    } };
-    inputs.model = ["sound_model", 0];
-    inputs.features = ["features", 0];
-  }
+  const graph = {};
+  const video = enhanceAudio(graph, catalog, { filename: original.filename, subfolder: original.subfolder || "" }, settings, usedSeed);
+  graph["47"] = { class_type: "ArcshiftVideoApproval", inputs: { video } };
+  graph["69"] = { class_type: "ArcshiftSaveEnhancedAudio", inputs: { video: ["47", 0], filename_prefix: "EnhancedAudio", metadata: true } };
   return { ...checkedVideo(graph, catalog, usedSeed), originalVideo: original };
 }
 
@@ -110,13 +90,20 @@ export function continuationSource(record) {
   try {
     const profile = JSON.parse(graph.h3_continue.inputs.model_id);
     const previous = graph.h3_load_state?.inputs.state_filename;
+    // Keep the I2VA still separate from the immutable AV chain label.
+    const still = !profile.references && (graph.h3_conditioning?.inputs.first_frame ? graph.source : graph.h3_ref_image_0);
+    const image = still?.inputs?.image;
+    const type = still?.class_type === "WebcamCapture" ? "temp" : "input";
+    const name = type === "temp" ? image?.replace(/ \[temp\]$/, "") : image;
+    const originalImage = inputAssetReference(name) ? { name, type } : null;
     // The state label belongs to the whole cut. Inherit the actual stack from this shot.
     const loras = previous ? JSON.parse(graph.h3_loras?.inputs.stack_data ?? "[]")
       .filter((item) => item.on).map((item) => ({ name: item.lora, strength: item.str, enabled: true })) : profile.loras;
     const frames = graph.h3_conditioning?.inputs.length ?? graph.h3_continue.inputs.length;
     const trim = previous ? graph.h3_continue.inputs.context_frames : 0;
     return typeof profile?.model === "string" && Number.isInteger(frames) && frames > trim
-      ? { checkpoint, profile, loras, previous, frames, trim, blend: graph.h3_continue.inputs.transition === "blend" } : null;
+      ? { checkpoint, profile, loras, previous, frames, trim, blend: graph.h3_continue.inputs.transition === "blend",
+        ...(originalImage && { originalImage }), ...(originalImage && previous && { originalRefModel: graph.h3_model.inputs.unet_name }) } : null;
   } catch { return null; }
 }
 
@@ -211,12 +198,19 @@ export function buildVideoFinish(take, finish, catalog) {
     videoOutput(add, ["h3_load_state", 0], ["h3_take_timing", 0], finish);
     return checkedVideo(graph, catalog);
   }
-  const settings = { ...VIDEO_DEFAULTS, ...base, mode: base.references ? "ref2va" : "t2va",
+  const settings = { ...VIDEO_DEFAULTS, ...base, mode: base.references || take.originalRefModel ? "ref2va" : "t2va",
+    ...originalReference(take, take.originalRefModel),
     unloadTextEncoder: finish.unloadTextEncoder ?? VIDEO_DEFAULTS.unloadTextEncoder,
     unloadH3: finish.unloadH3 ?? VIDEO_DEFAULTS.unloadH3,
     prompt: finish.prompt, width: finish.width, height: finish.height, steps: finish.steps, sampler: finish.sampler,
     scheduler: finish.scheduler, loras: finish.loras, randomSeed: finish.seed == null, seed: finish.seed };
-  return buildVideoPrompt(settings, catalog, null, null, "", { take, finish });
+  return buildVideoPrompt(settings, catalog, null, null, "", { take, finish, originalImage: take.originalRefModel && take.originalImage });
+}
+
+export function originalReference(source, refModel) {
+  if (!refModel) return {};
+  if (!source.originalImage || source.profile.references) throw new InputError("Choose a clip with an original I2VA image.");
+  return { refModel, references: [{ kind: "image", name: source.originalImage.name }] };
 }
 
 export function videoPromptText(value, references) {
@@ -246,8 +240,8 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
   choice(settings.scaleMode, ["mp", "dimensions"], "Scale mode");
   const prompt = videoPromptText(settings.prompt, references);
   const enhance = settings[videoEnhanceSetting(settings)] === true;
-  const enhanceWithFirstFrame = enhance && mode === "i2va" && boolean(settings.enhanceUseFirstFrame ?? true, "Send input image to LM Studio");
-  if (!enhanceWithFirstFrame && !prompt.trim()) throw new InputError("Describe the video you want to generate.");
+  const sendFrame = enhance && boolean(settings.enhanceUseFirstFrame ?? true, "Send input image to LM Studio");
+  if (!(sendFrame && mode === "i2va") && !prompt.trim()) throw new InputError("Describe the video you want to generate.");
   if (mode === "i2va" && !inputAssetReference(asset?.name)) throw new InputError("Attach a first-frame image for I2VA.");
   const firstFrame = mode === "i2va" || (references && !checkpoint && !take && !options.dialogue) ? asset : null;
   if (firstFrame && !inputAssetReference(firstFrame.name)) throw new InputError("Attach a valid first frame.");
@@ -329,7 +323,8 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
         add(id + "_load", "LoadImage", { image: name });
         add(id + "_detect", "SAM3_Detect", { model, image, conditioning: ["h3_identity_text", 0], threshold: 0.35, refine_iterations: 2, individual_masks: true });
         add(id, "ArcshiftH3Identity", { image, masks: [id + "_detect", 0], model, clip: ["h3_identity_sam", 1] });
-      } else if (kind === "image") add(id, "LoadImage", { image: name });
+      } else if (kind === "image" && options.originalImage?.type === "temp") loadTemporaryImage(id, name);
+      else if (kind === "image") add(id, "LoadImage", { image: name });
       else add(id, "LoadAudio", { audio: name });
       conditioning[`ref_${kind}s.ref_${kind}_${i}`] = [id, 0];
     }
@@ -341,7 +336,15 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
     const inputs = { model, prompt, system_prompt };
     if (catalog.videoEnhanceTemperature) inputs.temperature = number(settings.enhanceTemperature ?? VIDEO_DEFAULTS.enhanceTemperature, "Enhance temperature", 0, 1);
     if (catalog.videoEnhanceConnection) Object.assign(inputs, lmNodeOptions({ ...VIDEO_DEFAULTS.lm, ...settings.lm }));
-    if (enhanceWithFirstFrame) inputs.image = conditioning.first_frame;
+    if (sendFrame && checkpoint && options.previousVideo) {
+      const { filename, subfolder = "" } = options.previousVideo;
+      add("h3_enhance_frame", "ArcshiftLastVideoFrame", { filename, subfolder });
+      inputs.image = ["h3_enhance_frame", 0];
+      inputs.system_prompt += "\nThe image shows the final frame of the previous clip. Continue the action from that moment. Preserve all reference tags exactly.";
+    } else if (sendFrame && firstFrame) {
+      inputs.image = ["h3_first_frame", 0];
+      if (references) inputs.system_prompt += "\nThe image is the opening frame, separate from the numbered references. Preserve all reference tags exactly.";
+    }
     if (mode === "t2va" && enhanceReference) {
       loadTemporaryImage("h3_enhance_reference", enhanceReference.name);
       inputs.reference_image = ["h3_enhance_reference", 0];
@@ -375,13 +378,13 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
   } else if (canCapture) {
     const refmod = graph.h3_refmod?.inputs;
     const profile = {
-      width, height, scaleMode: "dimensions", model: graph.h3_model.inputs.unet_name, textEncoder: graph.h3_clip.inputs.clip_name,
+      width, height, scaleMode: "dimensions", model: options.originalImage ? settings.model : modelName, textEncoder: graph.h3_clip.inputs.clip_name,
       vae: graph.h3_vae.inputs.vae_name, audioVae: graph.h3_audio_vae.inputs.vae_name, steps, sampler, scheduler,
       sparseRatio: sparsity, lowVram: settings.lowVram, h3Cache: settings.h3Cache,
       // Keep the original chain label byte-compatible for AV context and sequence rendering.
       loras: options.chainLoras ?? loras.filter((lora) => lora.on).map((lora) => ({ name: lora.lora, enabled: true, strength: lora.str })),
       ...(refmod && { refmod: refmod.mod_1, refmodStrength: refmod.strength_1 }),
-      ...(references && { references, refImageSize: conditioning.ref_image_size }),
+      ...(references && !options.originalImage && { references, refImageSize: conditioning.ref_image_size }),
       ...(graph.h3_identity_sam && { identityModel: graph.h3_identity_sam.inputs.ckpt_name }),
     };
     const context = { positive, target_latent: target, context_frames: contextFrames, model_id: JSON.stringify(profile) };
@@ -430,6 +433,7 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
     return checkedVideo(graph, catalog, usedSeed);
   }
   videoOutput(add, video, take ? ["h3_take_timing", 0] : canCapture ? ["h3_continue", 1] : null, finish);
+  if (enhance) graph["47"].inputs.enhanced_prompt = ["h3_enhance", 0];
   if (canCapture) add("h3_save_state", "ArcshiftH3SaveAVState", { latent: sampled, timing: ["h3_continue", 1], filename_prefix: STATE_PREFIX });
   return checkedVideo(graph, catalog, usedSeed);
 }

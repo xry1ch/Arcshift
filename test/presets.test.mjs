@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createApp } from "../server.mjs";
+import { VIDEO_DEFAULTS } from "../video.mjs";
 import { FINISH_PRESETS } from "../workflow.mjs";
 
 test("preset updates merge safely and survive a Studio restart", async (t) => {
@@ -40,7 +41,14 @@ test("preset updates merge safely and survive a Studio restart", async (t) => {
   const renamed = { name: "Editorial portrait", id: "custom:editorial portrait", text: "Describe the subject and framing." };
   const finish = { name: "My portrait", finish: { ...FINISH_PRESETS[0].finish, warmth: 7 } };
 
-  assert.deepEqual(await call(), { generation: [], edit: [], qwen: [], i2i: [], pruna: [], video: [], character: [], "character-remix": [], "character-swap": [], enhance: [], "image-enhance": [], finish: [] });
+  assert.deepEqual(await call(), { generation: [], edit: [], qwen: [], i2i: [], pruna: [], video: [], "video-settings": [], character: [], "character-remix": [], "character-swap": [], enhance: [], "image-enhance": [], finish: [] });
+  const video = { name: "Ultra Fast", settings: { ...VIDEO_DEFAULTS, seed: 42, prompt: "Draft" } };
+  const library = await call({ action: "save", scope: "video-settings", preset: video });
+  const [stored] = library["video-settings"];
+  assert.equal(stored.settings.steps, VIDEO_DEFAULTS.steps);
+  for (const key of ["seed", "randomSeed", "lm", "prompt", "loras", "mode"]) assert.ok(!(key in stored.settings));
+  video.settings.steps = 0;
+  assert.equal((await request({ action: "save", scope: "video-settings", preset: video })).status, 400);
   await call({ action: "save", scope: "generation", preset: saved });
   const importLegacy = { action: "import", presets: { generation: [lora("saved", 99), legacy] } };
   await Promise.all([
