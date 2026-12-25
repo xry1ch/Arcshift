@@ -1,0 +1,50 @@
+name: Arcshift
+
+on:
+  push:
+    branches: [Development, main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Apps/Arcshift
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Character Swap looks for ComfyUI Portable's Python beside Apps.
+      - run: python -m pip install Pillow
+      - run: New-Item -ItemType Junction -Path python_embeded -Target $env:pythonLocation
+      - run: npm test
+        working-directory: Apps/Arcshift
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publish new versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er '.version' package.json)
+          tag="v$version"
+          if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Arcshift $version" --generate-notes
+          fi
