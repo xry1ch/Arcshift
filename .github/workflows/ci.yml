@@ -13,14 +13,14 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           path: Apps/Arcshift
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       # Character Swap looks for ComfyUI Portable's Python beside Apps.
@@ -28,6 +28,10 @@ jobs:
       - run: New-Item -ItemType Junction -Path python_embeded -Target $env:pythonLocation
       - run: npm test
         working-directory: Apps/Arcshift
+        # Avoid Windows short paths (RUNNER~1) in launcher path comparisons.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -36,7 +40,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - name: Publish new versions
