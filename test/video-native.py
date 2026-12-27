@@ -213,8 +213,236 @@ class CheckReferences:
         return ()
 
 
+def link_directory(link, target):
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+async def check_edit_review(directory, source):
+    output = directory / "physical"
+    configured = directory / "linked"
+    relative = Path("h3_chains/arcshift_0123456789abcdef/exports/videos/original/generation/ArcshiftEdit_001.mp4")
+    movie = output / relative
+    movie.parent.mkdir(parents=True)
+    movie.write_bytes(source.read_bytes())
+    link_directory(configured, output)
+    run = output / "h3_chains" / relative.parts[1]
+    outside = directory / "other"
+    outside.mkdir()
+    link_directory(run / "redirect", outside)
+    bridge = ARCSHIFT_WORKFLOW_NODES["ArcshiftEditVideo"]()
+    review = ARCSHIFT_WORKFLOW_NODES["ArcshiftVideoApproval"]()
+    with patch.object(folder_paths, "get_output_directory", return_value=str(configured)), \
+            patch.object(folder_paths, "get_temp_directory", return_value=str(configured)):
+        for path in (movie, configured / relative):
+            video, = bridge.open_video(str(path))
+            with patch.object(review, "review_images") as approve:
+                await review.review_video(video)
+                name = approve.call_args.kwargs["preview_images"][0]["filename"]
+            with av.open(str(output / name)) as clip:
+                assert len(clip.streams.audio) == 1
+                assert sum(1 for _ in clip.decode(video=0)) == 6
+        for path in (directory / relative, run / ".." / movie.name, run / "redirect" / movie.name, run / "other.mp4"):
+            try:
+                bridge.open_video(str(path))
+            except ValueError:
+                continue
+            raise AssertionError(f"Unexpectedly accepted {path}")
+
+
+async def check_descriptions():
+    from comfy_extras.nodes_textgen import TextGenerate
+
+    generate = Mock(return_value=[1, 2])
+    model = SimpleNamespace(tokenize=lambda *args, **kwargs: [[]], generate=generate, decode=lambda ids: "blue jacket")
+
+    class VisualEncoder:
+        INPUT_TYPES = staticmethod(lambda: {"required": {}})
+        RETURN_TYPES = ("CLIP",)
+        FUNCTION = "load"
+        loads = 0
+
+        def load(self):
+            VisualEncoder.loads += 1
+            return (model,)
+
+    class Frames:
+        INPUT_TYPES = staticmethod(lambda: {"required": {}})
+        RETURN_TYPES = ("IMAGE",)
+        FUNCTION = "read"
+        value = 0
+
+        def read(self):
+            return (torch.full((2, 8, 8, 3), self.value, dtype=torch.float32),)
+
+    class Captions:
+        INPUT_TYPES = staticmethod(lambda: {"required": {"text": ("STRING", {"forceInput": True})}})
+        RETURN_TYPES = ()
+        FUNCTION = "check"
+        OUTPUT_NODE = True
+
+        def check(self, text):
+            assert text == "blue jacket"
+            return ()
+
+    server = SimpleNamespace(client_id=None, send_sync=lambda *args, **kwargs: None)
+    graph = {"loader": {"class_type": "VisualEncoder", "inputs": {}}, "frames": {"class_type": "Frames", "inputs": {}},
+             "describe": {"class_type": "ArcshiftEditDescribe", "inputs": {
+                 "clip": ["loader", 0], "image": ["frames", 0], "model_name": "Qwen", "prompt": "Describe", "max_length": 500}},
+             "out": {"class_type": "Captions", "inputs": {"text": ["describe", 0]}}}
+    with patch.dict(nodes.NODE_CLASS_MAPPINGS, VisualEncoder=VisualEncoder, Frames=Frames, Captions=Captions,
+                    TextGenerate=TextGenerate, **ARCSHIFT_WORKFLOW_NODES):
+        for value, changes, calls in [(0, {}, 1), (0, {}, 1), (1, {}, 2), (1, {"prompt": "New shot"}, 3),
+                                      (1, {"model_name": "Other"}, 4), (1, {"max_length": 120}, 5)]:
+            Frames.value = value
+            graph["describe"]["inputs"].update(changes)
+            valid, _, outputs, errors = await execution.validate_prompt("captions", graph, None)
+            assert valid, errors
+            executor = execution.PromptExecutor(server, cache_type=execution.CacheType.NONE, cache_args={"ram": 0, "ram_inactive": 0})
+            result = await executor.execute_async(graph, "captions", execute_outputs=outputs) or executor
+            assert result.success, result.status_messages
+            assert generate.call_count == VisualEncoder.loads == calls
+
+
+async def check_tracking():
+    from comfy_extras.nodes_sam3 import SAM3_VideoTrack
+    from scipy.ndimage import binary_dilation, binary_fill_holes
+
+    frames = torch.zeros(6, 32, 48)
+    frames[1] = 1
+    frames[2, :20, 2:30] = 1
+    frames[2, 4:9, 8:16] = 0
+    frames[3, 10, 10] = 1
+    frames[4, 8:18, 30:40] = 0.6
+    frames[5, 0, 0] = 1
+    grow = ARCSHIFT_WORKFLOW_NODES["ArcshiftEditMask"]().expand_mask
+    for radius in (0, 1, 4, 40, 120):
+        for flip in (False, True):
+            expanded, = grow(frames, radius, flip)
+            for frame, actual in zip(frames, expanded):
+                source = (1 - frame if flip else frame).numpy() > 0
+                expected = binary_fill_holes(binary_dilation(source, iterations=radius) if radius else source)
+                assert torch.equal(actual, torch.from_numpy(expected))
+
+    packed = torch.arange(6 * 2 * 4, dtype=torch.uint8).reshape(6, 2, 4, 1)
+    forward = Mock(return_value={"packed_masks": packed, "n_frames": 6, "scores": [0.8, 0.9]})
+    model = SimpleNamespace(get_dtype=lambda: torch.float32, diffusion_model=SimpleNamespace(forward_video=forward))
+
+    class TrackingFixture:
+        INPUT_TYPES = staticmethod(lambda: {"required": {}})
+        RETURN_TYPES = ("MODEL", "IMAGE", "MASK")
+        FUNCTION = "load"
+        loads = 0
+
+        def load(self):
+            TrackingFixture.loads += 1
+            return SimpleNamespace(model=model), torch.zeros(6, 4, 8, 3), torch.ones(1, 4, 8)
+
+    server = SimpleNamespace(client_id=None, send_sync=lambda *args, **kwargs: None)
+    tracker = ARCSHIFT_WORKFLOW_NODES["ArcshiftEditTracker"]
+    graph = {"fixture": {"class_type": "TrackingFixture", "inputs": {}},
+             "track": {"class_type": "ArcshiftEditTracker", "inputs": {
+                 "model": ["fixture", 0], "images": ["fixture", 1], "initial_mask": ["fixture", 2],
+                 "detect_interval": 4, "detection_threshold": 0.35, "max_objects": 0, "cache_key": "one"}},
+             "tracks": {"class_type": "ArcshiftEditTracks", "inputs": {"tracks": ["track", 0]}}}
+
+    async def run():
+        valid, _, outputs, errors = await execution.validate_prompt("tracking", graph, None)
+        assert valid, errors
+        executor = execution.PromptExecutor(server, cache_type=execution.CacheType.NONE, cache_args={"ram": 0, "ram_inactive": 0})
+        result = await executor.execute_async(graph, "tracking", execute_outputs=outputs) or executor
+        assert result.success, result.status_messages
+        return result.history_result["outputs"].get("tracks")
+
+    with patch.dict(nodes.NODE_CLASS_MAPPINGS, TrackingFixture=TrackingFixture, SAM3_VideoTrack=SAM3_VideoTrack,
+                    **ARCSHIFT_WORKFLOW_NODES), patch("comfy.model_management.load_model_gpu"), \
+            patch.object(tracker, "_limit", packed.nbytes):
+        preview = await run()
+        assert preview["cached"] == [True] and preview["frames"] == [6] and preview["count"] == [2]
+        assert preview["mask_layout"] == [{"width": 8, "height": 4, "batch": 24}]
+        from comfy_nodes.arcshift_workflows.video_edit import _preview_masks
+        signature = preview["signature"][0]
+        response = await _preview_masks(SimpleNamespace(match_info={"signature": signature, "start": "2"}))
+        assert response.body == packed[2:].numpy().tobytes()
+        assert forward.call_args.kwargs["detect_interval"] == 4
+        for start in (0, 2):
+            graph["tracks"]["inputs"].update(start=start, length=4)
+            await run()
+        assert TrackingFixture.loads == forward.call_count == 1
+        select = ARCSHIFT_WORKFLOW_NODES["ArcshiftEditTracks"]().select
+        clip, labels = select(tracker._cache["one"], "[0,1]", preview["signature"][0], 2, 4)
+        assert torch.equal(clip["packed_masks"], packed[2:]) and clip["n_frames"] == 4
+        assert json.loads(labels) == [{"track": 1, "role": 1, "start": 0, "end": 4}]
+        graph["track"]["inputs"]["reuse_signature"] = signature
+        for objects in ("[0]", "[1]", "[0,1]"):
+            graph["tracks"]["inputs"].update(objects=objects, signature=signature)
+            await run()
+            sliced, _ = select(tracker._cache["one"], signature=signature, objects=objects, start=2, length=4)
+            assert torch.equal(sliced["packed_masks"], packed[2:, json.loads(objects)])
+        assert TrackingFixture.loads == forward.call_count == 1
+        assert torch.equal(tracker._cache["one"]["packed_masks"], packed)
+        for ids, key in [("[]", signature), ("[2]", signature), ("[true]", signature), ("[0]", "wrong")]:
+            try:
+                select(tracker._cache["one"], signature=key, objects=ids, length=4)
+            except ValueError:
+                continue
+            raise AssertionError("Accepted invalid object selection")
+        del graph["track"]["inputs"]["reuse_signature"]
+        graph["track"]["inputs"]["cache_key"] = "two"
+        await run()
+        assert TrackingFixture.loads == forward.call_count == 2 and list(tracker._cache) == ["two"]
+        try:
+            tracker().track("one", reuse_signature=signature)
+            raise AssertionError("Expected an expired selection")
+        except ValueError as exc:
+            assert "expired" in str(exc)
+        assert forward.call_count == 2
+        tracker._cache.clear()
+
+
+def check_object_detail(directory):
+    from comfy.nested_tensor import NestedTensor
+    from comfy_execution.graph import DynamicPrompt
+
+    begin = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3EditMasks"]().begin
+    record = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3EditSegment"]().record
+    composite = ARCSHIFT_WORKFLOW_NODES["ArcshiftH3EditComposite"]().composite
+    masks, = begin(DynamicPrompt({}), "masks")
+    # One 32 px cell on each side. The second segment overlaps the first by one frame.
+    for index, trim, start, col in [(1, 0, 0, 0), (2, 1, 4, 3)]:
+        noise = torch.zeros(1, 1, 2, 2, 4)
+        noise[..., 0, col] = 1
+        latent = {"noise_mask": NestedTensor((noise, torch.zeros(1, 1, 2, 5)))}
+        segment = {"index": index, "raw_frames": 5, "delivered_frames": 5 - trim}
+        assert record(masks, segment, latent, trim, start) == (segment,)
+
+    frames = torch.zeros(9, 32, 64, 3)
+    frames[..., 1] = 1
+    audio = {"waveform": torch.zeros(1, 2, 18000), "sample_rate": 48000}
+    video = InputImpl.VideoFromComponents(Types.VideoComponents(images=frames, frame_rate=Fraction(24), audio=audio))
+    path = str(directory / "object-edit.mp4")
+    video.save_to(path, format=Types.VideoContainer.MP4, codec=Types.VideoCodec.H264)
+    source = torch.zeros(9, 64, 128, 3)
+    source[..., 0] = 1
+    result, = composite(InputImpl.VideoFromFile(path), source, masks)
+    _save_video_preview(result, str(directory), "object-review.mp4")
+    with av.open(str(directory / "object-review.mp4")) as review:
+        assert review.streams.video[0].average_rate == 24 and len(review.streams.audio) == 1
+        images = [frame.to_ndarray(format="rgb24") for frame in review.decode(video=0)]
+        assert len(images) == 9
+        for i, image in enumerate(images):
+            assert image.shape == (64, 128, 3)
+            edited, original = (8, 120) if i < 5 else (120, 8)
+            assert image[32, edited, 1] > 240 and image[32, original, 0] > 240
+
+
 async def check(directory):
     folder_paths.set_output_directory(directory)
+    await check_descriptions()
+    await check_tracking()
     class VideoDecoder:
         def decode(self, z):
             length = (z.shape[2] - 2) // 5 * 17 + 5
@@ -282,16 +510,16 @@ async def check(directory):
     valid, _, outputs, errors = await execution.validate_prompt("native-refs", graph, None)
     assert valid, errors
     executor = execution.PromptExecutor(server, cache_type=execution.CacheType.NONE, cache_args={"ram": 0, "ram_inactive": 0})
-    await executor.execute_async(graph, "native-refs", execute_outputs=outputs)
-    assert executor.success, executor.status_messages
+    result = await executor.execute_async(graph, "native-refs", execute_outputs=outputs) or executor
+    assert result.success, result.status_messages
     for save_class in ("ArcshiftSaveVideoWithoutMetadata", "FramefieldSaveVideoWithoutMetadata", "SaveVideo"):
         graph = {"source": {"class_type": "NativeVideo", "inputs": {}}, "save": {"class_type": save_class, "inputs": inputs}}
         valid, _, outputs, errors = await execution.validate_prompt("native-video", graph, None)
         assert valid, errors
         executor = execution.PromptExecutor(server, cache_type=execution.CacheType.NONE, cache_args={"ram": 0, "ram_inactive": 0})
-        await executor.execute_async(graph, "native-video", extra_data={"extra_pnginfo": {"workflow": {"name": "fixture"}}}, execute_outputs=outputs)
-        assert executor.success, executor.status_messages
-        filename = executor.history_result["outputs"]["save"]["images"][0]["filename"]
+        result = await executor.execute_async(graph, "native-video", extra_data={"extra_pnginfo": {"workflow": {"name": "fixture"}}}, execute_outputs=outputs) or executor
+        assert result.success, result.status_messages
+        filename = result.history_result["outputs"]["save"]["images"][0]["filename"]
         with av.open(str(Path(directory) / filename)) as container:
             video = container.streams.video[0]
             assert video.codec_context.name == "h264"
@@ -310,9 +538,11 @@ async def check(directory):
     with av.open(tagged_path) as source:
         assert tag.keys() <= source.metadata.keys(), source.metadata
     _save_video_preview(InputImpl.VideoFromFile(tagged_path), directory, "review.mp4")
+    await check_edit_review(Path(directory), Path(tagged_path))
     from comfy_nodes.arcshift_workflows import video_effects
     effects = ARCSHIFT_WORKFLOW_NODES["ArcshiftVideoEffects"]().apply
     folder_paths.set_temp_directory(directory)
+    check_object_detail(Path(directory))
     review = ARCSHIFT_WORKFLOW_NODES["ArcshiftVideoApproval"]()
     def packets(path):
         with av.open(str(path)) as clip:

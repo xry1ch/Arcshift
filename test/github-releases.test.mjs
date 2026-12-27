@@ -66,6 +66,18 @@ test("a private repository or one without releases yields no update and keeps it
   assert.equal(checker.repositoryUrl, "https://github.com/example/Artwork");
 });
 
+test("manual retry bypasses an offline result and shows notes for an already installed release", async () => {
+  let online = false;
+  const checker = makeCheck(async () => online ? release("v1.9.9", { body: "## Improvements" }) : new Response(null, { status: 503 }));
+  assert.equal(await checker.check(), null);
+  assert.equal(checker.failed, true);
+  online = true;
+  assert.equal(await checker.check(true), null);
+  assert.equal(checker.failed, false);
+  assert.equal(checker.latest.notes, "## Improvements");
+  assert.equal(checker.latest.newer, false);
+});
+
 test("local update and GitHub routes use the repository from package.json", async (t) => {
   const repositoryUrl = APP_REPOSITORY.url.replace(/\.git$/, "");
   const tag = `v${Number(APP_VERSION.split(".")[0]) + 1}.0.0`;

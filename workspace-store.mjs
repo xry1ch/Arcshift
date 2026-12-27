@@ -7,8 +7,7 @@ import { MAX_IMAGE_BYTES } from "./images.mjs";
 import { MAX_POST_BYTES } from "./post.mjs";
 import { InputError } from "./workflow.mjs";
 import { MAX_QWEN_EDIT_REFERENCES } from "./qwen-image-edit.mjs";
-import { historySettingsWithoutInputs } from "./saved-images.mjs";
-import { persistedQueueJob } from "./public/workspace-state.js";
+import { draftSettings, persistedQueueJob, withoutPrompts } from "./public/workspace-state.js";
 
 const stateKey = /^workflow-studio\.(?:[a-z0-9-]+\.)*[a-z0-9-]+$/i;
 const sessionKeys = ["jobs", "job", "selectedJob"].map((key) => `workflow-studio.krea2.${key}`);
@@ -16,12 +15,13 @@ const jobsKey = sessionKeys[0];
 const imagesKey = "workflow-studio.krea2.savedImages";
 const clipsKey = "workflow-studio.video.clips";
 const inputsRevisionKey = "workflow-studio.krea2.savedImageInputsRevision";
-const savedImageLimit = 8;
+export const recentSavesLimits = [4, 8, 16, 32];
 const jobId = /^[\w-]{1,100}$/;
-const inputFields = ["prompt", "negative", "gridImage", "animationDraftId"];
 const metadataLimit = 1024 * 1024;
 const stateLimit = 16 * metadataLimit;
 const draftLimits = {
+  "video-edit-source": MAX_POST_BYTES, "video-edit-picture": MAX_IMAGE_BYTES, "video-edit-picture-swap": MAX_IMAGE_BYTES,
+  "video-edit-picture-change": MAX_IMAGE_BYTES, "video-edit-picture-background": MAX_IMAGE_BYTES, "video-edit-picture-scene": MAX_IMAGE_BYTES,
   source: MAX_IMAGE_BYTES, reference: MAX_IMAGE_BYTES, mask: MAX_IMAGE_BYTES, maskTask: 0,
   prunaReferences: 15 * MAX_IMAGE_BYTES,
   qwenReferences: MAX_QWEN_EDIT_REFERENCES * MAX_IMAGE_BYTES,
@@ -34,6 +34,37 @@ const draftLimits = {
   "video-first-frame": MAX_IMAGE_BYTES, "video-enhance-reference": MAX_IMAGE_BYTES,
   "video-last-frame": MAX_IMAGE_BYTES, "video-ref-first-frame": MAX_IMAGE_BYTES, "video-references": MAX_POST_BYTES,
 };
+const draftsWithText = ["video-first-frame", "mask", "maskTask"];
+
+// Animate and Auto mask also keep prompt text in the JSON header before the media bytes.
+async function clearDraftText(path, key) {
+  const stat = await lstat(path).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!stat) return;
+  const invalid = () => new InputError("Could not read the saved draft to clear its prompt.", 500);
+  if (!stat.isFile() || stat.size < 4 || stat.size > draftLimits[key] + metadataLimit) throw invalid();
+  const draft = await readFile(path);
+  const offset = 4 + draft.readUInt32BE();
+  if (offset > draft.length || offset > metadataLimit + 4) throw invalid();
+  let header, data;
+  try {
+    header = JSON.parse(draft.toString("utf8", 4, offset));
+    if (!header) return;
+    data = JSON.parse(header.data);
+  } catch { throw invalid(); }
+  if (key === "video-first-frame" && data?.animationDraft?.prompt !== undefined) delete data.animationDraft.prompt;
+  else if (key !== "video-first-frame" && data?.key !== undefined) delete data.key;
+  else return;
+  const encoded = Buffer.from(JSON.stringify({ ...header, data: JSON.stringify(data) }));
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(encoded.length);
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, [size, encoded, draft.subarray(offset)], { flag: "wx" });
+    await rename(temporary, path);
+  } finally { await unlink(temporary).catch(() => {}); }
+}
 
 function validValues(value) {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -59,25 +90,23 @@ function imageHistory(values) {
   return Array.isArray(values[imagesKey]) ? values[imagesKey] : [];
 }
 
+export function workspacePreferences(state) {
+  const rememberPrompts = (state?.rememberPrompts ?? state?.rememberInputs) !== false;
+  const rememberMedia = (state?.rememberMedia ?? state?.rememberInputs) !== false;
+  return {
+    rememberPrompts, rememberMedia, rememberInputs: rememberPrompts && rememberMedia,
+    recentSavesLimit: recentSavesLimits.includes(state?.recentSavesLimit) ? state.recentSavesLimit : 8,
+  };
+}
+
 function withoutSavedInputs(entry) {
-  return { ...entry, settings: historySettingsWithoutInputs(entry.settings) };
+  return { ...entry, settings: withoutPrompts(entry.settings) };
 }
 
 function withoutOriginalImage(clip) {
   if (!clip.source?.originalImage) return clip;
   const { originalImage, originalRefModel, ...source } = clip.source;
   return { ...clip, source };
-}
-
-function withoutInputs(values) {
-  return Object.fromEntries(Object.entries(values).filter(([key]) => !key.endsWith(".lastEnhancedPrompt")).map(([key, value]) => {
-    if (key === imagesKey && Array.isArray(value)) return [key, value.map(withoutSavedInputs)];
-    if (key === clipsKey && Array.isArray(value)) return [key, value.map(withoutOriginalImage)];
-    if (!key.endsWith(".settings") || !value || typeof value !== "object" || Array.isArray(value)) return [key, value];
-    const settings = Object.fromEntries(Object.entries(value).filter(([field]) => !inputFields.includes(field)));
-    if (settings.post) settings.post = historySettingsWithoutInputs(settings.post);
-    return [key, settings];
-  }));
 }
 
 function timelineClip({ source, ...clip }) {
@@ -87,15 +116,28 @@ function timelineClip({ source, ...clip }) {
   };
 }
 
-function persistedWorkspace(values, rememberInputs) {
-  const stored = rememberInputs ? { ...values } : withoutInputs(values);
+function persistedWorkspace(values, { rememberPrompts, rememberMedia, recentSavesLimit }) {
+  const stored = { ...values };
+  if (!rememberPrompts || !rememberMedia) {
+    for (const [key, value] of Object.entries(stored)) {
+      if (!rememberPrompts && key.endsWith(".lastEnhancedPrompt")) delete stored[key];
+      if (key.endsWith(".settings") && value && typeof value === "object" && !Array.isArray(value)) {
+        stored[key] = draftSettings(value, rememberPrompts, rememberMedia);
+      }
+    }
+    if (!rememberMedia && Array.isArray(stored[clipsKey])) stored[clipsKey] = stored[clipsKey].map(withoutOriginalImage);
+  }
+  if (Array.isArray(stored[imagesKey])) {
+    const images = stored[imagesKey].slice(0, recentSavesLimit);
+    stored[imagesKey] = rememberPrompts ? images : images.map(withoutSavedInputs);
+  }
   if (Array.isArray(stored[jobsKey])) {
     stored[jobsKey] = stored[jobsKey].filter((entry) => entry && typeof entry.id === "string" && jobId.test(entry.id))
-      .map((entry) => persistedQueueJob(entry, rememberInputs));
+      .map((entry) => persistedQueueJob(entry, rememberPrompts));
   }
   const legacy = stored[sessionKeys[1]];
   if (legacy && typeof legacy.id === "string" && jobId.test(legacy.id)) {
-    stored[sessionKeys[1]] = persistedQueueJob(legacy, rememberInputs);
+    stored[sessionKeys[1]] = persistedQueueJob(legacy, rememberPrompts);
   } else {
     delete stored[sessionKeys[1]];
   }
@@ -114,12 +156,13 @@ export async function ordinaryDirectory(path, create = false) {
   return Boolean(stat);
 }
 
-export function createWorkspaceStore(directory, remembersInputs) {
+export function createWorkspaceStore(directory, readSettings) {
+  const preferences = async () => workspacePreferences(await readSettings());
   directory = resolve(directory);
   const stateFile = join(directory, "workspace.json");
   const drafts = join(directory, "drafts");
   let pending = Promise.resolve();
-  let draftVersion = 0;
+  let draftVersion = 0, promptVersion = 0;
 
   function serialize(operation) {
     const next = pending.then(operation);
@@ -141,8 +184,8 @@ export function createWorkspaceStore(directory, remembersInputs) {
     throw new InputError("User/workspace.json could not be read. Check the file before saving settings.", 500);
   }
 
-  async function writeState(values, rememberInputs) {
-    const contents = JSON.stringify(persistedWorkspace(values, rememberInputs ?? await remembersInputs()), null, 2) + "\n";
+  async function writeState(values, options) {
+    const contents = JSON.stringify(persistedWorkspace(values, options ?? await preferences()), null, 2) + "\n";
     if (Buffer.byteLength(contents) > stateLimit) throw new InputError("The workspace data is too large.", 413);
     const temporary = `${stateFile}.${randomUUID()}.tmp`;
     await ordinaryDirectory(directory, true);
@@ -169,10 +212,12 @@ export function createWorkspaceStore(directory, remembersInputs) {
 
   return {
     async read() {
-      const values = await readState();
+      // A reload can follow the previous page's last draft write immediately.
+      await pending;
+      const values = persistedWorkspace(await readState(), await preferences());
       delete values[inputsRevisionKey];
       if (values[clipsKey]) values[clipsKey] = values[clipsKey].map(timelineClip);
-      return persistedWorkspace(values, await remembersInputs());
+      return values;
     },
     async approvedVideo(id) {
       const values = await readState();
@@ -201,23 +246,24 @@ export function createWorkspaceStore(directory, remembersInputs) {
         const parent = clips.find((item) => item.source.checkpoint === source.previous);
         const existing = clips.find((item) => item.id === clip.id);
         if (existing) return timelineClip(existing);
-        const remember = await remembersInputs();
+        const options = await preferences();
         if (!source.originalImage && parent?.source.originalImage) source = { ...source, originalImage: parent.source.originalImage };
         const entry = { ...clip, parent: parent?.id ?? null, source };
         values[clipsKey] = [...clips, entry].slice(-256);
-        await writeState(values, remember);
-        return timelineClip(remember ? entry : withoutOriginalImage(entry));
+        await writeState(values, options);
+        return timelineClip(options.rememberMedia ? entry : withoutOriginalImage(entry));
       });
     },
     savedImageInputPolicy() {
       return serialize(async () => ({
         revision: (await readState())[inputsRevisionKey] ?? 0,
-        rememberInputs: await remembersInputs(),
+        rememberPrompts: (await preferences()).rememberPrompts,
       }));
     },
     async savedImages() {
-      const images = imageHistory(await readState());
-      return await remembersInputs() ? images : images.map(withoutSavedInputs);
+      const { rememberPrompts, recentSavesLimit } = await preferences();
+      const images = imageHistory(await readState()).slice(0, recentSavesLimit);
+      return rememberPrompts ? images : images.map(withoutSavedInputs);
     },
     clearSavedImages(ids) {
       if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string" && jobId.test(id))) throw new InputError("Invalid recent save IDs.");
@@ -225,25 +271,25 @@ export function createWorkspaceStore(directory, remembersInputs) {
         const values = await readState();
         const remove = new Set(ids);
         values[imagesKey] = imageHistory(values).filter(({ id }) => !remove.has(id));
-        await writeState(values, await remembersInputs());
+        await writeState(values);
       });
     },
     archiveImage({ inputsRevision, ...entry }) {
       return serialize(async () => {
         const values = await readState();
         const previous = imageHistory(values);
-        const remember = await remembersInputs();
+        const options = await preferences();
         const existing = previous.find(({ id }) => id === entry.id);
-        if (existing) return remember ? existing : withoutSavedInputs(existing);
+        if (existing) return options.rememberPrompts ? existing : withoutSavedInputs(existing);
         // Unversioned ComfyUI captures can predate a privacy reset.
-        const keepInputs = remember && inputsRevision === (values[inputsRevisionKey] ?? 0);
+        const keepInputs = options.rememberPrompts && inputsRevision === (values[inputsRevisionKey] ?? 0);
         const saved = keepInputs ? entry : withoutSavedInputs(entry);
-        const images = [saved, ...previous].sort((a, b) => b.savedAt - a.savedAt).slice(0, savedImageLimit);
+        const images = [saved, ...previous].sort((a, b) => b.savedAt - a.savedAt).slice(0, options.recentSavesLimit);
         if (!images.includes(saved)) return null;
         values[imagesKey] = images;
         if (Array.isArray(values[jobsKey])) values[jobsKey] = values[jobsKey].filter(({ id }) => id !== saved.id);
         if (values[sessionKeys[2]] === saved.id) delete values[sessionKeys[2]];
-        await writeState(values, remember);
+        await writeState(values, options);
         return saved;
       });
     },
@@ -262,13 +308,21 @@ export function createWorkspaceStore(directory, remembersInputs) {
         await writeState(merged);
       });
     },
-    disableInputs(saveSettings) {
+    updatePreferences(changes, saveSettings) {
       return serialize(async () => {
-        draftVersion++;
+        const options = { ...await preferences(), ...changes };
+        const forgetMedia = changes.rememberMedia === false;
+        const forgetPrompts = changes.rememberPrompts === false;
+        const hasDrafts = (forgetMedia || forgetPrompts) && await draftDirectory();
+        if (forgetMedia) draftVersion++;
+        if (forgetPrompts) promptVersion++;
         const values = await readState();
-        values[inputsRevisionKey] = randomUUID();
-        await writeState(values, false);
-        if (await draftDirectory()) await Promise.all(Object.keys(draftLimits).map(removeDraft));
+        if (forgetPrompts) values[inputsRevisionKey] = randomUUID();
+        if (Object.keys(values).length) await writeState(values, options);
+        if (hasDrafts) {
+          if (forgetMedia) await Promise.all(Object.keys(draftLimits).map(removeDraft));
+          else for (const key of draftsWithText) await clearDraftText(draftPath(key), key);
+        }
         return saveSettings();
       });
     },
@@ -285,7 +339,7 @@ export function createWorkspaceStore(directory, remembersInputs) {
     },
     async openDraft(key) {
       const path = draftPath(key);
-      if (await remembersInputs() && await draftDirectory()) {
+      if ((await preferences()).rememberMedia && await draftDirectory()) {
         try {
           if ((await lstat(path)).isFile()) return await open(path, "r");
         } catch (error) {
@@ -296,12 +350,13 @@ export function createWorkspaceStore(directory, remembersInputs) {
     },
     async saveDraft(key, request) {
       const path = draftPath(key);
-      const version = draftVersion;
+      const version = draftVersion, prompts = promptVersion;
       if (request.headers["content-type"] !== "application/octet-stream") throw new InputError("Expected workspace draft data.", 415);
       const limit = draftLimits[key] + metadataLimit;
       const tooLarge = () => new InputError("This draft input is too large.", 413);
       if (Number(request.headers["content-length"]) > limit) throw tooLarge();
-      if (!await remembersInputs()) return;
+      const initial = await preferences();
+      if (!initial.rememberMedia) return;
       await draftDirectory(true);
       const temporary = `${path}.${randomUUID()}.tmp`;
       try {
@@ -315,7 +370,12 @@ export function createWorkspaceStore(directory, remembersInputs) {
         })(), createWriteStream(temporary, { flags: "wx" }));
         if (size < 4) throw new InputError("Invalid draft data.");
         await serialize(async () => {
-          if (version === draftVersion && await remembersInputs()) await rename(temporary, path);
+          const current = await preferences();
+          if (version !== draftVersion || !current.rememberMedia) return;
+          if (draftsWithText.includes(key) && (!initial.rememberPrompts || !current.rememberPrompts || prompts !== promptVersion)) {
+            await clearDraftText(temporary, key);
+          }
+          await rename(temporary, path);
         });
       } finally { await unlink(temporary).catch(() => {}); }
     },

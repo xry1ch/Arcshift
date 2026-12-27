@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { CHARACTER_SWAP_MODELS } from "../character-swap.mjs";
+import { VIDEO_REFERENCE_PACK } from "../onboarding-model-sources.mjs";
 import { PREPARED_ASSET_PREFIX, pngAsset } from "../images.mjs";
 import { PRUNA_DEFAULTS } from "../pruna.mjs";
 import { createApp } from "../server.mjs";
@@ -17,6 +18,7 @@ const panels = [
   ["Image 2 Image", "image-2-image"],
   ["Character", "character"],
   ["Video Generation", "video-generation"],
+  ["Video Edit", "video-edit"],
   ["Post Processing", "post-processing"],
 ];
 const { chromium } = createRequire(import.meta.url)(process.env.STUDIO_PLAYWRIGHT || "playwright");
@@ -45,7 +47,7 @@ const refmodUserDirectory = join(library.directory, "refmods");
 const mock = createMockComfy({
   previewPng: image.buffer, bundledVideoEnhance: true,
   pruna: {
-    models: [...new Set([PRUNA_DEFAULTS.model, CHARACTER_SWAP_MODELS.model])],
+    models: [...new Set([PRUNA_DEFAULTS.model, CHARACTER_SWAP_MODELS.model, VIDEO_REFERENCE_PACK.files[0].filename])],
     textEncoders: [...new Set([PRUNA_DEFAULTS.textEncoder, CHARACTER_SWAP_MODELS.textEncoder, CHARACTER_SWAP_MODELS.upsampler])],
     vaes: [...new Set([PRUNA_DEFAULTS.vae, CHARACTER_SWAP_MODELS.vae, "minimax_h3_video_vae_fp16.safetensors"])],
     loras: [CHARACTER_SWAP_MODELS.lora],
@@ -549,6 +551,7 @@ try {
         const initialTab = await inspectorTabs.getByRole("tab", { selected: true }).getAttribute("data-inspector-target");
         const modelFields = hash === "video-generation"
           ? ["#video-model", "#video-text-encoder", "#video-vae", "#video-audio-vae"]
+          : hash === "video-edit" ? ['#ve-models [data-setting="model"]']
           : ["#model", "#text-encoder", "#vae"];
         await expectAdvancedFields(...modelFields);
         if (["character", "image-2-image"].includes(hash)) {
@@ -1260,7 +1263,31 @@ try {
         assert.equal(await textMode.evaluate((input) => document.activeElement === input), true);
         await inspector.locator("#video-image-pick").waitFor({ state: "hidden" });
         await expectGenerateReady(page);
+      } else if (hash === "video-edit") {
+        assert.ok(await page.isVisible("#generate-shortcut-hint"));
+        assert.deepEqual(await page.locator("#ve-mode option").allTextContents(), ["Character Swap", "Object Edit", "Remove", "Background", "From Picture"]);
+        assert.ok(await page.isHidden("#ve-detail"));
+        await page.selectOption("#ve-mode", "change");
+        assert.ok(await page.isChecked("#ve-detail-enabled"));
+        assert.ok(await page.isVisible("#ve-faces") && await page.isVisible("#ve-upscale"));
+        await page.fill("#ve-margin-range", "25");
+        assert.equal(await page.inputValue('#ve-margin input[type="number"]'), "25");
+        await page.uncheck("#ve-detail-enabled");
+        assert.ok(await page.isHidden("#ve-faces") && await page.isHidden("#ve-upscale"));
+        await page.check("#ve-detail-enabled");
+        await page.selectOption("#ve-mode", "remove");
+        assert.ok(await page.isHidden("#ve-detail"));
+        assert.equal(await page.inputValue("#ve-margin-range"), "20");
+        await page.fill("#ve-target", "car");
+        await page.fill("#ve-prompt", "road");
+        await page.selectOption("#ve-mode", "background");
+        assert.equal(await page.inputValue("#ve-target"), "");
+        assert.equal(await page.inputValue("#ve-prompt"), "");
+        await page.selectOption("#ve-mode", "remove");
+        assert.equal(await page.inputValue("#ve-target"), "car");
+        assert.equal(await page.inputValue("#ve-prompt"), "road");
       } else if (hash === "post-processing") {
+        assert.ok(await page.isVisible("#generate-shortcut-hint"));
         assert.equal(await page.locator("#prompt").isVisible(), false);
         await composer.getByRole("heading", { name: "Input", exact: true }).waitFor();
         await inspector.getByRole("heading", { name: "Settings", exact: true }).waitFor();
@@ -1377,16 +1404,22 @@ try {
   assert.equal(await autoApprove.isChecked(), true);
   await approvalPage.locator("#inspector-tab-input").click();
   await approvalPage.locator('#video-mode input[value="t2va"]').check();
-  await approvalPage.locator("#prompt").fill("Manually reviewed video fixture.");
+  await approvalPage.locator("#prompt").fill("Automatically saved video fixture.");
   const { id: videoId } = await submitGeneration(approvalPage);
   const videoJob = mock.jobs.get(videoId);
   assert.equal(videoJob.graph["47"].class_type, "ArcshiftVideoApproval");
   videoJob.status = "approval";
   const videoRow = approvalPage.locator(`#queue-${videoId}`);
-  await videoRow.getByText("Needs review", { exact: true }).waitFor();
-  assert.equal(videoJob.status, "approval");
-  await videoRow.locator(".queue-cancel").click();
   await videoRow.waitFor({ state: "detached" });
+  assert.equal(videoJob.status, "saved");
+  await autoApprove.uncheck();
+  const manual = await submitGeneration(approvalPage);
+  mock.jobs.get(manual.id).status = "approval";
+  const manualRow = approvalPage.locator("#queue-" + manual.id);
+  await manualRow.getByText("Needs review", { exact: true }).waitFor();
+  await manualRow.locator(".queue-cancel").click();
+  await manualRow.waitFor({ state: "detached" });
+  await autoApprove.check();
   await navigate("Post Processing");
   assert.equal(await autoApprove.isChecked(), true);
   await approvalPage.getByRole("radio", { name: "Video", exact: true }).check();
@@ -1403,7 +1436,7 @@ try {
   await selectImageWorkflow(approvalPage, "krea2", "image-generation");
   assert.equal(await autoApprove.isChecked(), true);
   await approvalContext.close();
-  console.log("Visual browser smoke passed: six task tabs, four image workflow variants, desktop layout, drafts, shared source, Character profiles, queue, approvals, and legacy routes.");
+  console.log("Visual browser smoke passed: seven task tabs, four image workflow variants, desktop layout, drafts, shared source, Character profiles, queue, approvals, and legacy routes.");
 } finally {
   await browser?.close();
   app?.close(); app?.closeAllConnections();

@@ -246,7 +246,7 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
     playing = null;
     play.textContent = "Play all";
   }
-  function highlight(id, state) {
+  function highlight(id, state, edit = false) {
     if (playing && playing !== id) stop();
     const clip = clips.get(id);
     const index = path.indexOf(clip);
@@ -257,13 +257,16 @@ export function createVideoDirector({ read, store, preview, sync, currentId, ren
     $("#finish-clip").hidden = !clip || !path.includes(clip);
     $("#finish-clip").disabled = !getCatalog();
     const phases = state?.phases ?? clip?.phases;
-    const timings = $("#video-timings");
-    timings.hidden = !phases;
+    const timings = $(edit ? "#ve-timings" : "#video-timings");
+    $("#ve-timings").hidden = !edit || !phases;
+    $("#video-timings").hidden = edit || !phases;
     if (phases) {
       const entries = Object.entries(phases);
+      if (edit) entries.sort((a, b) => b[1] - a[1]);
       const elapsed = entries.reduce((sum, [, ms]) => sum + ms, 0);
       timings.querySelector("summary").textContent = `Generation · ${(elapsed / 1000).toFixed(1)} s`
-        + (clip ? ` · ${clip.frames} new / ${clip.available} total frames` : "");
+        + (clip ? ` · ${clip.frames} new / ${clip.available} total frames` : "")
+        + (state?.retrySeconds ? ` · VRAM retry at ${state.retrySeconds} s` : "");
       timings.querySelector("p").replaceChildren(...entries.map(([name, ms]) => {
         const phase = document.createElement("span");
         phase.textContent = `${name} ${(ms / 1000).toFixed(1)} s`;

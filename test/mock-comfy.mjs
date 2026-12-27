@@ -94,6 +94,9 @@ export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisio
       UpscaleModelLoader: { model_name: ["COMBO", { options: CATALOG.upscaleModels }] },
       RTXVideoSuperResolution: { quality: ["COMBO", { options: ["LOW", "MEDIUM", "HIGH", "ULTRA"] }], strength: ["FLOAT", { default: 1 }], image_encoding: ["COMBO", { default: "8-bit RGB" }] },
     }[name] || {};
+    if (name === "ArcshiftH3EditComposite") return { [name]: { input: { required, optional: {
+      protect_faces: [["OFF", "ON"]], rtx_quality: [["OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"]],
+    } } } };
     if (name === "ArcshiftH3VideoReference") return { [name]: { input: { required, optional: { quality: [CATALOG.referenceQualities] } } } };
     if (name === "ArcshiftVideoEffects") return { [name]: { input: { required, optional: { start_seconds: ["FLOAT"], color_grade: ["STRING"], optimize_crf: ["INT"] } } } };
     if (name === "ArcshiftVideoApproval") return { [name]: { input: { required, optional: { optimize_crf: ["INT"], source_bytes: ["INT"] } } } };
@@ -131,6 +134,7 @@ export function createMockComfy({ pruna, extraLoras = [], previewPng, videoVisio
     calls.push({ method: request.method, path: url.pathname, query: Object.fromEntries(url.searchParams), data });
     const json = (value, status = 200) => { response.writeHead(status, { "Content-Type": "application/json" }); response.end(JSON.stringify(value)); };
     if (url.pathname === "/system_stats") return json({ system: { comfyui_version: "test", argv: systemArgs } });
+    if (url.pathname === "/free" && request.method === "POST") return response.end();
     if (url.pathname === "/refmods/library" && pruna?.refmods) return json(pruna.refmods);
     if (url.pathname === "/experiment/models") return json([{ name: "refmods", folders: pruna?.refmodFolders ?? [STUDIO_REFMODS_DIRECTORY] }]);
     if (url.pathname === "/upload/image") {

@@ -1,23 +1,42 @@
 const endpoint = "/api/workspace/state";
 const encoder = new TextEncoder();
 
+const promptKeys = new Set([
+  "target", "modeDrafts", "maskTarget", "prompt", "negative", "audioDescription", "systemPrompt", "enhanceSystemPrompt",
+  "triggerWord", "character_trigger", "character_info", "additional_instructions",
+  "appearance_override", "clothing_override", "pose_override", "background_override",
+]);
+
+export function withoutPrompts(settings) {
+  return Object.fromEntries(Object.entries(settings ?? {}).filter(([key]) => !promptKeys.has(key))
+    .map(([key, value]) => [key, value && typeof value === "object" && !Array.isArray(value)
+      ? withoutPrompts(value) : value]));
+}
+
+export function draftSettings(settings, rememberPrompts, rememberMedia) {
+  const clean = rememberPrompts ? settings : withoutPrompts(settings);
+  if (rememberMedia) return clean;
+  const { gridImage, animationDraftId, ...rest } = clean;
+  return rest;
+}
+
 const queueFields = {
   id: "string", panel: "string", workspaceId: "string", seed: "number", autoApprove: "boolean",
   refmodCreation: "boolean", generationStarted: "number", generationFinished: "number",
   cancelRequested: "boolean", canceled: "boolean", reviewDecision: "string", soundNotified: "boolean",
 };
 
-export function persistedQueueJob(entry, rememberInputs) {
+export function persistedQueueJob(entry, rememberPrompts) {
   const job = {};
   for (const [key, type] of Object.entries(queueFields)) {
     if (typeof entry[key] === type) job[key] = entry[key];
   }
-  if (rememberInputs && typeof entry.label === "string") job.label = entry.label.slice(0, 100);
+  if (rememberPrompts && typeof entry.label === "string") job.label = entry.label.slice(0, 100);
   const { status, node, error } = entry.state ?? {};
   if (typeof status === "string") {
     job.state = { status };
     if (status === "running" && (node === 69 || node === "69")) job.state.node = "69";
-    if (status === "failed" && rememberInputs && typeof error === "string") job.state.error = error.slice(0, 1000);
+    if (status === "failed" && rememberPrompts && typeof error === "string") job.state.error = error.slice(0, 1000);
   }
   return job;
 }
@@ -45,6 +64,7 @@ export async function loadWorkspaceState(onSaveError) {
           keepalive: encoder.encode(body).byteLength <= 60_000,
           signal: AbortSignal.timeout(8000),
         });
+        await response.text();
         if (!response.ok) throw new Error("Could not save your workspace.");
       } catch (error) {
         for (const [key, value] of batch) if (!pending.has(key)) pending.set(key, value);
@@ -63,13 +83,15 @@ export async function loadWorkspaceState(onSaveError) {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") save();
   });
-  window.addEventListener("pagehide", () => {
+  function sendPendingEdits() {
     if (!pending.size) return;
-    // Leave the latest edits queued even if the previous request has not returned yet.
     const values = Object.fromEntries([...pending].map(([key, value]) => [key, JSON.parse(value)]));
     const body = new Blob([JSON.stringify({ values })], { type: "application/json" });
     if (body.size <= 60_000 && navigator.sendBeacon(endpoint, body)) pending.clear();
-  });
+  }
+  // On reload, a beacon first sent at pagehide can arrive after the next page reads its drafts.
+  window.addEventListener("beforeunload", sendPendingEdits);
+  window.addEventListener("pagehide", sendPendingEdits);
 
   return {
     read: (key) => JSON.parse(values.get(key) ?? "null"),

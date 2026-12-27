@@ -162,7 +162,8 @@ try {
 
   await second.locator("#app-settings-open").click();
   const settings = second.getByRole("dialog", { name: "Settings", exact: true });
-  await settings.getByRole("switch", { name: "Remember prompts and inputs" }).uncheck();
+  await settings.getByRole("switch", { name: "Remember prompts" }).uncheck();
+  await settings.getByRole("switch", { name: "Remember media" }).uncheck();
   await settings.getByRole("button", { name: "Save changes" }).click();
   await settings.getByText("Changes saved.", { exact: true }).waitFor();
   await settings.getByRole("button", { name: "Close", exact: true }).click();

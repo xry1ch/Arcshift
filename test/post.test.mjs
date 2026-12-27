@@ -8,7 +8,24 @@ import { createApp } from "../server.mjs";
 import { CATALOG, createMockComfy } from "./mock-comfy.mjs";
 import { makePng } from "./png.mjs";
 import { GRADE_PRESETS, compileGrade, paintGrade } from "../public/color-suite.js";
-import { optimizeNote } from "../public/post-media.js";
+import { optimizeNote, resetPostSettings } from "../public/post-media.js";
+
+test("Reset only clears shared effects and settings for the current medium", () => {
+  const original = structuredClone(POST_DEFAULTS.post);
+  Object.assign(original.effects, { enhanceAudio: true, colors: true, watermark: true });
+  original.audioDescription = "rain";
+  original.colors.exposure = 1;
+  const imageReset = resetPostSettings(original, POST_DEFAULTS.post);
+  assert.equal(imageReset.audioDescription, "rain");
+  assert.equal(imageReset.effects.enhanceAudio, true);
+  assert.equal(imageReset.effects.watermark, false);
+  assert.equal(imageReset.colors.exposure, 0);
+  const videoReset = resetPostSettings({ ...original, mediaType: "video" }, POST_DEFAULTS.post);
+  assert.equal(videoReset.effects.colors, true);
+  assert.equal(videoReset.colors.exposure, 1);
+  assert.equal(videoReset.audioDescription, "");
+  assert.equal(videoReset.effects.enhanceAudio, false);
+});
 
 const imageBytes = makePng(321, 481), image = postAsset(imageBytes, "image");
 const videoBytes = Buffer.from("00000018667479706d703432000000006d70343269736f6d", "hex"), video = postAsset(videoBytes, "video");
@@ -420,6 +437,11 @@ test("post API uploads untouched image dimensions and videos, verifies content, 
     const range = await fetch(origin + review.images[0].url, { headers: { Range: "bytes=4-11" } }); assert.equal(range.status, 206); assert.equal(range.headers.get("content-range"), `bytes 4-11/${videoBytes.length}`); assert.equal((await range.arrayBuffer()).byteLength, 8);
     assert.equal((await call("/api/decision", { id: generated.data.id, requestId: review.request_id, decision: "accept" })).status, 200);
     const state = (await call(`/api/jobs/${generated.data.id}`)).data; assert.equal(state.status, "saved"); assert.equal(state.images[0].media_type, "video");
+    const auto = await call("/api/generate", { ...values("upscale", "video"), source: clip.name, panel: "post", autoApprove: true });
+    assert.equal(auto.data.autoApprove, true);
+    mock.jobs.get(auto.data.id).status = "approval";
+    for (let i = 0; i < 100 && mock.jobs.get(auto.data.id).status !== "saved"; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal((await call("/api/jobs/" + auto.data.id)).data.status, "saved");
     const denied = await call("/api/generate", { ...values("upscale", "video"), source: clip.name, panel: "post" }); mock.jobs.get(denied.data.id).status = "approval";
     const pending = (await call(`/api/jobs/${denied.data.id}`)).data.approval;
     await call("/api/decision", { id: denied.data.id, requestId: pending.request_id, decision: "deny" }); assert.equal((await call(`/api/jobs/${denied.data.id}`)).data.status, "discarded");

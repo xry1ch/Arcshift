@@ -44,7 +44,18 @@ const LEGACY_STATE_PREFIX = "workflow-studio-h3";
 
 // ComfyUI reports wall time between node transitions. The first sampler tick
 // includes any weight transfers and the first step, which we cannot separate.
-export function trackVideoTime(state, type, data, now) {
+const editPhases = {
+  track: "Tracking", sam: "Tracking", target: "Tracking", tracking_size: "Tracking",
+  tracks: "Masks", area: "Masks", tight: "Masks", mask: "Masks", grey: "Masks", masked: "Masks",
+  vision: "Descriptions", describe: "Descriptions", describe_shots: "Descriptions", shots: "Descriptions",
+  reference: "References", encoder: "References", encode: "Encoding", slice: "Encoding", context: "Encoding",
+  model: "Loading H3", h3_loras: "Loading H3", h3_headroom: "Loading H3", h3_sparse: "Loading H3",
+  h3_unload_encoder: "Memory", h3_unload_model: "Memory",
+  sample: "H3 startup + step 1", decode: "Decode", decode_audio: "Decode", trim: "Decode",
+  segment: "Assembly", edit_segment: "Assembly", assemble: "Assembly", assembled: "Assembly", composite: "Assembly", end: "Assembly",
+};
+
+export function trackVideoTime(state, type, data, now, edit = false) {
   if (type === "execution_start") {
     state.phase = "Setup";
     state.phaseStart = now;
@@ -54,9 +65,10 @@ export function trackVideoTime(state, type, data, now) {
   if (!state.phase) return;
   let next;
   if (type === "executing") {
-    const node = data.node;
+    const node = edit && data.node != null ? String(data.node).split(".").at(-1) : data.node;
     if (node != null && String(node) !== "47") {
-      if (node === "h3_sample") next = "Sampler startup + step 1";
+      if (edit) next = editPhases[node.replace(/^describe_\d+$/, "describe")] ?? "Setup";
+      else if (node === "h3_sample") next = "Sampler startup + step 1";
       else if (node === "h3_unload_encoder") next = "Encoder unload";
       else if (node === "h3_unload_model") next = "H3 unload";
       else if (/^h3_(conditioning|ref|enhance|first_frame|last_frame)/.test(node)) next = "Conditioning";
@@ -67,7 +79,9 @@ export function trackVideoTime(state, type, data, now) {
       else if (node === "processed" || node === "69") next = "Output";
       else next = "Setup";
     }
-  } else if (type === "progress" && (data.node ?? state.node) === "h3_sample" && data.value >= 1) {
+  } else if (type === "progress" && data.value >= 1 && (edit
+    ? String(data.node ?? state.node).split(".").at(-1) === "sample"
+    : (data.node ?? state.node) === "h3_sample")) {
     next = "Remaining steps";
   } else if (!["execution_success", "execution_error", "execution_interrupted"].includes(type)) return;
   if (next === state.phase) return;
@@ -223,6 +237,22 @@ export function videoPromptText(value, references) {
   return prompt;
 }
 
+export function applyH3Sparse(graph, model, ratio) {
+  const sparsity = number(ratio, "Sparse ratio", 0, 0.95);
+  if (!sparsity) return model;
+  graph.h3_sparse = { class_type: "H3SLAAttention", inputs: { model, ...workflow.patches.sparse, sparsity_ratio: sparsity } };
+  return ["h3_sparse", 0];
+}
+
+export function applyH3Loras(graph, model, loras) {
+  if (loras.some((lora) => lora.on)) {
+    graph.h3_loras = { class_type: "LTX_lora_loader", inputs: { model, mode: workflow.patches.loraMode, stack_data: JSON.stringify(loras) } };
+    model = ["h3_loras", 0];
+  }
+  graph.h3_lora_fix = { class_type: "H3AdaLNLoRAFix", inputs: { model, mode: workflow.patches.loraFix } };
+  return ["h3_lora_fix", 0];
+}
+
 export function videoLoras(stack, catalog) {
   if (!Array.isArray(stack) || stack.length > 64) throw new InputError("The list supports up to 64 LoRAs.");
   return stack.map((lora) => {
@@ -269,19 +299,14 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
   add("h3_clip", "CLIPLoader", { clip_name: file(settings.textEncoder, catalog.textEncoders, "H3 text encoder"), type: "minimax", device: "default" });
   add("h3_vae", "VAELoader", { vae_name: file(settings.vae, catalog.vaes, "H3 video VAE") });
   add("h3_audio_vae", "VAELoader", { vae_name: file(settings.audioVae, catalog.audioVaes, "H3 audio VAE") });
-  let model = ["h3_model", 0];
-  const sparsity = number(settings.sparseRatio, "Sparse ratio", 0, 0.95);
-  if (sparsity > 0) { add("h3_sparse", "H3SLAAttention", { model, ...workflow.patches.sparse, sparsity_ratio: sparsity }); model = ["h3_sparse", 0]; }
+  let model = applyH3Sparse(graph, ["h3_model", 0], settings.sparseRatio);
   if (boolean(settings.lowVram, "Low VRAM")) {
     add("h3_low_attention", "MiniMaxLowVRAMAttention", { model, ...workflow.patches.lowAttention });
     add("h3_low_ff", "MiniMaxChunkFeedForward", { model: ["h3_low_attention", 0], ...workflow.patches.lowFeedForward }); model = ["h3_low_ff", 0];
   }
   if (boolean(settings.h3Cache, "H3 cache")) { add("h3_cache", "H3MiniMaxCache", { model, ...workflow.patches.cache }); model = ["h3_cache", 0]; }
   const loras = videoLoras(settings.loras, catalog);
-  if (loras.some((lora) => lora.on)) {
-    add("h3_loras", "LTX_lora_loader", { model, mode: workflow.patches.loraMode, stack_data: JSON.stringify(loras) }); model = ["h3_loras", 0];
-  }
-  add("h3_lora_fix", "H3AdaLNLoRAFix", { model, mode: workflow.patches.loraFix }); model = ["h3_lora_fix", 0];
+  model = applyH3Loras(graph, model, loras);
   const conditioning = { clip: ["h3_clip", 0], vae: ["h3_vae", 0], prompt, width, height, length };
   if (firstFrame) {
     // WebcamCapture loads an existing still without enumerating ComfyUI's input folder.
@@ -380,7 +405,7 @@ export function buildVideoPrompt(settings, catalog, asset = null, enhanceReferen
     const profile = {
       width, height, scaleMode: "dimensions", model: options.originalImage ? settings.model : modelName, textEncoder: graph.h3_clip.inputs.clip_name,
       vae: graph.h3_vae.inputs.vae_name, audioVae: graph.h3_audio_vae.inputs.vae_name, steps, sampler, scheduler,
-      sparseRatio: sparsity, lowVram: settings.lowVram, h3Cache: settings.h3Cache,
+      sparseRatio: settings.sparseRatio, lowVram: settings.lowVram, h3Cache: settings.h3Cache,
       // Keep the original chain label byte-compatible for AV context and sequence rendering.
       loras: options.chainLoras ?? loras.filter((lora) => lora.on).map((lora) => ({ name: lora.lora, enabled: true, strength: lora.str })),
       ...(refmod && { refmod: refmod.mod_1, refmodStrength: refmod.strength_1 }),

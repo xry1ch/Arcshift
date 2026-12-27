@@ -9,6 +9,7 @@ const modelForPanel = new Map([
   ["pruna", "h3-image"],
   ["character-swap", "h3-image"],
   ["video", "h3-video"],
+  ["video-edit", "h3-video"],
 ]);
 const modelIds = new Set(modelForPanel.values());
 

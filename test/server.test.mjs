@@ -24,6 +24,10 @@ const h3ImageFileIds = ["h3-image-model", "h3-image-text-encoder", "h3-image-vae
 const characterSwapLoraId = "h3-image-character-swap-lora";
 const h3VideoFiles = VIDEO_PACKS[0].files;
 const h3VideoBase = h3VideoFiles[0].filename;
+const settingsDefaults = {
+  rememberPrompts: true, rememberMedia: true, desktopNotifications: false, reduceAnimations: false,
+  recentSavesLimit: 8, freeVram: "off", visibleWorkspaces: ["generation", "edit", "i2i", "character", "video", "video-edit", "post"],
+};
 const mock = createMockComfy({ pruna: { models: [...officialKreaModels, alternateKlein, h3VideoBase] } });
 let app;
 let origin;
@@ -310,7 +314,7 @@ test("general settings preserve onboarding and replace the cached Image Library"
 
   const storage = { tabs: { post: { inputFolder: "", outputFolder: "Projects/Review", prefix: "Approved" } }, galleryFolder: secondGallery };
   assert.deepEqual(await save({ storage: { tabs: { post: { outputFolder: "Projects\\Review", prefix: "Approved" } }, galleryFolder: secondGallery } }),
-    { status: 200, data: { theme: "light", rememberInputs: true, saveOutputMetadata: true, startupWorkspace: "generation", generateShortcut: true, simplifyQueue: false, normalizeLoraNames: true, autoFillLoras: false, loraFolders, storage } });
+    { status: 200, data: { ...settingsDefaults, theme: "light", rememberInputs: true, saveOutputMetadata: true, startupWorkspace: "generation", generateShortcut: true, simplifyQueue: false, normalizeLoraNames: true, autoFillLoras: false, loraFolders, storage } });
   assert.deepEqual((await get("/api/pasted-images")).images, [`${secondGallery}/two.png`]);
   assert.deepEqual((await get("/api/setup/storage")).storage, storage);
   const setup = await get("/api/setup");
@@ -325,7 +329,12 @@ test("general settings preserve onboarding and replace the cached Image Library"
   assert.equal((await save({ storage: { tabs: { post: { outputFolder: "../other" } } } })).status, 400);
   assert.equal((await save({ theme: "midnight", storage: { galleryFolder: "missing" } })).status, 400);
   assert.equal((await save({ rememberInputs: "false" })).status, 400);
-  assert.equal((await save({ startupWorkspace: "video" })).status, 400);
+  for (const invalid of [
+    { startupWorkspace: "unknown" }, { visibleWorkspaces: [] }, { visibleWorkspaces: ["video", "video"] },
+    { visibleWorkspaces: ["unknown"] }, { visibleWorkspaces: "edit" }, { recentSavesLimit: 999 }, { recentSavesLimit: "8" },
+    { rememberPrompts: 0 }, { rememberMedia: "no" }, { rememberInputs: false, rememberPrompts: true },
+    { desktopNotifications: "yes" }, { reduceAnimations: "no" }, { freeVram: "0" },
+  ]) assert.equal((await save(invalid)).status, 400, JSON.stringify(invalid));
   assert.equal((await save({ generateShortcut: "false" })).status, 400);
   assert.equal((await save({ simplifyQueue: "false" })).status, 400);
   assert.equal((await save({ normalizeLoraNames: "false" })).status, 400);
@@ -335,10 +344,19 @@ test("general settings preserve onboarding and replace the cached Image Library"
 
   const choices = { rememberInputs: false, startupWorkspace: "last", generateShortcut: false, simplifyQueue: true, normalizeLoraNames: false, autoFillLoras: true };
   assert.deepEqual(await save(choices),
-    { status: 200, data: { theme: "light", ...choices, saveOutputMetadata: true, loraFolders, storage } });
+    { status: 200, data: { ...settingsDefaults, theme: "light", ...choices, rememberPrompts: false, rememberMedia: false, saveOutputMetadata: true, loraFolders, storage } });
   const updated = await get("/api/setup");
   for (const [key, value] of Object.entries(choices)) assert.equal(updated[key], value);
   assert.deepEqual(JSON.parse(await readFile(progressFile, "utf8")), { ...JSON.parse(saved), ...choices });
+  const extra = { startupWorkspace: "video", visibleWorkspaces: ["video", "post"], rememberPrompts: true,
+    reduceAnimations: true, desktopNotifications: true, recentSavesLimit: 16, freeVram: "15" };
+  assert.equal((await save(extra)).status, 200);
+  const changed = await get("/api/setup");
+  for (const [key, value] of Object.entries(extra)) assert.deepEqual(changed[key], value);
+  assert.match(await (await fetch(url + "/")).text(), /<html [^>]*data-reduce-animations/);
+  assert.equal(changed.rememberMedia, false);
+  assert.equal((await save({ visibleWorkspaces: ["post"] })).data.startupWorkspace, "post");
+  assert.equal((await save({ rememberInputs: false })).data.rememberPrompts, false);
 });
 
 test("output metadata uses the normal saver by default and can be disabled for images and video", async (t) => {
@@ -403,6 +421,60 @@ test("output metadata uses the normal saver by default and can be disabled for i
   assert.equal(mock.calls.slice(firstCall).some(({ path }) => path === "/prompt"), false);
   assert.equal((await request("/api/settings", { saveOutputMetadata: true })).data.saveOutputMetadata, true);
   await approve(image, "ArcshiftSaveImageMinimal", "approved.png");
+});
+
+test("goal-based onboarding checks the whole workflow and preserves completed settings when reopened", async (t) => {
+  const studio = createApp({
+    comfyUrl: `http://127.0.0.1:${mock.server.address().port}`, onboardingPreview: true,
+    resolveStoragePaths: async () => ({}),
+  });
+  await once(studio.listen(0, "127.0.0.1"), "listening");
+  t.after(async () => {
+    mock.missingNodes.delete("MiniMaxH3ImageToVideo");
+    mock.missingNodes.delete("MiniMaxChunkFeedForward");
+    const closed = once(studio, "close");
+    studio.close();
+    studio.closeAllConnections();
+    await closed;
+  });
+  const base = `http://127.0.0.1:${studio.address().port}`;
+  const post = (path, data) => fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  const get = async (path) => (await fetch(base + path)).json();
+  const finish = (data) => post("/api/setup/finish", data);
+  const plan = { stage: "workspaces", goals: ["video"], selections: { "h3-video": h3VideoFiles.map(({ id }) => id) } };
+  assert.equal((await finish(plan)).status, 409);
+  await post("/api/setup/hardware", {});
+  const endpoint = "/api/setup/image-models?stage=workspaces&goal=video";
+  assert.equal((await fetch(base + endpoint + "&goal=unknown")).status, 400);
+  assert.equal((await post(endpoint, { files: ["krea2-model"] })).status, 400);
+  assert.equal((await finish({ ...plan, selections: { krea2: ["krea2-vae"] } })).status, 400);
+  assert.equal((await finish({ ...plan, goals: ["video-edit"], selections: { "video-edit": ["h3-video-vae"] } })).status, 409,
+    "one installed VAE cannot make Video Edit ready");
+  mock.missingNodes.add("MiniMaxH3ImageToVideo");
+  assert.equal((await finish(plan)).status, 409);
+  mock.missingNodes.delete("MiniMaxH3ImageToVideo");
+  mock.missingNodes.add("MiniMaxChunkFeedForward");
+  const { packs } = await get(endpoint);
+  assert.deepEqual(packs.map(({ id }) => id), ["h3-video", "h3-reference"]);
+  assert.deepEqual(packs[0].missing, []);
+  assert.equal(packs[0].nodePacks.find(({ feature }) => feature === "Low VRAM").installed, false);
+  assert.equal((await (await finish(plan)).json()).stage, "loras");
+  const loraFolders = { global: false, folders: { "h3-video": "Video" } };
+  await finish({ stage: "loras", loraFolders });
+  await finish({ stage: "storage", storage: { tabs: { video: { prefix: "First" } } } });
+  await finish({ stage: "theme", theme: "retrowave" });
+  await post("/api/settings", { generateShortcut: false, rememberInputs: false });
+  const before = await get("/api/setup");
+  assert.equal(before.onboarding, undefined);
+  assert.equal(before.preferences.video.model, h3VideoBase);
+  assert.equal((await get("/api/bootstrap?panel=video")).defaults.lowVram, false);
+  const revisit = { stage: "workspaces", goals: ["post"], selections: { post: [] } };
+  assert.equal((await finish({ ...revisit, theme: "invalid" })).status, 400);
+  assert.deepEqual(await get("/api/setup"), before);
+  assert.equal((await (await finish(revisit)).json()).stage, "complete");
+  const after = await get("/api/setup");
+  assert.deepEqual(after, { ...before, goals: ["post"] });
+  assert.equal((await get("/api/setup/storage")).storage.tabs.video.prefix, "First");
 });
 
 test("the onboarding preview simulates setup without touching the normal service or libraries", async (t) => {
@@ -536,7 +608,7 @@ test("the onboarding preview simulates setup without touching the normal service
     loraFolders: { global: false, folders: { krea2: "Demo" } }, storage };
   const updated = await post("/api/settings", settings);
   assert.equal(updated.status, 200);
-  assert.deepEqual(await updated.json(), { ...settings, simplifyQueue: false, normalizeLoraNames: true, autoFillLoras: false });
+  assert.deepEqual(await updated.json(), { ...settingsDefaults, ...settings, rememberPrompts: false, rememberMedia: false, simplifyQueue: false, normalizeLoraNames: true, autoFillLoras: false });
   assert.equal((await get("/api/setup")).theme, settings.theme);
   assert.equal((await get("/api/setup")).rememberInputs, false);
   assert.deepEqual((await get("/api/setup/storage")).storage, storage);
@@ -743,6 +815,10 @@ test("a failed Character Swap LoRA download does not block H3 onboarding and can
   const selection = { files: [characterSwapLoraId] };
   assert.equal((await (await post(swapPath, selection)).json()).simulated, false);
   assert.match((await waitForStatus("failed")).downloadError, /503/);
+  const calls = mock.calls.length;
+  const progress = await (await fetch(url + "/api/setup/image-models?stage=workspaces&goal=character&progress=1")).json();
+  assert.equal(progress.progress[characterSwapLoraId].downloadStatus, "failed");
+  assert.equal(mock.calls.length, calls, "polling the download queue does not query ComfyUI");
   await assert.rejects(stat(target), { code: "ENOENT" });
   assert.equal((await post("/api/setup/hardware", {})).status, 200);
   for (const [stage, next] of [["models", "edit"], ["edit", "video"]]) {
@@ -828,7 +904,7 @@ test("approval routes still review a pending job from either previous addon", as
   }
 });
 
-test("auto approve saves explicitly opted-in images through the Arcshift review gate without a browser", async (t) => {
+test("auto approve saves explicitly opted-in images and videos through the Arcshift review gate without a browser", async (t) => {
   const pendingPath = "/arcshift/image-approval/pending";
   const decisionPath = "/arcshift/image-approval/decision";
   const firstCall = mock.calls.length;
@@ -853,7 +929,7 @@ test("auto approve saves explicitly opted-in images through the Arcshift review 
   const manual = queuedId(await generate());
   const first = queuedId(await generate({ ...fixedSeed, lmEnabled: true, lm: { ...DEFAULTS.lm, model: "other-text" } }));
   const video = queuedId(await call("/api/generate", {
-    ...VIDEO_DEFAULTS, panel: "video", mode: "t2va", prompt: "A quiet sunlit room", autoApprove: true,
+    ...VIDEO_DEFAULTS, panel: "video", mode: "t2va", prompt: "A quiet sunlit room",
   }));
   const repeated = queuedId(await generate(fixedSeed));
   assert.equal(mock.jobs.get(canceled).status, "running");
@@ -881,9 +957,17 @@ test("auto approve saves explicitly opted-in images through the Arcshift review 
     assert.equal(saved.status, "saved");
     assert.equal(saved.images[0].filename, "approved.png");
   }
+  const automaticVideo = queuedId(await call("/api/generate", {
+    ...VIDEO_DEFAULTS, panel: "video", mode: "t2va", prompt: "A quiet sunlit room", autoApprove: true,
+  }));
+  const clip = mock.jobs.get(automaticVideo);
+  clip.status = "approval";
+  await waitFor(() => clip.status === "saved", "The server accepts the video without a browser request");
+  assert.equal((await call("/api/jobs/" + automaticVideo)).data.status, "saved");
   assert.deepEqual(mock.calls.slice(firstCall).filter(({ path }) => path === decisionPath).map(({ data }) => data), [
     { request_id: mock.jobs.get(first).approvalId, decision: "accept" },
     { request_id: mock.jobs.get(repeated).approvalId, decision: "accept" },
+    { request_id: clip.approvalId, decision: "accept" },
   ]);
 });
 

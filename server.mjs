@@ -29,23 +29,27 @@ import { createLoraLibrary } from "./lora-library.mjs";
 import { civitaiDetails } from "./civitai.mjs";
 import { scanLoras } from "./lora-scan.mjs";
 import { AUDIO_CLASSES } from "./video-output.mjs";
+import { VIDEO_EDIT_DEFAULTS, buildTrackPreview, buildVideoEdit, editAssignments, shorterVideoEdit, videoEditCatalog, videoEditDefaults } from "./video-edit.mjs";
 import { buildPostPrompt, POST_DEFAULTS, POST_CLASSES, POST_INPUT, AUDIO_INPUT, POST_OUTPUT, MAX_POST_BYTES, COLOR_FIELDS, LOW_FIELDS, LOW_PRESETS, postAsset } from "./post.mjs";
 import { APP_ID, APP_NAME, APP_REPOSITORY, APP_VERSION, SERVER_VERSION } from "./server-version.mjs";
 import { createGitHubReleaseCheck } from "./github-releases.mjs";
+import { installRelease, updateBlocker } from "./app-update.mjs";
 import { VIDEO_DEFAULTS, VIDEO_CLASSES, VIDEO_OPTIONAL_CLASSES, DEROPE_CLASSES, VIDEO_ENHANCE_NODE, buildVideoPrompt, buildVideoImport, buildVideoFinish, buildSequencePrompt, buildSoundtrack, continuationSource, originalReference, videoReferences, trackVideoTime } from "./video.mjs";
 import { PRUNA_DEFAULTS, PRUNA_CLASSES, buildPrunaPrompt, prunaImages, refmodDraft, buildRefmodPrompt, savedRefmod } from "./pruna.mjs";
 import { REFMOD_NODES, STUDIO_REFMODS_DIRECTORY, checkUserRefmodDirectory, deleteLibraryRefmod, refmodIsEnabled, sameRefmodPath } from "./refmod-library.mjs";
 import { createPresetStore } from "./preset-store.mjs";
-import { createWorkspaceStore } from "./workspace-store.mjs";
+import { createWorkspaceStore, recentSavesLimits, workspacePreferences } from "./workspace-store.mjs";
+import { withoutPrompts } from "./public/workspace-state.js";
+import { createVramRelease, idleQueue, vramOptions } from "./vram-release.mjs";
 import { createVideoPlan } from "./video-plan.mjs";
 import { videoEnhanceSetting, videoEnhanceFields } from "./public/video-size.js";
-import { captureSavedImage, historySettingsWithoutInputs, savedImageEntry } from "./saved-images.mjs";
+import { captureSavedImage, savedImageEntry } from "./saved-images.mjs";
 import { setupGenerationModels, setupHardware, setupLoraDirectories } from "./onboarding-generation.mjs";
 import { createOnboardingDownloads } from "./onboarding-downloads.mjs";
 import { loraChoices, loraFolders, validateLoraFolders } from "./onboarding-lora-folders.mjs";
-import { storageDirectory, storageDisplayPath, storageFolders, storagePrefix, storageTask, validateStorage } from "./onboarding-storage.mjs";
-import { CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_PACKS, matchesModelFile, modelPathKey } from "./onboarding-model-sources.mjs";
-import { workspaceModelChoices, workspaceModelPlan, workspaceModelStatus } from "./workspace-models.mjs";
+import { storageDirectory, storageDisplayPath, storageFolders, storagePrefix, storageTask, validateStorage, workspaceTasks } from "./onboarding-storage.mjs";
+import { CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_EDIT_PACK, VIDEO_PACKS, VIDEO_REFERENCE_PACK, matchesModelFile, modelField, modelPathKey } from "./onboarding-model-sources.mjs";
+import { setupGoalPacks, setupGoals, workspaceModelChoices, workspaceModelPlan, workspaceModelStatus } from "./workspace-models.mjs";
 import { installNodePackages, NODE_PACKAGE_SOURCES } from "./onboarding-node-install.mjs";
 import { modelPackPanel, workspaceNodeClasses, workspaceNodeStatus } from "./workspace-nodes.mjs";
 
@@ -69,6 +73,7 @@ const I2I_CLASSES = ["VAEEncode", "ImageScale", "ArcshiftCharacterPrompt"];
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
+  ["/updates.js", ["updates.js", "text/javascript; charset=utf-8"]],
   ["/size-picker.js", ["size-picker.js", "text/javascript; charset=utf-8"]],
   ["/lora-picker.js", ["lora-picker.js", "text/javascript; charset=utf-8"]],
   ["/tag-input.js", ["tag-input.js", "text/javascript; charset=utf-8"]],
@@ -96,6 +101,7 @@ const ASSETS = new Map([
   ["/color-suite.js", ["color-suite.js", "text/javascript; charset=utf-8"]],
   ["/color-editor.js", ["color-editor.js", "text/javascript; charset=utf-8"]],
   ["/video-media.js", ["video-media.js", "text/javascript; charset=utf-8"]],
+  ["/video-edit.js", ["video-edit.js", "text/javascript; charset=utf-8"]],
   ["/soundtrack.js", ["soundtrack.js", "text/javascript; charset=utf-8"]],
   ["/video-templates.js", ["video-templates.js", "text/javascript; charset=utf-8"]],
   ["/video-templates.json", ["video-templates.json", "application/json; charset=utf-8"]],
@@ -111,8 +117,9 @@ const ASSETS = new Map([
 ]);
 const idPattern = /^[\w-]{1,100}$/;
 const draftPrefix = "/api/workspace/drafts/";
-const panels = ["generation", "edit", "qwen", "i2i", "character", "character-swap", "pruna", "video", "post"];
+const panels = ["generation", "edit", "qwen", "i2i", "character", "character-swap", "pruna", "video", "video-edit", "post"];
 const queueTitles = {
+  "video-edit": "Video Edit",
   generation: "Image Generation", "h3-generation": "Image Generation", edit: "Image Edit", "h3-edit": "Image Edit", "qwen-edit": "Image Edit",
   i2i: "Image 2 Image", character: "Character", "character-swap": "Character Swap", video: "Video Generation", post: "Post Processing",
 };
@@ -124,24 +131,46 @@ const onboardingPreviewReads = new Set([
 const onboardingPreviewWrites = new Set(["/api/setup", "/api/setup/hardware", "/api/setup/image-models", "/api/setup/nodes", "/api/setup/finish", "/api/setup/storage/open-folder", "/api/settings", "/api/workspace/state"]);
 const setupModelPacks = { models: GENERATION_PACKS, edit: EDIT_PACKS, video: VIDEO_PACKS };
 const modelStages = Object.keys(setupModelPacks);
-const modelCatalogPacks = { ...setupModelPacks, "character-swap": [CHARACTER_SWAP_PACK] };
-const modelCatalogStages = Object.keys(modelCatalogPacks);
+const modelCatalogPacks = { ...setupModelPacks, "character-swap": [CHARACTER_SWAP_PACK], "video-edit": [VIDEO_EDIT_PACK], "h3-reference": [VIDEO_REFERENCE_PACK] };
+const modelCatalogStages = [...Object.keys(modelCatalogPacks), "workspaces"];
 const setupStages = ["hardware", ...modelStages, "loras", "storage", "theme"];
 const themes = ["midnight", "light", "retrowave"];
-const startupWorkspaces = ["generation", "last"];
+const startupWorkspaces = [...workspaceTasks, "last"];
 const imageProfiles = {
+  "video-edit": VIDEO_EDIT_DEFAULTS,
   generation: DEFAULTS, edit: EDIT_DEFAULTS, qwen: QWEN_EDIT_DEFAULTS, pruna: PRUNA_DEFAULTS, i2i: I2I_DEFAULTS,
   character: CHARACTER_DEFAULTS, "character-swap": CHARACTER_SWAP_DEFAULTS, post: POST_DEFAULTS,
 };
 const basename = (name) => name.split(/[\\/]/).pop().toLowerCase();
 
+function checkedGoals(goals) {
+  if (!Array.isArray(goals) || !goals.length || goals.length > Object.keys(setupGoals).length ||
+      goals.some((goal) => typeof goal !== "string" || !Object.hasOwn(setupGoals, goal))) {
+    throw new InputError("Choose at least one valid workspace.");
+  }
+  return [...new Set(goals)];
+}
+
+function modelCatalog(url) {
+  const stage = choice(url.searchParams.get("stage") ?? "models", modelCatalogStages, "Model setup step");
+  const packs = stage === "workspaces" ? setupGoalPacks(checkedGoals(url.searchParams.getAll("goal"))) : modelCatalogPacks[stage];
+  return { stage, packs };
+}
+
 function generalPreferences(state) {
+  const visible = workspaceTasks.filter((task) => Array.isArray(state?.visibleWorkspaces) && state.visibleWorkspaces.includes(task));
+  const visibleWorkspaces = visible.length ? visible : workspaceTasks;
   return {
-    rememberInputs: state?.rememberInputs !== false,
+    ...workspacePreferences(state),
     saveOutputMetadata: state?.saveOutputMetadata !== false,
-    startupWorkspace: startupWorkspaces.includes(state?.startupWorkspace) ? state.startupWorkspace : startupWorkspaces[0],
+    startupWorkspace: state?.startupWorkspace === "last" || visibleWorkspaces.includes(state?.startupWorkspace)
+      ? state.startupWorkspace : visibleWorkspaces[0],
+    visibleWorkspaces,
     generateShortcut: state?.generateShortcut !== false,
     simplifyQueue: state?.simplifyQueue === true,
+    desktopNotifications: state?.desktopNotifications === true,
+    reduceAnimations: state?.reduceAnimations === true,
+    freeVram: vramOptions.includes(state?.freeVram) ? state.freeVram : "off",
     normalizeLoraNames: state?.normalizeLoraNames !== false,
     autoFillLoras: state?.autoFillLoras === true,
   };
@@ -182,9 +211,9 @@ function withSetupModels(defaults, state, panel, mode) {
   const saved = setupPreferences(state);
   const selected = panel === "pruna"
     ? (mode === "edit" ? saved["h3-edit"] ?? saved["h3-generation"] : saved["h3-generation"] ?? saved["h3-edit"])
-    : saved[["i2i", "character"].includes(panel) ? "generation" : panel === "qwen" ? "qwen-edit" : panel];
+    : saved[panel === "qwen" ? "qwen-edit" : panel] ?? (["i2i", "character"].includes(panel) ? saved.generation : null);
   if (!selected) return defaults;
-  const modelFields = ["model", "textEncoder", "vae", "audioVae"];
+  const modelFields = ["model", "textEncoder", "vae", "audioVae", "refModel"];
   const models = modelFields.filter((key) => typeof defaults[key] === "string" && typeof selected[key] === "string" && selected[key]);
   return { ...defaults, ...Object.fromEntries(models.map((key) => [key, selected[key]])) };
 }
@@ -216,7 +245,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   const presets = createPresetStore(presetsFile);
   const workspaceParentFile = presetsFile ?? setupProgressFile;
   workspaceDirectory ??= workspaceParentFile ? dirname(workspaceParentFile) : join(tmpdir(), `arcshift-workspace-${clientId}`);
-  const workspaceStore = createWorkspaceStore(workspaceDirectory, async () => (await setupProgress())?.rememberInputs !== false);
+  const workspaceStore = createWorkspaceStore(workspaceDirectory, setupProgress);
   const scanController = new AbortController();
   let loraScan;
   const loraLibrary = createLoraLibrary(workspaceDirectory, setupModelsDirectory, async () => {
@@ -238,6 +267,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     imageLibrary = undefined;
   }
   const progress = new Map();
+  const activeEdits = new Map(), editRetries = new Map();
   const autoApprovals = new Set();
   const pendingQueueJobs = new Set();
   const imageCaptures = new Map();
@@ -253,9 +283,12 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   const simulatedModels = new Map();
   const stagedNodes = new Set();
   let installingNodes = false;
+  let installingUpdate = false;
+  let installedUpdate;
+  let previousAssets;
   const nodeRestartAvailable = !onboardingPreview && Boolean(setup?.installation);
   const nodeInstallAvailable = onboardingPreview || nodeRestartAvailable;
-  let previewProgress, previewVideoPacks, previewLocated = false;
+  let previewProgress, previewLocated = false;
   let setupWrites = Promise.resolve();
 
   async function setupProgress() {
@@ -303,7 +336,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       const steps = { ...completedModelSteps(previous), ...modelStep };
       const next = { ...previous, ...changes, steps, stage: "complete" };
       next.stage = pendingSetupStep(next);
-      if (next.stage === "complete") next.files = [...new Set(modelStages.flatMap((step) => steps[step].files))];
+      if (next.stage === "complete") next.files = [...new Set(next.selections
+        ? Object.values(next.selections).flat() : modelStages.flatMap((step) => steps[step].files))];
       return next;
     });
     return setupResult(state);
@@ -346,7 +380,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     const inventory = await comfy("/arcshift/models", undefined, { allowMissing: true }).catch(() => null);
     const families = inventory?.families ?? {};
     const root = (inventory?.root ?? []).map((name) => "@root/" + name);
-    const packs = [...GENERATION_PACKS, ...EDIT_PACKS, ...VIDEO_PACKS];
+    const packs = [...GENERATION_PACKS, ...EDIT_PACKS, ...VIDEO_PACKS, VIDEO_EDIT_PACK];
     function options(loader, input, folder) {
       const standard = nodeOptions(info[loader], input);
       const loose = root.filter((name) => packs.some((pack) => pack.files.some((file) =>
@@ -359,35 +393,34 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     };
   }
 
-  async function installedModels(stage, locate) {
-    const modelPacks = modelCatalogPacks[stage];
+  async function installedModels(modelPacks, locate) {
+    if (!modelPacks.some((pack) => pack.files.length)) return modelPacks;
     if (previewSamples) {
-      if (stage === "video" && (locate || !previewVideoPacks)) {
-        previewVideoPacks = setupGenerationModels(previewModelsDirectory, undefined, true, modelPacks);
-      }
-      const packs = stage === "video" ? await previewVideoPacks : modelPacks;
+      const packs = await setupGenerationModels(previewModelsDirectory, undefined, locate, modelPacks);
       return packs.map((pack) => ({ ...pack, files: pack.files.map((file) => {
-        const found = pack.id === "krea2" && (file.folder === "vae" || (previewLocated && file.folder === "text_encoders"));
+        const found = file.id === "krea2-vae" || (previewLocated && file.id === "krea2-text-encoder");
         return file.installed || found
           ? { ...file, installed: true, location: file.location || file.filename }
           : { ...file, installed: false, location: null };
       }) }));
     }
-    const [models, unet, clip, vae, lora] = await Promise.all([
+    const [models, unet, clip, vae, lora, checkpoint] = await Promise.all([
       setupModelsDirectory(),
       comfy("/object_info/UNETLoader").catch(() => ({})),
       comfy("/object_info/CLIPLoader").catch(() => ({})),
       comfy("/object_info/VAELoader").catch(() => ({})),
       comfy("/object_info/LoraLoaderModelOnly").catch(() => ({})),
+      modelPacks.some(({ id }) => id === "video-edit") ? comfy("/object_info/CheckpointLoaderSimple").catch(() => ({})) : {},
     ]);
     return setupGenerationModels(models, {
       ...await modelLibrary({ ...unet, ...clip, ...vae }),
       loras: nodeOptions(lora.LoraLoaderModelOnly, "lora_name"),
+      checkpoints: nodeOptions(checkpoint.CheckpointLoaderSimple, "ckpt_name"),
     }, locate, modelPacks);
   }
 
-  async function setupModels(stage, locate = false) {
-    const packs = await installedModels(stage, locate);
+  async function setupModels(modelPacks, locate = false) {
+    const packs = await installedModels(modelPacks, locate);
     if (downloads) return packs.map((pack) => ({ ...pack, files: pack.files.map((file) => {
       const state = downloads.get(file.id);
       if (!state || (file.installed && state.downloadStatus === "failed") ||
@@ -425,18 +458,84 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     return new Set(entries.filter(Boolean));
   }
 
-  async function modelSetupPage(stage, locate) {
-    const packs = await setupModels(stage, locate);
-    const workflows = packs.map(({ id }) => modelPackPanel[id]);
+  async function modelSetupPage(modelPacks, locate) {
+    const packs = await setupModels(modelPacks, locate);
+    const panelsFor = ({ id, workspaces }) => id === "krea2" && workspaces ? workspaces : [modelPackPanel[id]];
+    const workflows = packs.flatMap(panelsFor);
     const classes = [...new Set(workflows.flatMap((panel) => workspaceNodeClasses(panel)))];
     const checkFailures = new Set();
     const loaded = previewSamples ? new Set(classes) : await installedNodeClasses(classes, checkFailures);
-    return packs.map((pack) => ({ ...pack, nodePacks: nodeStatus(modelPackPanel[pack.id], loaded, checkFailures) }));
+    return packs.map((pack) => {
+      const dependencies = panelsFor(pack).flatMap((panel) => nodeStatus(panel, loaded, checkFailures));
+      const nodePacks = [...new Map(dependencies.map((node) => [node.id, node])).values()];
+      if (pack.id === "h3-reference") nodePacks.find(({ feature }) => feature === "References").required = true;
+      const files = pack.files.map((file) => ({ ...file, setting: modelField(file) }));
+      const missing = new Set(files.map((file) => file.setting));
+      for (const file of files) if (file.installed || file.location) missing.delete(file.setting);
+      const needsRefresh = files.some((file) => file.needsRefresh &&
+        !files.some((other) => other.setting === file.setting && other.location && !other.needsRefresh));
+      return { ...pack, nodePacks, files, missing: [...missing], needsRefresh };
+    });
+  }
+
+  async function finishWorkspaces(previous, goals, selections, changes) {
+    goals = checkedGoals(goals);
+    const catalog = setupGoalPacks(goals);
+    if (!selections || typeof selections !== "object" || Array.isArray(selections) ||
+        Object.keys(selections).some((id) => !catalog.some((pack) => pack.id === id))) {
+      throw new InputError("Choose valid workspaces.");
+    }
+    const chosen = catalog.filter((pack) => {
+      const files = Object.hasOwn(selections, pack.id) ? selections[pack.id] : [];
+      if (!Array.isArray(files) || files.length > pack.files.length || files.some((id) => !pack.files.some((file) => file.id === id))) {
+        throw new InputError("Choose valid model files.");
+      }
+      return files.length || (pack.id === "post" && Object.hasOwn(selections, pack.id));
+    });
+    const packs = chosen.length ? await modelSetupPage(chosen, true) : [];
+    const steps = {};
+    const saved = setupPreferences(previous);
+    const preferences = { ...saved };
+    for (const pack of packs) {
+      const selected = selections[pack.id];
+      if (pack.needsRefresh) throw new InputError(`Restart ComfyUI to load ${pack.name}, then locate files again.`, 409);
+      if (pack.missing.length || pack.files.some((file) => selected.includes(file.id) && !file.installed && !file.location)) {
+        throw new InputError(`Locate the required files for ${pack.name} or set it up later.`, 409);
+      }
+      if (pack.nodePacks.some(({ required, installed }) => required && !installed)) {
+        throw new InputError(`Check the required ComfyUI nodes for ${pack.name} or set it up later.`, 409);
+      }
+      if (previewSamples || ["post", "character-swap", "video-edit"].includes(pack.id)) continue;
+      const settings = {};
+      for (const file of pack.files) {
+        if (file.location && !file.needsRefresh && (!settings[file.setting] || selected.includes(file.id))) settings[file.setting] = file.location;
+      }
+      if (pack.id === "h3-reference") {
+        settings.refModel = settings.model;
+        delete settings.model;
+        if (!packs.some(({ id }) => id === "h3-video")) settings.mode = "ref2va";
+      }
+      if (pack.id === "klein" || pack.workspaces.includes("video")) settings.loras = [];
+      for (const id of pack.workspaces) {
+        if (changes && saved[id]) continue;
+        preferences[id] = { ...preferences[id], ...settings };
+      }
+    }
+    // Keep the existing checkpoints readable by installations resuming the older three-step picker.
+    const files = new Set(Object.values(selections).flat());
+    for (const stage of modelStages) {
+      const ids = setupModelPacks[stage].flatMap((pack) => pack.files.map((file) => file.id));
+      steps[stage] = { files: ids.filter((id) => files.has(id)) };
+    }
+    const skipLoras = goals.length === 1 && goals[0] === "post" && !previous?.loraFolders;
+    const result = await advanceSetup({ goals, selections, preferences,
+      ...(skipLoras && { loraFolders: { global: true, folders: {} } }), ...changes }, steps);
+    if (changes?.storage) resetImageLibrary();
+    return result;
   }
 
   function requireIdleQueue(queue, action) {
-    if (!Array.isArray(queue.queue_running) || !Array.isArray(queue.queue_pending) ||
-      queue.queue_running.length || queue.queue_pending.length) {
+    if (!idleQueue(queue)) {
       throw new InputError("Wait for the ComfyUI queue to finish before " + action + ".", 409);
     }
   }
@@ -571,7 +670,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   }
 
   async function catalog(panel = "generation", reportDependencies = false) {
-    const workflowClasses = panel === "post" ? POST_CLASSES : panel === "video" ? VIDEO_CLASSES : panel === "pruna" ? PRUNA_CLASSES : panel === "character-swap" ? CHARACTER_SWAP_CLASSES
+    const workflowClasses = panel === "video-edit" ? workspaceNodeClasses(panel)
+      : panel === "post" ? POST_CLASSES : panel === "video" ? VIDEO_CLASSES : panel === "pruna" ? PRUNA_CLASSES : panel === "character-swap" ? CHARACTER_SWAP_CLASSES
       : panel === "qwen" ? [...QWEN_EDIT_CLASSES, ...QWEN_EDIT_OPTIONAL_CLASSES]
       : [...CLASSES, ...(panel === "edit" ? EDIT_CLASSES : panel === "i2i" ? I2I_CLASSES : panel === "character" ? CHARACTER_CLASSES : [])];
     const dependencies = workspaceNodeClasses(panel);
@@ -579,7 +679,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     const classes = reportDependencies || panel === "qwen" ? [...new Set([...workflowClasses, ...dependencies])] : workflowClasses;
     const responses = await Promise.all(classes.map(async (name) => {
       if (panel === "qwen" && name === "LoadImage") return {};
-      try { return await comfy(`/object_info/${encodeURIComponent(name)}`, undefined, { allowMissing: panel === "qwen" }); }
+      try { return await comfy(`/object_info/${encodeURIComponent(name)}`, undefined, { allowMissing: panel === "qwen" || panel === "video-edit" }); }
       catch (error) {
         if (!required.has(name) && (panel === "qwen" || dependencies.includes(name))) return {};
         throw new InputError(`Could not read ComfyUI node "${name}": ${error.message}`, error.status || 502);
@@ -587,11 +687,13 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     }));
     const info = Object.assign({}, ...responses);
     const optionalClasses = panel === "video" ? VIDEO_OPTIONAL_CLASSES
+      : panel === "video-edit" ? ["ModelAttentionBackend"]
       : panel === "post" ? [...AUDIO_CLASSES, "RTXVideoSuperResolution", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale", "ArcshiftVideoEffects", "ArcshiftImageWatermark", "RIFE VFI"]
       : panel === "character-swap" ? CHARACTER_SWAP_UPSAMPLER_CLASSES
       : ["generation", "edit", "qwen"].includes(panel) ? ["ArcshiftPromptTrigger"] : [];
     if (optionalClasses.length) {
-      const optional = await Promise.all(optionalClasses.map((name) => comfy(`/object_info/${name}`).catch(() => null)));
+      const optional = await Promise.all(optionalClasses.filter((name) => !classes.includes(name))
+        .map((name) => comfy(`/object_info/${name}`).catch(() => null)));
       Object.assign(info, ...optional);
     }
     const options = (name, input) => nodeOptions(info[name], input);
@@ -614,6 +716,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       };
     }
     const { models, vaes, textEncoders, families } = await modelLibrary(info);
+    if (panel === "video-edit") return videoEditCatalog([...Object.keys(info), "LoadImage"], { models, vaes, textEncoders }, options);
     const compatible = (field, names) => workspaceModelChoices(panel, field, names, families);
     const maskModels = options("CheckpointLoaderSimple", "ckpt_name").filter((name) => /sam3/i.test(name));
     if (panel === "qwen") return {
@@ -743,6 +846,11 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     autoApprovalTimer.unref();
   }
 
+  function autoApproveJob(id) {
+    autoApprovals.add(id);
+    scheduleAutoApprovals();
+  }
+
   async function reviewAutoApprovals() {
     const jobs = [...autoApprovals];
     try {
@@ -764,6 +872,40 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       autoApprovalTimer = null;
       scheduleAutoApprovals();
     }
+  }
+
+  // Keep the original queue ID for polling, cancellation and approval across attempts.
+  function retryEdit(id, failure) {
+    const edit = activeEdits.get(id);
+    if (!edit) return;
+    activeEdits.delete(id);
+    autoApprovals.delete(id);
+    const prompt = !shuttingDown && shorterVideoEdit(edit.prompt, failure);
+    if (!prompt) return;
+    const root = edit.root;
+    const prior = editRetries.get(root);
+    const retry = { id, seconds: prompt.plan.inputs.clip_seconds,
+      started: prior?.started ?? progress.get(id)?.generationStarted ?? Date.now() };
+    editRetries.set(root, retry);
+    imageCaptures.delete(id);
+    retry.pending = (async () => {
+      try {
+        await connect();
+        if (retry.canceled || shuttingDown) return;
+        const result = await comfy("/prompt", { prompt, client_id: clientId, extra_data: edit.extra });
+        if (!result.prompt_id || Object.keys(result.node_errors ?? {}).length) throw new Error(errorMessage(result, "ComfyUI rejected the shorter edit."));
+        retry.id = result.prompt_id;
+        vramRelease.submitted();
+        if (!retry.canceled) {
+          activeEdits.set(retry.id, { ...edit, prompt });
+          if (edit.autoApprove) autoApproveJob(retry.id);
+        }
+      } catch (error) {
+        retry.error = error.message;
+      } finally {
+        retry.pending = null;
+      }
+    })();
   }
 
   async function submit(built, {
@@ -801,13 +943,14 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       lmSeed: built.prompt["36"]?.inputs.seed ?? built.prompt.h3_enhance?.inputs.seed ?? built.prompt.character_describe?.inputs.seed,
       finishSeed: built.prompt["48"]?.inputs.seed,
     };
-    const videoJob = built.prompt["47"]?.class_type === "ArcshiftVideoApproval" || save?.class_type === "ArcshiftH3RenderSequence";
+    const videoReview = built.prompt["47"]?.class_type === "ArcshiftVideoApproval";
+    const videoJob = videoReview || save?.class_type === "ArcshiftH3RenderSequence";
     if (videoJob && !inputPolicy) inputPolicy = await workspaceStore.savedImageInputPolicy().catch(() => undefined);
     const defaults = panel === "video" ? VIDEO_DEFAULTS : imageProfiles[panel];
     const capture = built.originalVideo ? {
       panel: "video", workspaceId: "video", settings: {}, originalVideo: built.originalVideo,
     } : (imageJob || videoJob) && defaults ? {
-      ...captureSavedImage(panel, defaults, settings, built, seeds, inputPolicy?.rememberInputs === true),
+      ...captureSavedImage(panel, defaults, settings, built, seeds, inputPolicy?.rememberPrompts === true),
       inputsRevision: inputPolicy?.revision,
     } : null;
     await connect();
@@ -816,24 +959,27 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     const acceptance = (async () => {
       const result = await comfy("/prompt", { prompt: built.prompt, client_id: clientId, extra_data });
       if (!result.prompt_id || Object.keys(result.node_errors ?? {}).length) throw new InputError(errorMessage(result, "ComfyUI rejected the workflow."), 502);
+      vramRelease.submitted();
       if (capture) imageCaptures.set(result.prompt_id, capture);
       if (imageCaptures.size > 128) imageCaptures.delete(imageCaptures.keys().next().value);
       const job = { id: result.prompt_id, ...seeds, started: Date.now() };
-      if (autoApprove && imageJob) {
+      if (panel === "video-edit") activeEdits.set(job.id, { root: job.id, prompt: built.prompt, extra: extra_data, autoApprove });
+      if (autoApprove === true && (imageJob || videoReview)) {
         job.autoApprove = true;
-        autoApprovals.add(job.id);
-        scheduleAutoApprovals();
+        autoApproveJob(job.id);
       }
       if (panel) {
         const workspaceId = panel === "pruna" ? (settings?.mode === "edit" ? "h3-edit" : "h3-generation") : panel === "qwen" ? "qwen-edit" : panel;
         const caption = queueLabel ?? settings?.prompt;
-        const label = (preferences?.rememberInputs !== false && typeof caption === "string" && caption.trim().replace(/\s+/g, " ").slice(0, 100))
+        const label = (workspacePreferences(preferences).rememberPrompts && typeof caption === "string" && caption.trim().replace(/\s+/g, " ").slice(0, 100))
           || fallbackLabel || queueTitles[workspaceId];
         Object.assign(job, { panel, workspaceId, label, ...(refmodCreation && { refmodCreation }) });
         // ComfyUI already accepted this job, so keep its ID available if local storage fails.
         try { await workspaceStore.update({}, { add: [{ ...job, state: { status: "queued" } }] }); }
         catch (error) { console.warn("Could not record this queued job in the Arcshift workspace.", error.message); }
       }
+      // Live drafts use the same filtered settings and actual seeds as Recent saves.
+      if (clientResponse && settings && capture && Object.keys(capture.settings).length) job.settings = capture.settings;
       return job;
     })();
     if (panel) pendingQueueJobs.add(acceptance);
@@ -854,10 +1000,11 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       let message;
       try { message = JSON.parse(event.data); } catch { return; }
       const { type, data } = message;
+      if (type === "status") vramRelease.queueChanged();
       if (!data?.prompt_id) return;
       const state = progress.get(data.prompt_id) ?? {};
       const timestamp = Number.isFinite(data.timestamp) ? data.timestamp : Date.now();
-      trackVideoTime(state, type, data, timestamp);
+      trackVideoTime(state, type, data, timestamp, activeEdits.has(data.prompt_id));
       if (type === "execution_start") { state.generationStarted = timestamp; delete state.generationFinished; }
       // All panels enter manual review at node 47; approval and saving are not generation time.
       if ((type === "executing" && String(data.node) === "47") || ["execution_error", "execution_interrupted", "execution_success"].includes(type)) state.generationFinished ??= timestamp;
@@ -871,7 +1018,14 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         }
       } else if (["execution_error", "execution_interrupted"].includes(type)) imageCaptures.delete(data.prompt_id);
       progress.set(data.prompt_id, state);
+      if (type === "execution_error") retryEdit(data.prompt_id, data);
+      if (state.generationFinished) activeEdits.delete(data.prompt_id);
       if (progress.size > 100) progress.delete(progress.keys().next().value);
+      if (editRetries.size > 100) {
+        for (const [root, retry] of editRetries) {
+          if (!retry.pending && !activeEdits.has(retry.id)) { editRetries.delete(root); break; }
+        }
+      }
     });
     connecting = new Promise((resolve, reject) => {
       const timer = setTimeout(() => { current.close(); reject(new InputError("Could not open the ComfyUI progress connection.", 502)); }, 5000);
@@ -910,7 +1064,23 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       ? { sourceImage: imageUrl({ ...reference, type: "input" }) } : {};
   }
 
-  async function status(id) {
+  async function status(root) {
+    const retry = editRetries.get(root);
+    if (retry?.pending) return { status: "running", node: "retry", retrySeconds: retry.seconds, generationStarted: retry.started };
+    const id = retry?.id ?? root;
+    const state = await promptStatus(id);
+    if (["approval", "saved", "discarded", "missing"].includes(state.status)) activeEdits.delete(id);
+    // A socket error may have arrived while history was in flight.
+    if (editRetries.get(root) !== retry) return status(root);
+    if (!retry) return state;
+    if (retry.error) return { status: "failed", error: retry.error };
+    if (state.phases && state.generationStarted > retry.started) {
+      state.phases = { "Earlier attempts + wait": state.generationStarted - retry.started, ...state.phases };
+    }
+    return { ...state, retrySeconds: retry.seconds, generationStarted: retry.started };
+  }
+
+  async function promptStatus(id) {
     if (!idPattern.test(id)) throw new InputError("Invalid job ID.");
     const [history, queue] = await Promise.all([comfy(`/history/${id}`), comfy("/queue")]);
     const running = (queue.queue_running ?? []).find((item) => item[1] === id);
@@ -923,7 +1093,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     const timing = {
       generationStarted: progress.get(id)?.generationStarted ?? record?.status?.messages?.find(([type]) => type === "execution_start")?.[1]?.timestamp,
       generationFinished: progress.get(id)?.generationFinished,
-      ...(panel === "video" && { phases: progress.get(id)?.phases }),
+      ...(["video", "video-edit"].includes(panel) && { phases: progress.get(id)?.phases }),
     };
     const path = approvalPaths.get(running?.[2]?.["47"]?.class_type);
     let pending;
@@ -945,6 +1115,12 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       return { status: "approval", originalVideo, ...timing, ...swap, ...imageComparison(graph, images, panel), enhancedPrompt, approval: { ...approval, images, animationPrompt } };
     }
     if (record) {
+      const tracked = record.outputs?.track_preview?.images?.[0];
+      if (record.status?.status_str === "success" && tracked) {
+        const tracks = record.outputs.tracks;
+        return { status: "tracks-ready", video: mediaResult(tracked), count: tracks.count[0], signature: tracks.signature[0],
+          cached: tracks.cached?.[0] === true, frames: tracks.frames?.[0], maskLayout: tracks.mask_layout?.[0] };
+      }
       const refmod = savedRefmod(record.outputs?.refmod_save?.text?.[0]);
       if (record.status?.status_str === "success" && refmod) return { status: "saved", refmod, ...timing };
       const masks = record.outputs?.mask_preview?.images;
@@ -986,6 +1162,9 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       const messages = record.status?.messages ?? [];
       const interrupted = messages.some(([type]) => type === "execution_interrupted");
       const failure = messages.find(([type]) => type === "execution_error")?.[1];
+      // Reconcile an error missed during a socket reconnect. The first handler
+      // consumes the active attempt, so concurrent polls cannot duplicate it.
+      if (failure && !interrupted) retryEdit(id, failure);
       return { status: interrupted ? "discarded" : "failed", ...timing, ...swap, error: failure?.exception_message || "ComfyUI could not complete the image." };
     }
     if (running) {
@@ -1024,7 +1203,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     return enhanceReference;
   }
 
-  async function queueVideo(settings, clientResponse) {
+  async function queueVideo(settings, clientResponse, autoApprove = false) {
     const generate = async () => {
       const currentCatalog = await catalog("video");
       const asset = settings.mode === "i2va" || (settings.mode === "ref2va" && settings.source && !settings.dialoguePreview)
@@ -1039,7 +1218,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       const enhanceReference = await prepareVideoEnhance(settings, currentCatalog);
       const dialogue = settings.dialoguePreview === true;
       return submit(buildVideoPrompt(settings, currentCatalog, asset, enhanceReference, "", { lastFrame, dialogue }),
-        { clientResponse, panel: "video", settings, ...(dialogue && { fallbackLabel: "Voice preview" }) });
+        { clientResponse, panel: "video", settings, autoApprove, ...(dialogue && { fallbackLabel: "Voice preview" }) });
     };
     return refmodIsEnabled(settings) && typeof settings.refmod === "string" && settings.refmod && settings.refmodStrength > 0
       ? withRefmod(settings.refmod, generate) : generate();
@@ -1055,7 +1234,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     return { ...source, image: record.outputs["69"].images[0] };
   }
 
-  async function continueVideo({ id, prompt, duration, queueLabel, contextFrames = 39, transition, seed, loras, enhance, originalRefModel,
+  async function continueVideo({ id, prompt, duration, queueLabel, autoApprove, contextFrames = 39, transition, seed, loras, enhance, originalRefModel,
     unloadTextEncoder = VIDEO_DEFAULTS.unloadTextEncoder, unloadH3 = VIDEO_DEFAULTS.unloadH3 }, clientResponse) {
     const source = await videoSource(id);
     if (contextFrames > source.frames) throw new InputError("Select a shorter context for this clip.");
@@ -1080,7 +1259,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       await prepareVideoEnhance(settings, models);
       return submit(buildVideoPrompt(settings, models, null, null, source.checkpoint, {
         contextFrames, transition, originalImage, chainLoras: source.profile.loras, previousVideo: source.image,
-      }), { clientResponse, panel: "video", settings, queueLabel, fallbackLabel: "Continue video" });
+      }), { clientResponse, panel: "video", settings, queueLabel, autoApprove, fallbackLabel: "Continue video" });
     };
     return typeof settings.refmod === "string" && settings.refmod ? withRefmod(settings.refmod, generate) : generate();
   }
@@ -1090,6 +1269,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     decide: (request_id, decision) => comfy(approvalPath + "/decision", { request_id, decision }),
     stopping: () => shuttingDown,
   });
+  const vramRelease = createVramRelease(comfy, () => shuttingDown || pendingQueueJobs.size
+    || videoPlan.read().plan?.job || [...editRetries.values()].some((retry) => retry.pending));
 
   async function body(request, maxBytes = 512_000) {
     if (!request.headers["content-type"]?.startsWith("application/json")) throw new InputError("Expected JSON.", 415);
@@ -1133,12 +1314,43 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
 
       if (request.method === "GET" && ASSETS.has(url.pathname)) {
         const [name, type] = ASSETS.get(url.pathname);
+        let content = previousAssets?.get(name) ?? await readFile(new URL(`./public/${name}`, import.meta.url));
+        // The startup animation begins before the browser can load /api/setup.
+        if (name === "index.html" && (await setupProgress().catch(() => null))?.reduceAnimations === true) {
+          content = content.toString("utf8").replace("<html ", "<html data-reduce-animations ");
+        }
         response.writeHead(200, { "Content-Type": type });
-        response.end(await readFile(new URL(`./public/${name}`, import.meta.url)));
+        response.end(content);
       } else if (request.method === "GET" && url.pathname === "/api/health") {
         json({ app: APP_ID, version: SERVER_VERSION, appVersion: APP_VERSION, instanceId: clientId });
       } else if (request.method === "GET" && url.pathname === "/api/update") {
-        json({ update: await releases.check() });
+        const update = installedUpdate ?? await releases.check(!installingUpdate && url.searchParams.has("refresh"));
+        if (!url.searchParams.has("details")) return json({ update });
+        json({ current: APP_VERSION, latest: installedUpdate ?? releases.latest, failed: releases.failed,
+          installing: installingUpdate, restartRequired: Boolean(installedUpdate),
+          blocked: nodeRestartAvailable ? await updateBlocker() : "Start Arcshift with ComfyUI Portable to install updates." });
+      } else if (request.method === "POST" && url.pathname === "/api/update") {
+        const { version } = await body(request, 1024);
+        const release = releases.latest;
+        if (!release?.newer || release.version !== version || releases.failed) throw new InputError("Check for updates again before installing.", 409);
+        if (installingNodes || installingUpdate || installedUpdate || shuttingDown) throw new InputError("An installation or restart is already pending.", 409);
+        installingUpdate = true;
+        try {
+          const blocked = await updateBlocker();
+          if (blocked) throw new InputError(blocked, 409);
+          const python = nodeRestartAvailable && (await configuredStoragePaths())?.python;
+          if (!python) throw new InputError("Set up ComfyUI Portable before updating.", 409);
+          requireIdleQueue(await comfy("/queue"), "updating Arcshift");
+          // A reload before restart must still get the UI matching this server.
+          previousAssets = new Map(await Promise.all([...ASSETS.values()].map(async ([name]) =>
+            [name, await readFile(new URL(`./public/${name}`, import.meta.url))])));
+          await installRelease(release, python, releaseFetch);
+          installedUpdate = release;
+          json({ restartRequired: true });
+        } finally {
+          installingUpdate = false;
+          if (!installedUpdate) previousAssets = undefined;
+        }
       } else if (request.method === "GET" && url.pathname === "/github") {
         if (!releases.repositoryUrl) throw new InputError("GitHub repository is not configured.", 404);
         response.writeHead(302, { Location: releases.repositoryUrl }).end();
@@ -1176,6 +1388,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const stage = tracksSetup && configured ? pendingSetupStep(progress) : null;
         json({ connected, appVersion: APP_VERSION, comfyUrl: upstream.origin, portable: Boolean(installation) || portable,
           installation, needsSetup: !configured, ...generalPreferences(progress),
+          ...(progress?.goals && { goals: progress.goals }),
           ...(progress?.autoFillLoras && !scanController.signal.aborted && { loraScan }),
           ...(launchError && { launchError }), ...(setupStages.includes(stage) && { onboarding: stage }),
           ...(themes.includes(progress?.theme) && { theme: progress.theme }),
@@ -1235,11 +1448,17 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         explorer.unref();
         json({ opened: true });
       } else if (url.pathname === "/api/setup/image-models" && request.method === "GET") {
-        const stage = choice(url.searchParams.get("stage") ?? "models", modelCatalogStages, "Model setup step");
+        const { stage, packs } = modelCatalog(url);
+        if (downloads && url.searchParams.get("progress") === "1") {
+          // A download can run for hours. Don't rescan models and query every node for each progress tick.
+          const progress = Object.fromEntries(packs.flatMap(({ files }) => files.map(({ id }) => [id, downloads.get(id)])));
+          return json({ progress });
+        }
         const locate = url.searchParams.get("locate") === "1";
-        if (previewSamples && locate && stage === "models") previewLocated = true;
-        const selected = completedModelSteps(await setupProgress())[stage]?.files;
-        json({ packs: await modelSetupPage(stage, locate), simulated: simulatedDownloads, downloadAvailable, nodeInstallAvailable, nodeRestartAvailable, selected });
+        if (previewSamples && locate && (stage === "models" || stage === "workspaces")) previewLocated = true;
+        const progress = await setupProgress();
+        const selected = stage === "workspaces" ? progress?.selections : completedModelSteps(progress)[stage]?.files;
+        json({ packs: await modelSetupPage(packs, locate), simulated: simulatedDownloads, downloadAvailable, nodeInstallAvailable, nodeRestartAvailable, selected });
       } else if (url.pathname === "/api/setup/nodes" && request.method === "POST") {
         if (!nodeInstallAvailable) throw new InputError("Node installation requires a configured ComfyUI Portable session.", 409);
         const { ids } = await body(request, 4096);
@@ -1247,14 +1466,14 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           ids.some((id) => typeof id !== "string" || !Object.hasOwn(NODE_PACKAGE_SOURCES, id))) {
           throw new InputError("Choose known Arcshift node packages.");
         }
-        if (installingNodes) throw new InputError("A node installation is already in progress.", 409);
+        if (installingNodes || installingUpdate) throw new InputError("An installation is already in progress.", 409);
         installingNodes = true;
         try { json(await installMissingNodes(ids)); }
         finally { installingNodes = false; }
       } else if ((downloads || simulatedDownloads) && url.pathname === "/api/setup/image-models" && request.method === "POST") {
-        const stage = choice(url.searchParams.get("stage") ?? "models", modelCatalogStages, "Model setup step");
+        const { packs: modelPacks } = modelCatalog(url);
         const { files } = await body(request, 4096);
-        const packs = await setupModels(stage, true);
+        const packs = await setupModels(modelPacks, true);
         const allowed = new Map(packs.flatMap(({ files }) => files.map((file) => [file.id, file])));
         if (!Array.isArray(files) || !files.length || files.length > allowed.size || files.some((id) => !allowed.has(id))) {
           throw new InputError("Select valid model files.");
@@ -1272,39 +1491,81 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
             offset += 140;
           }
         }
-        json({ packs: await modelSetupPage(stage), simulated: simulatedDownloads, downloadAvailable, nodeInstallAvailable, nodeRestartAvailable });
+        json({ packs: await modelSetupPage(modelPacks), simulated: simulatedDownloads, downloadAvailable, nodeInstallAvailable, nodeRestartAvailable });
       } else if (tracksSetup && request.method === "POST" && url.pathname === "/api/settings") {
         const form = await body(request, 16_384);
         const fields = Object.keys(form);
-        const allowed = ["theme", "loraFolders", "storage", "rememberInputs", "saveOutputMetadata", "startupWorkspace", "generateShortcut", "simplifyQueue", "normalizeLoraNames", "autoFillLoras"];
+        const allowed = ["theme", "loraFolders", "storage", "rememberInputs", "rememberPrompts", "rememberMedia", "saveOutputMetadata",
+          "startupWorkspace", "visibleWorkspaces", "generateShortcut", "simplifyQueue", "recentSavesLimit", "desktopNotifications",
+          "reduceAnimations", "freeVram", "normalizeLoraNames", "autoFillLoras"];
         if (fields.some((key) => !allowed.includes(key))) throw new InputError("Unknown general setting.");
         const changes = {};
         if (Object.hasOwn(form, "theme")) changes.theme = choice(form.theme, themes, "Theme");
-        if (Object.hasOwn(form, "rememberInputs")) changes.rememberInputs = boolean(form.rememberInputs, "Remember prompts and inputs");
+        if (Object.hasOwn(form, "rememberInputs")) {
+          if (Object.hasOwn(form, "rememberPrompts") || Object.hasOwn(form, "rememberMedia")) throw new InputError("Conflicting draft settings.");
+          changes.rememberInputs = boolean(form.rememberInputs, "Remember prompts and inputs");
+        }
+        if (Object.hasOwn(form, "rememberPrompts")) changes.rememberPrompts = boolean(form.rememberPrompts, "Remember prompts");
+        if (Object.hasOwn(form, "rememberMedia")) changes.rememberMedia = boolean(form.rememberMedia, "Remember media");
         if (Object.hasOwn(form, "saveOutputMetadata")) changes.saveOutputMetadata = boolean(form.saveOutputMetadata, "Save output metadata");
         if (Object.hasOwn(form, "startupWorkspace")) changes.startupWorkspace = choice(form.startupWorkspace, startupWorkspaces, "Startup workspace");
+        if (Object.hasOwn(form, "visibleWorkspaces")) {
+          const visible = form.visibleWorkspaces;
+          if (!Array.isArray(visible) || !visible.length || visible.length > workspaceTasks.length
+            || visible.some((task) => !workspaceTasks.includes(task)) || new Set(visible).size !== visible.length) {
+            throw new InputError("Choose at least one valid workspace.");
+          }
+          changes.visibleWorkspaces = workspaceTasks.filter((task) => visible.includes(task));
+        }
+        if (Object.hasOwn(form, "recentSavesLimit")) changes.recentSavesLimit = choice(form.recentSavesLimit, recentSavesLimits, "Recent saves limit");
+        if (Object.hasOwn(form, "desktopNotifications")) changes.desktopNotifications = boolean(form.desktopNotifications, "Desktop notifications");
+        if (Object.hasOwn(form, "reduceAnimations")) changes.reduceAnimations = boolean(form.reduceAnimations, "Reduce animations");
+        if (Object.hasOwn(form, "freeVram")) changes.freeVram = choice(form.freeVram, vramOptions, "Free VRAM");
         if (Object.hasOwn(form, "generateShortcut")) changes.generateShortcut = boolean(form.generateShortcut, "Generate shortcut");
         if (Object.hasOwn(form, "simplifyQueue")) changes.simplifyQueue = boolean(form.simplifyQueue, "Simplify queue");
         if (Object.hasOwn(form, "normalizeLoraNames")) changes.normalizeLoraNames = boolean(form.normalizeLoraNames, "Normalize LoRA names");
         if (Object.hasOwn(form, "autoFillLoras")) changes.autoFillLoras = boolean(form.autoFillLoras, "Auto-fill LoRA details");
         if (Object.hasOwn(form, "loraFolders")) changes.loraFolders = validateLoraFolders(form.loraFolders);
         if (Object.hasOwn(form, "storage")) changes.storage = await checkedStorage(form.storage);
-        const saveSettings = () => updateSetupProgress((previous) => fields.length ? { ...previous, ...changes } : previous);
-        const state = changes.rememberInputs === false ? await workspaceStore.disableInputs(() => {
-          for (const capture of imageCaptures.values()) capture.settings = historySettingsWithoutInputs(capture.settings);
-          return saveSettings();
-        }) : await saveSettings();
+        const saveSettings = () => updateSetupProgress((previous) => {
+          if (!fields.length) return previous;
+          const next = { ...previous, ...changes };
+          if (Object.hasOwn(changes, "rememberInputs")) {
+            delete next.rememberPrompts;
+            delete next.rememberMedia;
+          }
+          if (changes.visibleWorkspaces || changes.startupWorkspace) next.startupWorkspace = generalPreferences(next).startupWorkspace;
+          return next;
+        });
+        const draftChanges = Object.hasOwn(changes, "rememberInputs")
+          ? { ...changes, rememberPrompts: changes.rememberInputs, rememberMedia: changes.rememberInputs } : changes;
+        const state = draftChanges.rememberPrompts === false || draftChanges.rememberMedia === false || changes.recentSavesLimit
+          ? await workspaceStore.updatePreferences(draftChanges, saveSettings) : await saveSettings();
+        if (draftChanges.rememberPrompts === false) {
+          for (const capture of imageCaptures.values()) capture.settings = withoutPrompts(capture.settings);
+        }
         if (Object.hasOwn(changes, "storage")) resetImageLibrary();
+        if (changes.freeVram && !onboardingPreview && !previewSamples) vramRelease.configure(changes.freeVram);
         if (changes.autoFillLoras === false) scanController.abort();
         json({ theme: themes.includes(state?.theme) ? state.theme : themes[0],
           ...generalPreferences(state),
           loraFolders: state?.loraFolders ?? { global: true, folders: {} },
           storage: state?.storage ?? { tabs: {}, galleryFolder: "" } });
       } else if (tracksSetup && request.method === "POST" && url.pathname === "/api/setup/finish") {
-        const { files, stage: requestedStage = "models", loraFolders: form, storage: storageForm, theme: themeChoice } = await body(request, 16_384);
+        const { files, goals, selections, stage: requestedStage = "models", loraFolders: form, storage: storageForm, theme: themeChoice } = await body(request, 16_384);
         const previous = await setupProgress();
-        const stage = choice(requestedStage, setupStages.slice(1), "Onboarding step");
         const pending = pendingSetupStep(previous);
+        if (requestedStage === "workspaces") {
+          if (pending === "hardware") throw new InputError("Complete the system check first.", 409);
+          // Reopening setup is optional. Commit its edits together only when the user opens a workspace.
+          const changes = pending === "complete" ? {
+            ...(themeChoice !== undefined && { theme: choice(themeChoice, themes, "Theme") }),
+            ...(form !== undefined && { loraFolders: validateLoraFolders(form) }),
+            ...(storageForm !== undefined && { storage: await checkedStorage(storageForm) }),
+          } : null;
+          return json(await finishWorkspaces(previous, goals, selections, changes));
+        }
+        const stage = choice(requestedStage, setupStages.slice(1), "Onboarding step");
         if (setupStages.indexOf(pending) < setupStages.indexOf(stage)) {
           throw new InputError("Complete the previous setup step first.", 409);
         }
@@ -1328,7 +1589,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           throw new InputError("Choose valid model files.");
         }
         const chosen = new Set(files);
-        const packs = chosen.size ? await setupModels(stage, true) : [];
+        const packs = chosen.size ? await setupModels(setupModelPacks[stage], true) : [];
         const chosenPacks = packs.filter((pack) => pack.files.some((file) => chosen.has(file.id)));
         if (chosenPacks.some((pack) => pack.files.some((file) => !file.installed && !file.location && chosen.has(file.id)))) {
           throw new InputError("Locate all selected model files before continuing.", 409);
@@ -1338,16 +1599,14 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         if (chosenPacks.some(({ id }) => nodeStatus(modelPackPanel[id], loaded).some(({ required, installed }) => required && !installed))) {
           throw new InputError("Load the required ComfyUI nodes for the selected workflows before continuing.", 409);
         }
-        const defaultFields = { diffusion_models: "model", text_encoders: "textEncoder", vae: "vae" };
-        const settingField = (file) => file.setting || defaultFields[file.folder];
         const workspaces = { krea2: "generation", klein: "edit", "qwen-image-2.1": "qwen-edit", "h3-image": stage === "models" ? "h3-generation" : "h3-edit", "h3-video": "video" };
         const preferences = {};
         if (!previewSamples) {
           for (const pack of chosenPacks) {
             const installed = pack.files.filter((file) => file.location);
-            const fields = new Set(pack.files.map(settingField).filter(Boolean));
+            const fields = new Set(pack.files.map(modelField).filter(Boolean));
             const entries = [...fields].map((field) => {
-              const matching = installed.filter((file) => settingField(file) === field);
+              const matching = installed.filter((file) => modelField(file) === field);
               const file = matching.find((item) => chosen.has(item.id)) || matching[0];
               return [field, file?.location];
             });
@@ -1379,6 +1638,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
       } else if (request.method === "POST" && ["/api/shutdown", "/api/restart"].includes(url.pathname)) {
         const { idleOnly = false } = await body(request);
         boolean(idleOnly, "Restart with an idle queue");
+        if (installingUpdate) throw new InputError("Wait for the update to finish before restarting or shutting down.", 409);
         if (installingNodes) throw new InputError("Wait for the node installation to finish before restarting or shutting down.", 409);
         if (shuttingDown) throw new InputError("Studio is shutting down.", 503);
         shuttingDown = true;
@@ -1430,9 +1690,23 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const availableDefaults = panel === "video" && !nodeDependencies.some(({ id, installed }) => id === "comfyui-kjnodes" && installed)
           ? { ...factory, lowVram: false } : factory;
         const defaults = { ...withSetupModels(availableDefaults, progress, panel, url.searchParams.get("mode")) };
+        if (panel === "video-edit" && currentCatalog) Object.assign(defaults, videoEditDefaults(currentCatalog));
         if (panel === "video" && !currentCatalog?.models.length && currentCatalog?.refModels.length) defaults.mode = "ref2va";
         const plan = simulatedDownloads && currentCatalog && workspaceModelPlan(panel);
-        const simulatedPack = plan ? (await setupModels(plan.stage)).find(({ id }) => id === plan.pack.id) : undefined;
+        let simulatedPack;
+        if (plan) {
+          const [base, reference] = await setupModels(panel === "video" ? [plan.pack, VIDEO_REFERENCE_PACK] : [plan.pack]);
+          simulatedPack = base;
+          if (reference?.files[0].installed && currentCatalog.nodes.includes("MiniMaxH3ReferenceToVideo")) {
+            const name = reference.files[0].location || reference.files[0].filename;
+            if (!currentCatalog.refModels.includes(name)) currentCatalog.refModels.push(name);
+            if (!base.files[0].installed && !base.files[0].location) {
+              defaults.mode = "ref2va";
+              defaults.refModel = name;
+              simulatedPack = reference;
+            }
+          }
+        }
         const modelStatus = workspaceModelStatus(panel, currentCatalog, simulatedPack, {
           textEncoder: url.searchParams.get("textEncoder"), vae: url.searchParams.get("vae"),
         });
@@ -1451,7 +1725,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           const modelPlan = workspaceModelPlan(panel);
           modelStatus.modelSetup ??= modelPlan
             ? { stage: modelPlan.stage, packId: modelPlan.pack.id, name: modelPlan.pack.name, fileIds: [] }
-            : { name: "Post Processing", fileIds: [] };
+            : { name: queueTitles[panel], fileIds: [] };
           modelStatus.modelSetup.nodePacks = missingNodes;
         }
         let enhancePresets = panel === "edit" ? EDIT_PRESETS : panel === "qwen" ? QWEN_EDIT_PRESETS : [];
@@ -1479,11 +1753,25 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const connection = { host: url.searchParams.get("host") ?? host, port: Number(url.searchParams.get("port") ?? port) };
         const { node, optional, ...options } = await videoEnhanceOptions({ connection, discover: true });
         json(options);
+      } else if (request.method === "GET" && /^\/api\/video-edit\/masks\/[a-f0-9]{64}\/\d{1,8}$/.test(url.pathname)) {
+        const path = url.pathname.replace("/api/", "/arcshift/");
+        const masks = await fetch(new URL(path, upstream), { signal: AbortSignal.timeout(15_000) });
+        if (!masks.ok) {
+          await masks.body?.cancel();
+          throw new InputError("Tracking expired. Choose Recalculate to select objects again.", 410);
+        }
+        response.writeHead(200, { "Content-Type": "application/octet-stream" });
+        Readable.fromWeb(masks.body).on("error", () => response.destroy()).pipe(response);
+      } else if (request.method === "POST" && url.pathname === "/api/video-edit/track") {
+        const settings = await body(request);
+        if (settings.initialMask) settings.initialMask = (await imageAsset(settings.initialMask, 1)).name;
+        const source = await postInput(settings.source, "video");
+        json(await submit(buildTrackPreview(settings, await catalog("video-edit"), source), { clientResponse: response }));
       } else if (request.method === "POST" && url.pathname === "/api/video/import") {
-        const { source, end, frames, settings } = await body(request);
+        const { source, end, frames, settings, autoApprove } = await body(request);
         const asset = await postInput(source, "video");
         const graph = buildVideoImport(settings, await catalog("video"), asset, end, frames);
-        json(await submit(graph, { clientResponse: response, panel: "video", fallbackLabel: "Import clip" }));
+        json(await submit(graph, { clientResponse: response, panel: "video", autoApprove, fallbackLabel: "Import clip" }));
       } else if (request.method === "POST" && url.pathname === "/api/video/sequence") {
         const { id } = await body(request);
         if (typeof id !== "string" || !idPattern.test(id)) throw new InputError("Choose a sequence.");
@@ -1497,14 +1785,14 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const original = await workspaceStore.approvedVideo(settings.id);
         if (!original) throw new InputError("Choose an approved clip or saved sequence from Recent saves.");
         const built = buildSoundtrack(settings, await catalog("video"), original);
-        json(await submit(built, { clientResponse: response, panel: "video", fallbackLabel: "Enhance audio" }));
+        json(await submit(built, { clientResponse: response, panel: "video", autoApprove: settings.autoApprove, fallbackLabel: "Enhance audio" }));
       } else if (request.method === "POST" && url.pathname === "/api/video/finish") {
         const { id, ...options } = await body(request);
         if (typeof id !== "string" || !idPattern.test(id)) throw new InputError("Select an approved clip.");
         const take = await workspaceStore.videoSource(id);
         if (!take) throw new InputError("Select an approved clip on the timeline.", 404);
         const finish = async () => submit(buildVideoFinish(take, options, await catalog("video")), {
-          clientResponse: response, panel: "video", fallbackLabel: "Finish clip",
+          clientResponse: response, panel: "video", autoApprove: options.autoApprove, fallbackLabel: "Finish clip",
         });
         json(await (take.profile.refmod && options.method !== "rife" ? withRefmod(take.profile.refmod, finish) : finish()));
       } else if (request.method === "GET" && url.pathname === "/api/loras") {
@@ -1575,6 +1863,24 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const inputPolicy = settings.panel === "video" ? undefined : await workspaceStore.savedImageInputPolicy().catch(() => undefined);
         const submitOptions = { autoApprove: settings.autoApprove === true, clientResponse: response, settings, inputPolicy };
         const edit = settings.panel === "edit";
+        if (settings.panel === "video-edit") {
+          const ids = editAssignments(settings);
+          if (settings.initialMask) settings.initialMask = (await imageAsset(settings.initialMask, 1)).name;
+          const [source, models, folder] = await Promise.all([
+            postInput(settings.source, "video"), catalog("video-edit"), uploadFolder("video-edit"),
+          ]);
+          const pictures = await Promise.all(ids.map(async id => {
+            if (id === "@portrait") return imageAsset(settings.picture, 1);
+            const profile = await characterSwapProfiles.find(id);
+            const bytes = await characterSwapProfiles.image(id, profile.images[0].id);
+            return uploadInputPng(bytes, pngAsset(bytes, 1), 1, folder);
+          }));
+          if (!ids.length && settings.picture && settings.mode !== "remove") pictures.push(await imageAsset(settings.picture, 1));
+          const built = buildVideoEdit(settings, models, source, pictures);
+          const queued = await submit(built, { ...submitOptions, panel: "video-edit" });
+          if (queued) json(queued);
+          return;
+        }
         if (settings.panel === "character-swap") {
           const input = characterSwapInput(settings);
           const identity = await characterSwapProfiles.resolve(input.characterProfileId, input.identityPhotoIds, input.identityMode);
@@ -1607,7 +1913,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           return;
         }
         if (settings.panel === "video") {
-          json(await queueVideo(settings, response));
+          json(await queueVideo(settings, response, submitOptions.autoApprove));
           return;
         }
         if (settings.panel === "pruna") {
@@ -1718,7 +2024,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         if (request.headers["content-type"] !== "image/png") throw new InputError("Upload a PNG image.", 415);
         const bytes = await readLimited(request, MAX_IMAGE_BYTES);
         const panel = url.searchParams.get("panel");
-        const alignment = ["character", "character-swap"].includes(panel) ? 1 : 16;
+        const alignment = ["character", "character-swap", "video-edit"].includes(panel) ? 1 : 16;
         json(await uploadInputPng(bytes, pngAsset(bytes, alignment), alignment, await uploadFolder(panel)));
       } else if (request.method === "GET" && url.pathname === "/api/input") {
         const asset = await imageAsset(url.searchParams.get("filename"));
@@ -1736,7 +2042,8 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
         const state = await status(id);
         json(state.status === "approval" && videoPlan.automatic(id) ? { status: "running", node: "69" } : state);
       } else if (request.method === "POST" && url.pathname === "/api/decision") {
-        const { id, requestId, decision } = await body(request);
+        const { id: root, requestId, decision } = await body(request);
+        const id = editRetries.get(root)?.id ?? root;
         if (!idPattern.test(id ?? "") || !["accept", "deny"].includes(decision)) throw new InputError("Invalid decision.");
         for (const path of [approvalPath, previousApprovalPath, legacyApprovalPath]) {
           const approvals = await pendingApprovals(path);
@@ -1744,10 +2051,17 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
           autoApprovals.delete(id);
           return json(await comfy(path + "/decision", { request_id: requestId, decision }));
         }
-        throw new InputError("This image is no longer awaiting approval.", 409);
+        throw new InputError("This result is no longer awaiting approval.", 409);
       } else if (request.method === "POST" && url.pathname === "/api/cancel") {
-        const { id } = await body(request);
-        if (!idPattern.test(id ?? "")) throw new InputError("Invalid ID.");
+        const { id: root } = await body(request);
+        if (!idPattern.test(root ?? "")) throw new InputError("Invalid ID.");
+        const retry = editRetries.get(root);
+        if (retry) {
+          retry.canceled = true;
+          await retry.pending;
+        }
+        const id = retry?.id ?? root;
+        activeEdits.delete(id);
         autoApprovals.delete(id);
         // Remove pending work first, then stop it if it became active in the meantime.
         await comfy("/queue", { delete: [id] });
@@ -1805,6 +2119,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
     try {
       const progress = await setupProgress();
       const { signal } = scanController;
+      if (!signal.aborted) vramRelease.configure(generalPreferences(progress).freeVram);
       if (progress?.autoFillLoras !== true || signal.aborted) return;
       loraScan = { running: true, checked: 0, total: 0, updated: 0, errors: 0 };
       await scanLoras({ paths: await configuredStoragePaths(), directory: workspaceDirectory,
@@ -1817,6 +2132,7 @@ export function createApp({ comfyUrl = process.env.COMFYUI_URL || "http://127.0.
   });
   server.on("close", () => {
     scanController.abort();
+    vramRelease.configure("off");
     videoPlan.close();
     void downloads?.close();
     resetImageLibrary();

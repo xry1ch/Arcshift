@@ -185,8 +185,8 @@ def _process(frames, ratio, deflicker, shutter, grain, seed, grade=None):
         yield frame
 
 
-def _stream(source, rate, process, optimize_crf):
-    """Stream SDR clips to a temporary MP4, remuxing the original AAC packets."""
+def _stream(source, rate, process, optimize_crf, output_size=None):
+    """Process RGB24 frames one at a time and remux the original AAC packets."""
     import av
     from comfy_api.latest import InputImpl
 
@@ -197,8 +197,8 @@ def _stream(source, rate, process, optimize_crf):
     try:
         with av.open(path, "w") as output:
             encoder = output.add_stream("libx264", rate=rate)
-            encoder.width, encoder.height = picture.width, picture.height
-            encoder.pix_fmt = "yuv420p" if not (picture.width % 2 or picture.height % 2) else "yuv444p"
+            encoder.width, encoder.height = output_size or (picture.width, picture.height)
+            encoder.pix_fmt = "yuv420p" if not (encoder.width % 2 or encoder.height % 2) else "yuv444p"
             encoder.options = {"crf": str(optimize_crf or 15), "preset": "slow" if optimize_crf else "veryfast"}
             audio = output.add_stream_from_template(sound) if sound else None
 
@@ -206,13 +206,13 @@ def _stream(source, rate, process, optimize_crf):
                 for packet in source.demux():
                     if packet.stream == picture:
                         for item in packet.decode():
-                            yield item.to_ndarray(format="rgb24").astype(np.float32) / 255
+                            yield item.to_ndarray(format="rgb24")
                     elif sound and packet.stream == sound and packet.dts is not None:
                         packet.stream = audio
                         output.mux(packet)
 
             for index, rgb in enumerate(process(read())):
-                frame = av.VideoFrame.from_ndarray((rgb * 255).round().clip(0, 255).astype(np.uint8), format="rgb24")
+                frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
                 frame.pts = index
                 frame.time_base = 1 / rate
                 output.mux(encoder.encode(frame))
@@ -388,8 +388,12 @@ class ArcshiftVideoEffects:
                 elif not frame_count:
                     frame_count = video.get_frame_count()
             if streamable:
+                def process_bytes(frames):
+                    for rgb in process(frame.astype(np.float32) / 255 for frame in frames):
+                        yield (rgb * 255).round().clip(0, 255).astype(np.uint8)
+
                 with av.open(video.get_stream_source()) as source:
-                    return (_stream(source, rate, process, optimize_crf),)
+                    return (_stream(source, rate, process_bytes, optimize_crf),)
 
         # Upscalers return decoded components. Keep their precision and audio.
         components = video.get_components()

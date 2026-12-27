@@ -3,6 +3,7 @@ import { EDIT_DEFAULTS } from "./klein.mjs";
 import { PRUNA_DEFAULTS } from "./pruna.mjs";
 import { QWEN_EDIT_DEFAULTS } from "./qwen-image-edit.mjs";
 import { VIDEO_DEFAULTS } from "./video.mjs";
+import { videoEditPatterns } from "./video-edit.mjs";
 import { DEFAULTS } from "./workflow.mjs";
 
 const h3Hub = "https://huggingface.co/Comfy-Org/MiniMax-H3-Image/blob/main";
@@ -39,6 +40,8 @@ export function matchesModelFile(packId, file, candidate, families) {
   if (packId === "character-swap") return false;
   if (file.aliases?.some((alias) => modelFilename(alias) === name)) return true;
   if (!/\.(?:safetensors|sft|ckpt|pt2?|pth|bin|pkl)$/.test(name)) return false;
+  if (packId === "video-edit") return videoEditPatterns[modelField(file)].test(name);
+  if (file.id === "h3-ref2va") return videoEditPatterns.model.test(name) && /h3/i.test(name) && !/(lora|vae|upsampler)/i.test(name);
 
   const stem = name.replace(/[^a-z0-9]/g, "");
   if (file.folder === "diffusion_models" && (name.includes("ref2va") || /(?:^|[_-])(vae|lora|upsampler)[_-]|^qwen3vl/.test(name))) return false;
@@ -298,3 +301,35 @@ export const VIDEO_PACKS = [
     ],
   },
 ];
+
+const ref2va = "minimax_h3_ref2va_pruned_int8_convrot.safetensors";
+const sam = "sam3.1_multiplex_fp16.safetensors";
+export const VIDEO_REFERENCE_PACK = {
+  id: "h3-reference",
+  name: "Video with references",
+  files: [
+    {
+      id: "h3-ref2va", name: "MiniMax H3 Video (REF2VA)", filename: ref2va,
+      folder: "diffusion_models", aliases: [`H3/${ref2va}`], bytes: 20_970_379_616,
+      sourceUrl: `${h3VideoHub}/diffusion_models/${ref2va}`, sourceDate: "2026-07-30",
+    },
+    ...VIDEO_PACKS[0].files.slice(1),
+  ],
+};
+
+export const VIDEO_EDIT_PACK = {
+  id: "video-edit",
+  name: "Video Edit",
+  files: [
+    ...VIDEO_REFERENCE_PACK.files,
+    { ...GENERATION_PACKS[0].files.find(({ id }) => id === "krea2-text-encoder"), setting: "vision", name: "Qwen3-VL 4B (vision)" },
+    {
+      id: "sam3.1", name: "SAM 3.1 Multiplex (FP16)", setting: "sam", filename: sam,
+      folder: "checkpoints", bytes: 1_745_546_848,
+      sourceUrl: `https://huggingface.co/Comfy-Org/sam3.1/blob/main/checkpoints/${sam}`, sourceDate: "2026-04-14",
+    },
+  ],
+};
+
+const fileSettings = { diffusion_models: "model", text_encoders: "textEncoder", vae: "vae", loras: "lora" };
+export const modelField = ({ folder, setting }) => setting || fileSettings[folder];

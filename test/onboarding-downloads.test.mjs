@@ -78,6 +78,15 @@ test("downloads a verified stream and publishes it without replacing a concurren
   assert.deepEqual(await readdir(dirname(model)), [vae.filename]);
 });
 
+test("video tracking checkpoints go to models/checkpoints and use the same size checks", async (t) => {
+  const content = Buffer.from("0123456789");
+  const { directory, downloads } = await fixture(t, async () => new Response(content));
+  const sam = { ...vae, id: "sam3.1", folder: "checkpoints", filename: "sam3.1_multiplex_fp16.safetensors" };
+  await downloads.start(directory, [sam]);
+  await until(() => downloads.get(sam.id), (state) => state?.downloadStatus === "complete");
+  assert.deepEqual(await readFile(join(directory, sam.folder, sam.filename)), content);
+});
+
 test("partial and disallowed downloads never install, and a verified retry does", async (t) => {
   let response = () => Response.redirect("https://example.invalid/untrusted", 302);
   const calls = [];

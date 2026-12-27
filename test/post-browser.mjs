@@ -84,6 +84,16 @@ try {
   await media("Video").check();
   assert.equal(await page.isVisible("#post-replace-options"), false);
   await captureInput("video-empty");
+  await effect("enhanceAudio").check();
+  await media("Image").check();
+  await page.click("#post-reset");
+  await media("Video").check();
+  assert.ok(await effect("enhanceAudio").isChecked());
+  await page.click("#post-reset");
+  assert.ok(!await effect("enhanceAudio").isChecked());
+  await page.click("#post-undo");
+  assert.ok(await effect("enhanceAudio").isChecked());
+  await effect("enhanceAudio").uncheck();
   await media("Image").check();
   assert.equal(await effect("upscale").isChecked(), false);
   assert.deepEqual(await page.locator("[data-post-effect]").evaluateAll((modules) => modules.map((module) => module.dataset.postEffect)),
@@ -605,7 +615,9 @@ try {
     }
     await page.check("#post-replace-original");
     await waitFor(() => page.isEnabled("#post-replace-original"));
+    await page.check("#queue-auto-approve");
     const imageJob = await submit();
+    await page.uncheck("#queue-auto-approve");
     assert.equal(await page.isChecked("#post-replace-original"), false);
     assert.equal(await page.evaluate(() => window.saved), null);
     await approve(imageJob);

@@ -274,7 +274,8 @@ def _save_video_preview(video, directory, filename, optimize_crf=0):
     # ComfyUI's encoder can inherit input tags. Remux the encoded preview
     # before publishing it so the source tags stay out of the preview.
     with tempfile.TemporaryDirectory(dir=directory, prefix=".arcshift-preview-") as temporary:
-        if optimize_crf and getattr(video, "_arcshift_optimized_crf", None) == optimize_crf:
+        # Arcshift's streamed MP4 is ready for review even at its default quality (0).
+        if getattr(video, "_arcshift_optimized_crf", None) == optimize_crf:
             encoded_path = video.get_stream_source()
         else:
             encoded_path = str(Path(temporary) / filename)
@@ -310,18 +311,10 @@ class ArcshiftVideoApproval(ArcshiftImageApproval):
     CATEGORY = "Arcshift/Video"
 
     async def review_video(self, video, unique_id=None, optimize_crf=0, source_bytes=0, enhanced_prompt=None):
-        import os
         from pathlib import Path
         import folder_paths
-        directory = os.path.abspath(folder_paths.get_temp_directory())
-        if os.path.splitdrive(directory)[0].casefold() == "z:":
-            raise ValueError("The configured temporary volume is unavailable.")
-        for part in [*reversed(Path(directory).parents), Path(directory)]:
-            if os.path.lexists(part):
-                info = os.lstat(part)
-                if os.path.islink(part) or getattr(info, "st_file_attributes", 0) & 0x400:
-                    raise ValueError("Linked temporary folders are not supported.")
-        os.makedirs(directory, exist_ok=True)
+        directory = Path(folder_paths.get_temp_directory()).resolve()
+        directory.mkdir(parents=True, exist_ok=True)
         filename = f"arcshift-review-{uuid.uuid4().hex}.mp4"
         await asyncio.to_thread(_save_video_preview, video, directory, filename, optimize_crf)
         preview = [{"filename": filename, "subfolder": "", "type": "temp", "media_type": "video"}]

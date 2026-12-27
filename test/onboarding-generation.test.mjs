@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { setupGenerationModels, setupHardware } from "../onboarding-generation.mjs";
-import { CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_PACKS } from "../onboarding-model-sources.mjs";
+import { CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_EDIT_PACK, VIDEO_PACKS, VIDEO_REFERENCE_PACK } from "../onboarding-model-sources.mjs";
+import { setupGoalPacks, workspaceModelStatus } from "../workspace-models.mjs";
+import { videoEditCatalog } from "../video-edit.mjs";
 import { VIDEO_DEFAULTS } from "../video.mjs";
 
 const temp = await realpath(tmpdir());
@@ -25,6 +27,47 @@ async function putFile(path) {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, "model fixture");
 }
+
+test("workspace plans share H3 and Krea and keep FL2VA separate from REF2VA", async () => {
+  const packs = setupGoalPacks(["generation", "edit", "character", "video", "video-edit", "post"]);
+  assert.equal(new Set(packs.map(({ id }) => id)).size, packs.length);
+  assert.deepEqual(packs.find(({ id }) => id === "krea2").workspaces, ["generation", "i2i", "character"]);
+  assert.deepEqual(packs.find(({ id }) => id === "h3-image").workspaces, ["h3-generation", "h3-edit"]);
+  assert.deepEqual(setupGoalPacks(["post"])[0].files, []);
+  const [video, reference, edit] = await setupGenerationModels(null, {
+    models: [VIDEO_EDIT_PACK.files[0].filename], vaes: [], textEncoders: [],
+  }, false, [VIDEO_PACKS[0], VIDEO_REFERENCE_PACK, VIDEO_EDIT_PACK]);
+  assert.equal(video.files[0].location, null);
+  assert.equal(reference.files[0].installed, true);
+  assert.equal(edit.files[0].installed, true);
+  assert.equal(edit.files.find(({ setting }) => setting === "vision").id, modelFile("krea2", "text_encoders").id);
+  assert.equal(edit.files.find(({ setting }) => setting === "sam").folder, "checkpoints");
+});
+
+test("Video Edit checks all six model settings and distinguishes a local SAM file from a loaded checkpoint", async (t) => {
+  const root = await temporaryModels(t);
+  const sam = "Tracking/sam3.1_multiplex_fp16.safetensors";
+  await putFile(join(root, "checkpoints", sam));
+  const catalog = {
+    models: ["H3/minimax_h3_ref2va_pruned_bf16.safetensors"],
+    textEncoders: [VIDEO_DEFAULTS.textEncoder, "Vision/qwen3_vl_8b_int8.safetensors"],
+    vaes: [VIDEO_DEFAULTS.vae, VIDEO_DEFAULTS.audioVae], checkpoints: [],
+  };
+  const [pack] = await setupGenerationModels(root, catalog, true, setupGoalPacks(["video-edit"]));
+  assert.equal(pack.files.length, 6);
+  assert.ok(pack.files.every((file) => file.location));
+  assert.equal(pack.files.find(({ setting }) => setting === "vision").location, catalog.textEncoders[1]);
+  assert.deepEqual(pack.files.filter((file) => file.needsRefresh).map((file) => file.location), [sam]);
+  const status = () => workspaceModelStatus("video-edit", videoEditCatalog(
+    ["UNETLoader", "CLIPLoader", "VAELoader", "CheckpointLoaderSimple"], catalog,
+    (node) => node === "CheckpointLoaderSimple" ? catalog.checkpoints : [],
+  ));
+  assert.deepEqual(status().modelSetup.fileIds, ["sam3.1"]);
+  catalog.checkpoints.push(sam);
+  assert.equal(status().modelSetup, null);
+  catalog.models = [VIDEO_PACKS[0].files[0].filename];
+  assert.deepEqual(status().modelSetup.fileIds, ["h3-ref2va"]);
+});
 
 test("Video setup detects the installed H3 checkpoint and distinguishes video and audio VAEs", async (t) => {
   const directory = await temporaryModels(t);
