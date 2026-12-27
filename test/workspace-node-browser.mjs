@@ -51,12 +51,14 @@ try {
   await onboarding.route("**/api/setup", (route) => route.fulfill({ json: { connected: true, needsSetup: false, onboarding: "models" } }));
   await onboarding.route("**/api/setup/image-models?*", (route) => route.fulfill({ json: {
     packs: [{
-      id: "krea2", name: "Krea 2", files: [model],
+      id: "krea2", name: "Krea 2", files: [model], goals: ["generation"], workspaces: ["generation"], missing: [],
       nodePacks: [failed ? { ...conditioning, installable: false, missing: [], failedChecks: ["ConditioningKrea2Rebalance"] }
         : { ...conditioning, installed: loaded, restartRequired: !loaded && downloaded }, enhance],
-    }, ...(failed ? [{ id: "h3-image", name: "MiniMax H3 Image", files: [{ ...model, id: "h3-test-model", name: "H3 checkpoint" }] }] : [])],
-    selected: [model.id], nodeInstallAvailable: true, nodeRestartAvailable: true,
+    }, ...(failed ? [{ id: "h3-image", name: "MiniMax H3 Image", goals: ["generation"], workspaces: ["h3-generation"], missing: [], nodePacks: [],
+      files: [{ ...model, id: "h3-test-model", name: "H3 checkpoint" }] }] : [])],
+    selected: { krea2: [model.id] }, nodeInstallAvailable: true, nodeRestartAvailable: true,
   } }));
+  await onboarding.route("**/api/setup/finish", (route) => route.fulfill({ json: { stage: "loras" } }));
   await onboarding.route("**/api/setup/nodes", async (route) => {
     assert.deepEqual(route.request().postDataJSON().ids, [conditioning.id]);
     downloaded = true;
@@ -70,23 +72,30 @@ try {
   }
   await onboarding.route("**/api/restart", rejectBusyRestart);
   await onboarding.goto(origin);
-  const modelCard = onboarding.locator(".setup-model-pack");
+  await onboarding.click("#setup-goals-continue");
+  const modelCard = onboarding.locator("#setup-model-packs .setup-model-pack");
   await modelCard.getByText("Krea 2 Conditioning", { exact: true }).waitFor();
   const next = onboarding.locator("#setup-models-continue");
   assert.equal(await next.isDisabled(), true);
   await modelCard.getByRole("switch", { name: "Install Krea 2" }).uncheck();
-  await onboarding.locator("#setup-models-continue:enabled").waitFor();
+  await onboarding.locator("#setup-models-skip:enabled").waitFor();
   await modelCard.getByRole("switch", { name: "Install Krea 2" }).check();
   await onboarding.getByRole("button", { name: "Install nodes", exact: true }).click();
   await onboarding.locator("#setup-models-status").getByText(/Restart ComfyUI after jobs finish/).waitFor();
   assert.equal(await next.isDisabled(), true);
-  await modelCard.getByText("Restart needed", { exact: true }).waitFor();
+  await modelCard.locator(".setup-model-file-status").getByText("Restart needed", { exact: true }).waitFor();
   await onboarding.getByRole("button", { name: "Restart and check", exact: true }).click();
   await onboarding.locator("#setup-models-status").getByText(/Wait for the ComfyUI queue/).waitFor();
   loaded = true;
   await onboarding.getByRole("button", { name: "Check nodes", exact: true }).click();
   await onboarding.locator("#setup-models-continue:enabled").waitFor();
-  await modelCard.getByText("Enhance (optional)", { exact: false }).waitFor();
+  await next.click();
+  await onboarding.locator("#setup-extras").getByText("Enhance", { exact: true }).waitFor();
+  await onboarding.route("**/api/enhance/models", (route) => route.fulfill({ json: { models: ["local-model"] } }));
+  await onboarding.click("#setup-lm-check");
+  await onboarding.locator("#setup-lm-status").getByText(/Connected · 1 model/).waitFor();
+  await onboarding.click("#setup-optional-back");
+  await onboarding.locator(".setup-node-section summary").click();
 
   failed = true;
   await onboarding.getByRole("button", { name: "Locate files" }).click();

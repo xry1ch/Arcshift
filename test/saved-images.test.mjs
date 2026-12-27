@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -29,7 +29,7 @@ async function tempProfile(t, prefix) {
 test("recent saves are bounded, deduplicated and independent of active jobs", async (t) => {
   const directory = await tempProfile(t, "framefield-recent-");
   let rememberInputs = true;
-  const store = createWorkspaceStore(directory, async () => rememberInputs);
+  const store = createWorkspaceStore(directory, async () => ({ rememberInputs }));
   const submitted = { ...I2I_DEFAULTS, prompt: "input prompt", randomSeed: true,
     character: { ...I2I_DEFAULTS.character, api_token: "unused-test-token", character_info: "input details" } };
   const capture = captureSavedImage("i2i", I2I_DEFAULTS, submitted, { prompt: {} }, { seed: 872503 }, true);
@@ -45,9 +45,9 @@ test("recent saves are bounded, deduplicated and independent of active jobs", as
   assert.deepEqual((await store.savedImages()).map(({ id }) => id), Array.from({ length: 8 }, (_, index) => "image-" + (10 - index)));
   await store.clearJobs();
 
-  const reopened = createWorkspaceStore(directory, async () => rememberInputs);
+  const reopened = createWorkspaceStore(directory, async () => ({ rememberInputs }));
   assert.equal((await reopened.savedImages())[0].settings.prompt, "input prompt");
-  await reopened.disableInputs(async () => { rememberInputs = false; });
+  await reopened.updatePreferences({ rememberPrompts: false, rememberMedia: false }, async () => { rememberInputs = false; });
   rememberInputs = true;
   const [last] = await reopened.savedImages();
   assert.ok(!Object.hasOwn(last.settings, "prompt"));
@@ -56,9 +56,29 @@ test("recent saves are bounded, deduplicated and independent of active jobs", as
   assert.equal((await reopened.savedImages()).length, 8);
 });
 
+test("the selected history limit trims older entries immediately without touching jobs or files", async (t) => {
+  const directory = await tempProfile(t, "arcshift-history-limit-");
+  await writeFile(join(directory, output.filename), "output");
+  const preferences = { recentSavesLimit: 16 };
+  const store = createWorkspaceStore(directory, async () => preferences);
+  const changeLimit = (recentSavesLimit) => store.updatePreferences({ recentSavesLimit },
+    () => { preferences.recentSavesLimit = recentSavesLimit; });
+  await store.update({}, { add: [{ id: "running" }] });
+  for (let i = 1; i <= 17; i++) {
+    await store.archiveImage({ id: String(i), savedAt: i, image: output, settings: { seed: i } });
+  }
+  assert.equal((await store.savedImages()).length, 16);
+  await changeLimit(4);
+  assert.deepEqual((await store.savedImages()).map((entry) => entry.id), ["17", "16", "15", "14"]);
+  assert.deepEqual((await store.read())[jobsKey], [{ id: "running" }]);
+  await changeLimit(32);
+  assert.equal((await store.savedImages()).length, 4);
+  assert.equal(await readFile(join(directory, output.filename), "utf8"), "output");
+});
+
 test("clearing recent video saves leaves active jobs and later results in place", async (t) => {
   const directory = await tempProfile(t, "arcshift-videos-");
-  const store = createWorkspaceStore(directory, async () => true);
+  const store = createWorkspaceStore(directory, async () => ({}));
   await store.update({}, { add: [{ id: "running" }] });
   for (const panel of ["video", "post"]) {
     const entry = savedImageEntry(panel, { panel, settings: {}, workspaceId: panel }, {

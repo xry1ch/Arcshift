@@ -1,13 +1,14 @@
 import { lstat, opendir, readlink, statfs } from "node:fs/promises";
 import { cpus, totalmem } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { GENERATION_PACKS, isExactModelFile, isRecommendedFile, matchesModelFile } from "./onboarding-model-sources.mjs";
+import { GENERATION_PACKS, isExactModelFile, isRecommendedFile, matchesModelFile, modelPathKey } from "./onboarding-model-sources.mjs";
 
 const modelFolders = {
   diffusion_models: { directories: ["diffusion_models", "unet"], catalog: "models" },
   text_encoders: { directories: ["text_encoders", "clip"], catalog: "textEncoders" },
   vae: { directories: ["vae"], catalog: "vaes" },
   loras: { directories: ["loras"], catalog: "loras" },
+  checkpoints: { directories: ["checkpoints"], catalog: "checkpoints" },
 };
 const fileInfo = (path) => lstat(path).catch(() => null);
 const bytes = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -146,7 +147,10 @@ export async function setupGenerationModels(modelsDirectory, catalog, locate = f
       const local = !exact && directory && await exactModelPath(directory, pack.id, file);
       const location = exact || available.find((name) => isRecommendedFile(file, name))
         || local || available.find((name) => matchesModelFile(pack.id, file, name, catalog?.families)) || null;
-      return { ...file, installed: Boolean(location && isRecommendedFile(file, location)), location };
+      const listed = catalog?.[modelFolders[file.folder].catalog];
+      const needsRefresh = pack.workspaces && location && Array.isArray(listed) &&
+        !listed.some((name) => typeof name === "string" && modelPathKey(name) === modelPathKey(location));
+      return { ...file, installed: Boolean(location && isRecommendedFile(file, location)), location, ...(needsRefresh && { needsRefresh }) };
     })),
   })));
 }

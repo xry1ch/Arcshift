@@ -44,7 +44,7 @@ try {
   };
   await page.goto(origin + "/#video-generation"); await page.locator("#startup-cover").waitFor({ state: "hidden" });
   assert.equal(await page.locator("#workspace-title").textContent(), "Video Generation");
-  assert.deepEqual(await page.locator(".header-nav a").allTextContents(), ["Image Generation", "Image Edit", "Image 2 Image", "Character", "Video Generation", "Post Processing"]);
+  assert.deepEqual(await page.locator(".header-nav a").allTextContents(), ["Image Generation", "Image Edit", "Image 2 Image", "Character", "Video Generation", "Video Edit", "Post Processing"]);
   assert.equal(await page.locator("#generate").isDisabled(), true);
   await openInspector("input");
   const continueLast = page.getByRole("switch", { name: "Continue video" });

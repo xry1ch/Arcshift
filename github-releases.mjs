@@ -18,6 +18,8 @@ export function createGitHubReleaseCheck({ repository, version, fetchRelease, no
   const repositoryUrl = slug ? `https://github.com/${slug}` : null;
   const installed = parseVersion(version);
   let update = null;
+  let latest = null;
+  let failed = false;
   let expiresAt = 0;
   let pending;
 
@@ -32,28 +34,34 @@ export function createGitHubReleaseCheck({ repository, version, fetchRelease, no
       if (response.status === 404) return null;
       throw new Error(`GitHub returned HTTP ${response.status}.`);
     }
-    const { tag_name: tag, draft, prerelease } = await response.json();
-    const latest = parseVersion(tag);
-    if (draft !== false || prerelease !== false || !latest || latest.prerelease || !isNewer(latest, installed)) return null;
-    return { version: tag.replace(/^v/i, ""), url: `${repositoryUrl}/releases/tag/${encodeURIComponent(tag)}` };
+    const { tag_name: tag, draft, prerelease, body } = await response.json();
+    const parsed = parseVersion(tag);
+    if (draft !== false || prerelease !== false || !parsed || parsed.prerelease) return null;
+    const ref = encodeURIComponent(tag);
+    return { version: tag.replace(/^v/i, ""), url: `${repositoryUrl}/releases/tag/${ref}`,
+      archive: `https://codeload.github.com/${slug}/zip/refs/tags/${ref}`,
+      notes: typeof body === "string" ? body.trim() : "", newer: isNewer(parsed, installed) };
   }
 
   async function refresh() {
     let interval = CHECK_INTERVAL;
     try {
-      update = await latestUpdate();
+      latest = await latestUpdate();
+      update = latest?.newer ? { version: latest.version, url: latest.url } : null;
+      failed = false;
     } catch {
+      failed = true;
       interval = RETRY_INTERVAL;
     }
     expiresAt = now() + interval;
     return update;
   }
 
-  async function check() {
-    if (!slug || !installed || !fetchRelease || now() < expiresAt) return update;
+  async function check(force = false) {
+    if (!slug || !installed || !fetchRelease || (!force && now() < expiresAt)) return update;
     pending ??= refresh().finally(() => { pending = undefined; });
     return pending;
   }
 
-  return { check, repositoryUrl };
+  return { check, repositoryUrl, get latest() { return latest; }, get failed() { return failed || !fetchRelease; } };
 }

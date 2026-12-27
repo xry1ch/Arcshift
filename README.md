@@ -27,12 +27,14 @@ Arcshift is a **frontend for ComfyUI on Windows**. It runs in your browser and c
 
 Arcshift opens at `http://127.0.0.1:3001` by default. On later launches, it starts or reuses your configured ComfyUI instance.
 
+Open the **GitHub icon** beside the version to read the latest release notes or visit the repository. A coral dot indicates an available update. For ZIP installations, let the queue finish and select **Update now**. Arcshift preserves `User/` and asks before restarting Arcshift and ComfyUI. Choose **Later** to keep working and reopen the same dialog when you’re ready. Git checkouts use Git for updates.
+
 ## From prompt to saved result
 
 [![Arcshift workflow: compose, queue, review, save and reuse](docs/media/workflow.svg)](docs/media/workflow.svg)
 
 1. **Queue.** Write a prompt or add media, then submit it to ComfyUI from the workspace.
-2. **Review.** Approve the result to save it, or discard it. Use **Compare** in Image Edit or image Post Processing to see what changed. Image jobs can opt into **Auto approve**; video jobs are always reviewed manually.
+2. **Review.** Approve the result to save it, or discard it. Use **Compare** in Image Edit or image Post Processing to see what changed. Enable **Auto approve** for new images and videos. Replacing an original always requires manual approval.
 3. **Keep working.** Use **Send to** to open a result in another workspace, or **Animate** to start a video from that frame. **Recent saves** brings back a saved image’s workflow settings and its actual seed.
 
 ## Workspaces
@@ -44,6 +46,7 @@ Arcshift opens at `http://127.0.0.1:3001` by default. On later launches, it star
 | **Image 2 Image** | Make variations from an existing image. Denoise controls how far they stray from the source. | Krea 2 |
 | **Character** | Remix a saved LoRA character or place a saved identity into a new pose. | Krea 2 (Photo Remix), MiniMax H3 Image (Character Swap) |
 | **Video Generation** | Generate video with audio from text, first and last frames, or media references. Continue approved clips and render a sequence. | MiniMax H3 Video |
+| **[Video Edit](docs/guide.md#video-edit)** | Swap characters, edit or remove objects, replace a background, restage a scene or change lighting in a clip. | MiniMax H3 REF2VA, SAM 3.1 |
 | **Post Processing** | Upscale images or video, or apply color, finish and compression effects. | SeedVR2 for upscaling |
 
 ## Video optimizations
@@ -52,16 +55,17 @@ Arcshift resizes video references as it reads them and frees GPU memory between 
 
 ## Model downloads
 
-You don’t need every model pack. The wizard reuses compatible files in your ComfyUI installation and downloads only the files you select. If you skip a workflow, use **Set up models** or **Set up workflow** to add it later.
+Choose what you want to do in the setup wizard. It reuses compatible files in your ComfyUI installation, counts shared downloads once and shows which workspaces are ready. Use **Set up later** to skip missing requirements. You can reopen the wizard from **Settings → General → Open setup**.
 
 - **MiniMax H3 Image and Character Swap** require ComfyUI 0.45.0 or later.
 - **MiniMax H3 Video** requires PlagueKind Nodes. KJNodes enables its optional **Low VRAM** mode.
+- **Video Edit** uses a separate REF2VA model and tracking nodes. See the [setup and first edit](docs/guide.md#video-edit).
 - To download **FLUX.2 Klein 9B** from Hugging Face, accept its model terms and start Arcshift with an authorized `HF_TOKEN`. An existing local copy works directly.
 - **LM Studio** is optional for prompt enhancement and image descriptions.
 
 Arcshift bundles its approval and save nodes. The wizard checks for other dependencies and offers to install what’s missing.
 
-[![The Arcshift setup wizard showing model files, sizes and sources](docs/media/onboarding.webp)](docs/media/onboarding.webp)
+[![Choose image, character, video or post-processing activities in the Arcshift setup wizard](docs/media/setup-workspaces.webp)](docs/media/setup-workspaces.webp)
 
 ## Where your files go
 

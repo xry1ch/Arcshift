@@ -69,6 +69,23 @@ try {
   await row(second).locator('.queue-select[aria-pressed="true"]').waitFor();
   await row(second).getByRole("button", { name: /Cancel job/ }).click();
   await row(second).waitFor({ state: "detached" });
+  await page.locator('a[href="#image-generation"]').click();
+  await page.getByRole("heading", { name: "Image Generation", exact: true }).waitFor();
+  await page.locator("#generate:enabled").waitFor();
+  await page.locator("#prompt:enabled").fill("A small village in the snow");
+  const submitted = page.waitForResponse(response => response.url().endsWith("/api/generate"));
+  await page.keyboard.down("Control");
+  await page.keyboard.down("Enter");
+  const result = await (await submitted).json();
+  await page.locator("#generate:enabled").waitFor();
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await page.keyboard.up("Control");
+  await page.locator("#prompt").fill("Another draft");
+  await row(result.id).getByRole("button", { name: /Reuse settings/ }).click();
+  await row(result.id).locator('[data-state="applied"]').waitFor();
+  assert.equal(await page.inputValue("#prompt"), "A small village in the snow");
+  assert.equal(await page.locator("#queue-count").textContent(), "1");
   assert.deepEqual(errors, []);
   console.log("Queue browser checks passed: failed and unavailable rows, continued generation, details after reload, dismissal and cancellation.");
 } finally {

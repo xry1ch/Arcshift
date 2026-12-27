@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, rmdir } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { createApp } from "../server.mjs";
 import { createWorkspaceStore } from "../workspace-store.mjs";
 
@@ -15,6 +16,51 @@ const draftRoute = "/api/workspace/drafts/source";
 const maskTaskRoute = "/api/workspace/drafts/maskTask";
 const draft = Buffer.from("000000046e756c6c", "hex");
 
+test("prompts and media can be forgotten independently, including embedded animation and mask text", async (t) => {
+  const parent = await realpath(tmpdir());
+  const root = await mkdtemp(join(parent, "arcshift-privacy-"));
+  t.after(async () => {
+    assert.equal(dirname(await realpath(root)), parent);
+    await rm(root, { recursive: true, force: true });
+  });
+  const settings = { rememberInputs: true };
+  const store = createWorkspaceStore(root, async () => settings);
+  const update = (changes) => store.updatePreferences(changes, () => Object.assign(settings, changes));
+  const saved = { prompt: "private", gridImage: "gallery/photo.png", animationDraftId: "id", maskTarget: "private",
+    modeDrafts: { swap: { prompt: "private", target: "private" } }, post: { audioDescription: "private", seed: 3 } };
+  const bytes = Buffer.from([255, 0, 68, 0, 231]);
+  const saveDraft = (key) => {
+    const text = key === "mask" ? { key: "private" } : { animationDraft: { id: "id", prompt: "private" } };
+    const data = JSON.stringify({ ...text, blob: { $framefieldBlob: 0 } });
+    const header = Buffer.from(JSON.stringify({ data, blobs: [{ size: bytes.length, type: "image/png" }] }));
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(header.length);
+    const request = Readable.from([size, header, bytes]);
+    request.headers = { "content-type": "application/octet-stream" };
+    return store.saveDraft(key, request);
+  };
+  await store.update({ [settingsKey]: saved });
+  await saveDraft("video-first-frame");
+  await update({ rememberPrompts: false });
+  await saveDraft("mask");
+  await store.update({ [settingsKey]: saved });
+  assert.deepEqual((await store.read())[settingsKey], { gridImage: "gallery/photo.png", animationDraftId: "id", post: { seed: 3 } });
+  for (const key of ["video-first-frame", "mask"]) {
+    const data = await readFile(join(root, "drafts", key + ".draft"));
+    assert.ok(!data.includes("private"));
+    assert.deepEqual(data.subarray(4 + data.readUInt32BE()), bytes);
+  }
+  await update({ rememberPrompts: true, rememberMedia: false });
+  assert.equal((await store.read())[settingsKey].prompt, undefined);
+  await store.update({ [settingsKey]: saved });
+  const { gridImage, animationDraftId, ...textOnly } = saved;
+  assert.deepEqual((await store.read())[settingsKey], textOnly);
+  await saveDraft("video-first-frame");
+  await update({ rememberMedia: true });
+  await assert.rejects(store.openDraft("video-first-frame"), { status: 404 });
+  await assert.rejects(store.openDraft("mask"), { status: 404 });
+});
+
 test("the timeline shares approved ancestors and keeps continuation states server-side", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "arcshift-timeline-"));
   t.after(async () => {
@@ -22,12 +68,12 @@ test("the timeline shares approved ancestors and keeps continuation states serve
     await rmdir(root);
   });
   const clips = "workflow-studio.video.clips";
-  const store = createWorkspaceStore(root, async () => false);
+  const store = createWorkspaceStore(root, async () => ({ rememberInputs: false }));
   const start = { checkpoint: "original" };
   await store.archiveClip({ id: "one", source: start });
   const a = { checkpoint: "a", previous: "original" }, b = { checkpoint: "b", previous: "original" };
   await Promise.all([store.archiveClip({ id: "two", source: a }), store.archiveClip({ id: "three", source: b })]);
-  const reopened = createWorkspaceStore(root, async () => false);
+  const reopened = createWorkspaceStore(root, async () => ({ rememberInputs: false }));
   assert.deepEqual(await reopened.videoSequence("two"), [start, a]);
   assert.deepEqual(await reopened.videoSequence("three"), [start, b]);
   assert.deepEqual(await reopened.videoSource("one"), start);

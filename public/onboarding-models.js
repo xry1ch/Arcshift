@@ -52,16 +52,18 @@ function sourceLink(file) {
   return link;
 }
 
-export function nodePackRows(packs) {
+export function nodePackRows(packs, { byFeature = false } = {}) {
   return packs.map((pack) => {
     const row = element("li", "setup-model-file");
     const info = element("span", "setup-model-file-info");
     const failed = pack.failedChecks?.length > 0;
+    const feature = byFeature && pack.feature;
     const detail = [
+      feature && pack.name,
       pack.source === "bundled" ? "Included with Arcshift" : pack.source === "core" ? "Part of ComfyUI" : pack.version && "Version " + pack.version,
-      !pack.required && (pack.feature ? pack.feature + " (optional)" : "Optional"),
+      !feature && !pack.required && (pack.feature ? pack.feature + " (optional)" : "Optional"),
     ].filter(Boolean).join(" · ");
-    info.append(element("strong", "", pack.name), element("small", "setup-node-detail", detail));
+    info.append(element("strong", "", feature || pack.name), element("small", "setup-node-detail", detail));
     const meta = element("div", "setup-model-file-meta");
     const status = element("span", "setup-model-file-status", pack.installed ? "Ready"
       : failed ? "Check failed" : pack.restartRequired ? "Restart needed"
@@ -163,12 +165,13 @@ export function updateFileRow(view, file, showPath = false) {
     view.filename.title = destination;
   }
   let state = file.installed ? (file.simulated ? "Simulated" : "Installed") : file.location ? "Compatible" : "Missing";
+  if (file.needsRefresh) state = "Not loaded";
   view.status.title = !file.installed && file.location ? "Using " + file.location.replace(/^@root\//, "models/") : "";
   if (failed) state = "Download failed";
   if (active) state = Number.isFinite(file.progress) ? `${Math.floor(file.progress)}%` : "Downloading";
   if (file.downloadStatus === "queued") state = "Queued";
   view.status.textContent = state;
-  view.status.toggleAttribute("data-installed", !!available(file));
+  view.status.toggleAttribute("data-installed", !!available(file) && !file.needsRefresh);
   view.progress.hidden = failed || (!active && !Number.isFinite(file.progress));
   if (Number.isFinite(file.progress)) view.progress.value = file.progress;
   else view.progress.removeAttribute("value");
@@ -176,127 +179,167 @@ export function updateFileRow(view, file, showPath = false) {
   if (view.error.textContent !== (error || "")) view.error.textContent = error || "";
   view.error.hidden = !error;
 }
-const nextLabels = new Map([
-  ["models", "Continue to Image Edit"],
-  ["edit", "Continue to Video Generation"],
-  ["video", "Continue to LoRA Folders"],
-]);
+const fieldNames = {
+  model: "checkpoint", textEncoder: "text encoder", vae: "VAE", audioVae: "audio VAE",
+  lora: "LoRA", vision: "vision model", sam: "SAM 3.1",
+};
+const workspaceLabels = {
+  generation: "Image Generation", "h3-generation": "Image Generation", i2i: "Image 2 Image",
+  edit: "Image Edit", "qwen-edit": "Image Edit", "h3-edit": "Image Edit",
+  character: "Photo Remix", "character-swap": "Character Swap", video: "Video Generation",
+  "video-edit": "Video Edit", post: "Post Processing",
+};
+const missingNodes = (pack) => pack.nodePacks.filter(({ required, installed }) => required && !installed);
+const ready = (pack) => !pack.missing.length && !pack.needsRefresh && !missingNodes(pack).length;
+const unique = (items) => [...new Map(items.map((item) => [item.id, item])).values()];
 
-export function createImageModelSetup({ api, onAdvance, readSelection, saveSelection, restart }) {
-  const cards = document.querySelector("#setup-model-packs");
-  const status = document.querySelector("#setup-models-status");
-  const locate = document.querySelector("#setup-models-locate");
-  const download = document.querySelector("#setup-models-download");
+function requirements(pack) {
+  const nodes = missingNodes(pack);
+  const parts = [];
+  if (pack.missing.length) parts.push("Missing " + pack.missing.map((field) => fieldNames[field]).join(", "));
+  if (nodes.some(({ failedChecks }) => failedChecks?.length)) parts.push("Node check failed");
+  else if (pack.needsRefresh || nodes.some(needsNodeRestart)) parts.push("Restart needed");
+  else if (nodes.length) parts.push(nodes.length + (nodes.length === 1 ? " node pack missing" : " node packs missing"));
+  return parts.join(" · ") || "Ready";
+}
+
+// Pick one file per setting. Prefer a compatible local checkpoint over a second download.
+function recommendedFiles(pack) {
+  const bySetting = new Map();
+  for (const file of pack.files) {
+    const current = bySetting.get(file.setting);
+    if (!current || (!available(current) && available(file)) || (current.needsRefresh && available(file) && !file.needsRefresh)) {
+      bySetting.set(file.setting, file);
+    }
+  }
+  return [...bySetting.values()].map(({ id }) => id);
+}
+
+function initialSelection(packs, goals, saved, preferredWorkspace) {
+  const choices = {};
+  for (const goal of goals) {
+    const candidates = packs.filter((pack) => pack.goals.includes(goal));
+    const linked = candidates.filter((pack) => pack.workspaces.includes(preferredWorkspace));
+    const preferred = linked.find(ready) || linked[0] || candidates.find(ready) || candidates[0];
+    const prior = candidates.some(({ id }) => Array.isArray(saved?.[id]) && saved[id].length);
+    for (const pack of candidates) {
+      if (Array.isArray(saved?.[pack.id])) {
+        choices[pack.id] = pack.files.filter(({ id }) => saved[pack.id].includes(id)).map(({ id }) => id);
+      } else if (!prior && preferred === pack) choices[pack.id] = recommendedFiles(pack);
+    }
+  }
+  return choices;
+}
+
+function modelUrl(goals, locate) {
+  const query = new URLSearchParams({ stage: "workspaces" });
+  for (const goal of goals) query.append("goal", goal);
+  if (locate) query.set("locate", "1");
+  return modelEndpoint + "?" + query;
+}
+
+export function createModelSetup({ api, onAdvance, saveSelection, restart }) {
+  const find = (id) => document.getElementById("setup-" + id);
+  const cards = find("model-packs"), status = find("models-status");
+  const locate = find("models-locate"), download = find("models-download");
   const downloadLabel = download.querySelector("[data-label]");
-  const installNodes = document.querySelector("#setup-nodes-install");
-  const checkNodes = document.querySelector("#setup-nodes-check");
-  const restartNodes = document.querySelector("#setup-nodes-restart");
-  const back = document.querySelector("#setup-models-back");
-  const next = document.querySelector("#setup-models-continue");
-  const nextLabel = next.querySelector("[data-label]") || next;
-  const selections = new Map();
+  const installNodes = find("nodes-install"), checkNodes = find("nodes-check"), restartNodes = find("nodes-restart");
+  const back = find("models-back"), next = find("models-continue"), skip = find("models-skip");
+  const extras = find("extras"), optionalStatus = find("optional-status");
   const views = new Map();
-  let stage, selected = new Set();
-  let packs = [], simulated = false, downloadAvailable = false, busy = false, loaded = false;
-  let nodeInstallAvailable = false, nodeRestartAvailable = false;
-
-  const endpoint = (locate = false) => `${modelEndpoint}?stage=${stage}${locate ? "&locate=1" : ""}`;
-  const canDownload = () => simulated || downloadAvailable;
+  let goals, hardware, preferredWorkspace, selections = {}, packs = [], busy = false, loaded = false;
+  let simulated, downloadAvailable, nodeInstallAvailable, nodeRestartAvailable;
 
   function useResponse(data) {
-    ({ packs } = data);
-    simulated = data.simulated === true;
-    downloadAvailable = data.downloadAvailable === true;
-    nodeInstallAvailable = data.nodeInstallAvailable === true;
-    nodeRestartAvailable = data.nodeRestartAvailable === true;
+    ({ packs, simulated, downloadAvailable, nodeInstallAvailable, nodeRestartAvailable } = data);
   }
 
-  function missingNodes() {
-    return [...new Map(packs.filter(({ files }) => files.some(({ id }) => selected.has(id)))
-      .flatMap(({ nodePacks = [] }) => nodePacks.filter(({ required, installed }) => required && !installed).map((pack) => [pack.id, pack]))).values()];
-  }
+  const chosen = (pack) => pack.id === "post" || selections[pack.id]?.length > 0;
+  const selected = (pack, file) => selections[pack.id]?.includes(file.id);
+  const missingFiles = () => unique(packs.flatMap((pack) => pack.files.filter((file) => !available(file) && selected(pack, file))));
+  const requiredNodes = () => unique(packs.filter(chosen).flatMap(missingNodes));
+  const downloading = () => packs.some(({ files }) => files.some(isDownloading));
+  const enoughDisk = (files) => hardware?.disk == null || files.reduce((total, file) => total + (file.bytes || 0), 0) <= hardware.disk;
 
-  function missingFiles() {
-    return packs.flatMap(({ files }) => files.filter((file) => !available(file) && selected.has(file.id)));
-  }
-
-  function message(text, tone = "") {
-    status.hidden = !text;
-    if (status.textContent !== text) status.textContent = text;
-    status.dataset.tone = tone;
+  function message(text, tone = "", target = status) {
+    target.hidden = !text;
+    if (target.textContent !== text) target.textContent = text;
+    target.dataset.tone = tone;
   }
 
   function controls() {
-    const missing = missingFiles();
-    back.disabled = busy;
-    locate.disabled = busy;
-    download.hidden = !canDownload();
-    download.disabled = busy || !missing.length;
+    const missing = missingFiles(), nodes = requiredNodes();
+    back.disabled = locate.disabled = busy;
+    const hasFiles = packs.some((pack) => pack.files.length);
+    locate.hidden = loaded && !hasFiles;
+    download.hidden = !hasFiles || (!simulated && !downloadAvailable);
+    download.disabled = busy || !missing.length || !enoughDisk(missing);
     downloadLabel.textContent = simulated ? "Simulate download" : missing.some(downloadFailed) ? "Retry download" : "Download selected";
-    const nodes = missingNodes();
     installNodes.hidden = !nodeInstallAvailable || !nodes.some(canInstallNode);
-    restartNodes.hidden = !nodeRestartAvailable || !nodes.some(needsNodeRestart);
+    restartNodes.hidden = !nodeRestartAvailable || !(nodes.some(needsNodeRestart) || packs.some((pack) => chosen(pack) && pack.needsRefresh));
     installNodes.disabled = checkNodes.disabled = restartNodes.disabled = busy;
-    checkNodes.hidden = !nodes.length && !packs.some(({ nodePacks = [] }) => nodePacks.some(({ failedChecks }) => failedChecks?.length));
-    next.disabled = busy || !loaded || missing.length > 0 || nodes.length > 0;
-    nextLabel.textContent = nextLabels.get(stage);
+    checkNodes.hidden = !nodes.length && !packs.some((pack) => pack.nodePacks.some(({ failedChecks }) => failedChecks?.length));
+    const incomplete = !packs.some(chosen) || missing.length || packs.some((pack) => chosen(pack) && !ready(pack));
+    next.disabled = busy || !loaded || !!incomplete;
+    skip.hidden = !incomplete || (!loaded && busy);
+    skip.disabled = busy;
     for (const pack of packs) {
-      const { card, toggle, meta, rows, nodeList } = views.get(pack.id);
+      const view = views.get(pack.id);
+      if (!view) continue;
+      const { card, toggle, meta, rows, nodeList } = view;
       if (nodeList) {
-        const nodePacks = pack.nodePacks || [];
-        const signature = JSON.stringify(nodePacks);
+        const dependencies = pack.nodePacks.filter(({ required }) => required);
+        const signature = JSON.stringify(dependencies);
         if (nodeList.dataset.status !== signature) {
-          nodeList.replaceChildren(...nodePackRows(nodePacks));
+          nodeList.replaceChildren(...nodePackRows(dependencies));
           nodeList.dataset.status = signature;
         }
       }
-      const availableFiles = pack.files;
-      const selectedFiles = availableFiles.filter(({ id }) => selected.has(id));
-      const files = selectedFiles.length ? selectedFiles : availableFiles;
-      const ready = files.filter(available).length;
-      const partial = files.length < availableFiles.length;
-      const missing = (pack.nodePacks || []).filter(({ installed, required }) => required && !installed);
-      const checkFailed = missing.some(({ failedChecks }) => failedChecks?.length);
-      card.toggleAttribute("data-ready", ready === files.length && !missing.length);
-      meta.toggleAttribute("data-check-failed", checkFailed);
-      card.toggleAttribute("data-selected", selectedFiles.length > 0);
-      toggle.checked = selectedFiles.length > 0;
-      toggle.disabled = busy;
-      meta.textContent = `${ready}/${files.length} ${partial ? "selected " : ""}files ready · ${totalSize(files)}`;
-      if (checkFailed) meta.textContent += " · Node check failed";
-      else if (missing.length) meta.textContent += " · " + missing.length + (missing.length === 1 ? " node pack to set up" : " node packs to set up");
-      for (const file of availableFiles) {
-        const view = rows.get(file.id);
-        view.toggle.checked = selected.has(file.id);
-        view.toggle.disabled = busy;
-        view.row.toggleAttribute("data-selected", view.toggle.checked);
-        updateFileRow(view, file);
+      card.toggleAttribute("data-ready", ready(pack));
+      card.toggleAttribute("data-selected", chosen(pack));
+      meta.toggleAttribute("data-check-failed", missingNodes(pack).some(({ failedChecks }) => failedChecks?.length));
+      meta.textContent = requirements(pack);
+      const pending = pack.files.filter((file) => !available(file) && selected(pack, file));
+      if (pending.length) meta.textContent += " · " + totalSize(pending);
+      if (toggle) {
+        toggle.checked = chosen(pack);
+        toggle.disabled = busy;
+      }
+      for (const file of pack.files) {
+        const row = rows.get(file.id);
+        row.toggle.checked = selected(pack, file);
+        row.toggle.disabled = busy;
+        row.row.toggleAttribute("data-selected", row.toggle.checked);
+        updateFileRow(row, file);
       }
     }
   }
 
   function describeSelection() {
-    if (canDownload()) saveSelection(stage, [...selected]);
-    const missing = missingFiles();
+    const missing = missingFiles(), nodes = requiredNodes();
     const failure = downloadFailure(missing);
-    if (failure) {
-      message(failure, "error");
-    } else if (!missing.length) {
-      const nodes = missingNodes();
-      if (nodes.length) message(nodeSetupMessage(nodes, nodeInstallAvailable, nodeRestartAvailable), nodes.some(({ failedChecks }) => failedChecks?.length) ? "error" : "");
-      else message(selected.size ? "Selected models are ready." : "Choose the models you want to set up.");
-    } else {
-      const count = `${missing.length} ${missing.length === 1 ? "file" : "files"} missing`;
-      const action = simulated ? "Download simulation is available in this preview."
-        : downloadAvailable ? "Download the selected files or locate your own copies." : "Locate existing files or open their sources.";
-      message(`${count} for your selection · ${totalSize(missing)}. ${action}`);
-    }
+    const incomplete = packs.find((pack) => chosen(pack) && pack.missing.length);
+    if (failure) message(failure, "error");
+    else if (missing.length) {
+      const count = missing.length + (missing.length === 1 ? " file" : " files");
+      const action = !enoughDisk(missing) ? "Not enough free space. Reduce your selection or free space and locate files again."
+        : missing.some((file) => file.requiresAuthentication) ? "Klein requires Hugging Face access and HF_TOKEN, or a local copy."
+        : simulated ? "Downloads are simulated." : downloadAvailable ? "Download or locate existing files." : "Locate existing files or open their sources.";
+      message(count + " to download · " + totalSize(missing) + ". " + action, enoughDisk(missing) ? "" : "error");
+    } else if (incomplete) {
+      message(incomplete.name + " still needs " + incomplete.missing.map((field) => fieldNames[field]).join(", ") + ". Select the missing files or set up later.");
+    } else if (packs.some((pack) => chosen(pack) && pack.needsRefresh)) {
+      message("Files found on disk. Restart ComfyUI to load them, then locate files again.");
+    } else if (nodes.length) {
+      message(nodeSetupMessage(nodes, nodeInstallAvailable, nodeRestartAvailable), nodes.some(({ failedChecks }) => failedChecks?.length) ? "error" : "");
+    } else if (packs.some(chosen)) message("Selected workflows are ready.", "success");
+    else message("Choose a workflow or set up later.");
     controls();
   }
 
-  function setSelected(id, checked) {
-    if (checked) selected.add(id);
-    else selected.delete(id);
+  function change(pack, ids) {
+    selections[pack.id] = ids;
+    saveSelection(selections);
     describeSelection();
   }
 
@@ -305,91 +348,112 @@ export function createImageModelSetup({ api, onAdvance, readSelection, saveSelec
     views.clear();
     cards.replaceChildren(...packs.map((pack) => {
       const card = element("article", "setup-model-pack");
+      card.dataset.pack = pack.id;
       const header = element("header", "setup-model-header");
       const summary = element("div", "setup-model-summary");
       const meta = element("small", "setup-model-meta");
-      summary.append(element("strong", "setup-model-name", pack.name), meta);
-      const switchLabel = element("label", "switch");
-      const toggle = element("input");
-      toggle.type = "checkbox";
-      toggle.setAttribute("role", "switch");
-      toggle.setAttribute("aria-label", `Install ${pack.name}`);
-      switchLabel.append(toggle, element("span"));
-      header.append(summary, switchLabel);
-
-      const details = element("details", "setup-model-files");
-      details.dataset.pack = pack.id;
-      const files = pack.files;
-      details.open = expanded.has(pack.id) || files.some((file) => isDownloading(file) || downloadFailed(file))
-        || (initial && files.some(({ id }) => selected.has(id)));
-      const list = element("ul");
-      const rows = new Map(files.map((file) => [file.id, fileRow(file, setSelected)]));
-      list.append(...[...rows.values()].map(({ row }) => row));
-      details.append(element("summary", "", "Files and sources"), list);
-      card.append(header, details);
-      let nodeList, nodes;
-      if (pack.nodePacks?.length) {
-        nodes = element("details", "setup-model-files setup-node-section");
-        nodes.dataset.pack = pack.id + "-nodes";
-        nodes.open = expanded.has(nodes.dataset.pack)
-          || (initial && pack.nodePacks.some(({ required, installed }) => required && !installed));
-        nodeList = element("ul");
-        nodes.append(element("summary", "", "ComfyUI nodes"), nodeList);
-        card.append(nodes);
+      const description = pack.id === "h3-reference" ? "Use pictures, video or audio as references"
+        : pack.id === "h3-video" ? "Start from a prompt or first and last frames"
+        : pack.id === "character-swap" ? "Reuse a saved identity in another image"
+        : pack.id === "post" ? "Choose extra effects on the next step"
+        : pack.workspaces.map((id) => workspaceLabels[id]).filter((name) => name !== pack.name).join(" · ");
+      summary.append(element("strong", "setup-model-name", pack.name));
+      if (description) summary.append(element("small", "setup-model-meta", description));
+      summary.append(meta);
+      header.append(summary);
+      card.append(header);
+      const rows = new Map();
+      let toggle, details;
+      if (pack.files.length) {
+        const switchLabel = element("label", "switch");
+        toggle = element("input");
+        toggle.type = "checkbox";
+        toggle.setAttribute("role", "switch");
+        toggle.setAttribute("aria-label", "Install " + pack.name);
+        switchLabel.append(toggle, element("span"));
+        header.append(switchLabel);
+        details = element("details", "setup-model-files");
+        details.dataset.pack = pack.id;
+        details.open = expanded.has(pack.id) || pack.files.some((file) => isDownloading(file) || downloadFailed(file))
+          || (initial && chosen(pack) && !ready(pack) && packs.filter(chosen).length === 1);
+        const list = element("ul");
+        for (const file of pack.files) {
+          const view = fileRow(file, (id, checked) => {
+            const ids = new Set(selections[pack.id]);
+            if (checked) ids.add(id);
+            else ids.delete(id);
+            change(pack, [...ids]);
+          });
+          rows.set(file.id, view);
+          list.append(view.row);
+        }
+        const label = pack.id === "krea2" ? "Files and sources · One checkpoint is enough" : "Files and sources";
+        details.append(element("summary", "", label), list);
+        card.append(details);
+        toggle.addEventListener("change", () => {
+          if (toggle.checked) details.open = true;
+          change(pack, toggle.checked ? recommendedFiles(packs.find((current) => current.id === pack.id)) : []);
+        });
       }
+      const nodes = element("details", "setup-model-files setup-node-section");
+      nodes.dataset.pack = pack.id + "-nodes";
+      nodes.open = expanded.has(nodes.dataset.pack) || (initial && chosen(pack) && missingNodes(pack).length > 0);
+      const nodeList = element("ul");
+      nodes.append(element("summary", "", "Required ComfyUI nodes"), nodeList);
+      card.append(nodes);
       views.set(pack.id, { card, toggle, meta, details, rows, nodeList });
-
-      toggle.addEventListener("change", () => {
-        for (const { id } of files) {
-          if (toggle.checked) selected.add(id);
-          else selected.delete(id);
-        }
-        if (toggle.checked) {
-          details.open = true;
-          if (nodes && pack.nodePacks.some(({ required, installed }) => required && !installed)) nodes.open = true;
-        }
-        describeSelection();
-      });
       return card;
     }));
     controls();
   }
 
-  const downloading = () => packs.some(({ files }) => files.some(isDownloading));
+  async function check(locate = false) {
+    const data = await api(modelUrl(goals, locate), undefined, 30_000);
+    useResponse(data);
+    return data;
+  }
 
   async function followDownload() {
     while (downloading()) {
       await new Promise((resolve) => setTimeout(resolve, simulated ? 300 : 800));
-      useResponse(await api(endpoint()));
+      if (simulated) await check();
+      else {
+        const { progress } = await api(modelUrl(goals) + "&progress=1");
+        for (const file of packs.flatMap((pack) => pack.files).filter(isDownloading)) {
+          Object.assign(file, progress[file.id] || { downloadStatus: "stopped" });
+        }
+      }
       controls();
     }
-    let missing = missingFiles();
-    if (!simulated && missing.length && !missing.some(downloadFailed)) {
-      // The final poll can read the directory just before the worker publishes the file.
-      useResponse(await api(endpoint()));
-      controls();
-      missing = missingFiles();
-    }
-    const failure = downloadFailure(missing);
-    if (failure) message(failure, "error");
-    else if (missing.length) message("Some selected files are still missing.");
-    else if (missingNodes().length) describeSelection();
-    else message(simulated ? "Simulation complete. Your selection is ready." : "Download complete. Your selection is ready.", "success");
+    if (!simulated) await check();
+    describeSelection();
   }
 
-  async function load(explicit = false) {
+  async function run(action, target = status) {
     if (busy) return;
     busy = true;
     controls();
-    message("Checking ComfyUI models and nodes…", "working");
-    try {
-      const data = await api(endpoint(explicit));
-      useResponse(data);
-      if (!selections.has(stage)) {
-        const savedSelection = (canDownload() && readSelection(stage)) || data.selected;
-        const savedIds = new Set(Array.isArray(savedSelection) ? savedSelection : []);
-        selected = new Set(packs.flatMap(({ files }) => files.map(({ id }) => id)).filter((id) => savedIds.has(id)));
-        selections.set(stage, selected);
+    if (target === optionalStatus) find("optional").inert = true;
+    try { await action(); }
+    catch (error) { message(error.message, "error", target); }
+    finally {
+      busy = false;
+      if (target === optionalStatus) find("optional").inert = false;
+      controls();
+    }
+  }
+
+  function load(locate = false, saved) {
+    return run(async () => {
+      message("Checking ComfyUI models and nodes…", "working");
+      const data = await check(locate);
+      if (locate && hardware) {
+        const updated = await api("/api/setup/hardware").catch(() => null);
+        if (updated?.hardware) hardware = updated.hardware;
+      }
+      if (!loaded) {
+        selections = initialSelection(packs, goals, saved || data.selected, preferredWorkspace);
+        saveSelection(selections);
       }
       render(!loaded);
       loaded = true;
@@ -397,98 +461,166 @@ export function createImageModelSetup({ api, onAdvance, readSelection, saveSelec
         message(simulated ? "Resuming download simulation…" : "Downloading selected files…", "working");
         await followDownload();
       } else describeSelection();
-    } catch (error) {
-      message(error.message, "error");
-    } finally {
-      busy = false;
-      controls();
-    }
+    });
+  }
+
+  function open(nextGoals, specs, saved, preferred) {
+    goals = nextGoals;
+    hardware = specs;
+    preferredWorkspace = preferred;
+    packs = [];
+    selections = {};
+    loaded = false;
+    views.clear();
+    cards.replaceChildren();
+    cards.scrollTop = 0;
+    return load(false, saved);
   }
 
   locate.addEventListener("click", () => void load(true));
   checkNodes.addEventListener("click", () => void load());
-  restartNodes.addEventListener("click", async () => {
-    if (busy) return;
-    busy = true;
-    controls();
-    message("Restarting Arcshift and ComfyUI…", "working");
-    try { await restart(); }
-    catch (error) { message(error.message, "error"); }
-    finally { busy = false; controls(); }
-  });
-  installNodes.addEventListener("click", async () => {
-    const nodes = missingNodes().filter(canInstallNode);
-    const ids = nodes.map(({ id }) => id);
-    if (busy || !nodeInstallAvailable || !ids.length) return;
-    busy = true;
-    controls();
-    message("Installing ComfyUI nodes…", "working");
-    try {
+  for (const button of [restartNodes, find("optional-restart")]) {
+    const target = button === restartNodes ? status : optionalStatus;
+    button.addEventListener("click", () => void run(async () => {
+      message("Restarting Arcshift and ComfyUI…", "working", target);
+      await restart();
+    }, target));
+  }
+
+  function install(nodes, optional = false) {
+    const target = optional ? optionalStatus : status;
+    return run(async () => {
+      const ids = nodes.filter(canInstallNode).map(({ id }) => id);
+      if (!nodeInstallAvailable || !ids.length) return;
+      message("Installing ComfyUI nodes…", "working", target);
       const result = await api("/api/setup/nodes", { ids }, 600_000);
-      useResponse(await api(endpoint()));
-      render(false);
+      await check();
+      if (optional) renderOptional();
+      else {
+        render(false);
+        describeSelection();
+      }
       const outcome = nodeInstallMessage(result, nodes, nodeRestartAvailable);
-      if (outcome.text) message(outcome.text, outcome.tone);
-      else describeSelection();
-    } catch (error) {
-      message(error.message, "error");
-    } finally {
-      busy = false;
-      controls();
-    }
-  });
-  download.addEventListener("click", async () => {
+      if (outcome.text) message(outcome.text, outcome.tone, target);
+    }, target);
+  }
+  installNodes.addEventListener("click", () => void install(requiredNodes()));
+
+  download.addEventListener("click", () => void run(async () => {
     const files = missingFiles();
-    if (busy || !canDownload() || !files.length) return;
-    busy = true;
-    controls();
+    if ((!simulated && !downloadAvailable) || !files.length || !enoughDisk(files)) return;
     for (const pack of packs) {
-      if (pack.files.some((file) => selected.has(file.id) && !available(file))) views.get(pack.id).details.open = true;
+      if (pack.files.some((file) => selected(pack, file) && !available(file))) views.get(pack.id).details.open = true;
     }
-    const action = simulated ? "Simulating download" : "Downloading selected files";
-    message(`${action} · ${totalSize(files)}`, "working");
-    try {
-      useResponse(await api(endpoint(), { files: files.map(({ id }) => id) }));
-      controls();
-      await followDownload();
-    } catch (error) {
-      message(error.message, "error");
-    } finally {
-      busy = false;
-      controls();
-    }
-  });
-  next.addEventListener("click", async () => {
-    if (busy || !loaded || missingFiles().length || missingNodes().length) return;
-    busy = true;
+    message((simulated ? "Simulating download" : "Downloading selected files") + " · " + totalSize(files), "working");
+    useResponse(await api(modelUrl(goals), { files: files.map(({ id }) => id) }, 30_000));
     controls();
-    try {
-      const result = await api("/api/setup/finish", { stage, files: [...selected] });
-      if (nextLabels.has(result.stage)) busy = false;
-      await onAdvance(result);
-      if (result.stage === "complete") clearPreviewSelections();
-    } catch (error) {
-      message(error.message, "error");
-    } finally {
-      busy = false;
-      controls();
+    await followDownload();
+  }));
+
+  for (const button of [skip, next]) button.addEventListener("click", () => void run(async () => {
+    const completed = {};
+    for (const pack of packs.filter(chosen)) {
+      if (!ready(pack)) continue;
+      completed[pack.id] = pack.files.filter((file) => available(file) && selected(pack, file)).map((file) => file.id);
     }
+    await onAdvance({ stage: "workspaces", goals, selections: completed });
+  }));
+
+  function renderOptional() {
+    const visible = packs.filter(chosen);
+    const nodes = unique((visible.length ? visible : packs).flatMap((pack) => pack.nodePacks.filter(({ required }) => !required)));
+    const kj = nodes.find(({ id }) => id === "comfyui-kjnodes");
+    const reduced = hardware?.vram && hardware.vram <= 16 * 1024 ** 3;
+    const hint = !packs.length ? "Could not verify additional nodes. Check again or continue without them."
+      : kj && reduced ? (kj.installed ? "Low VRAM is available for Video Generation." : "For this GPU, consider installing KJNodes for Low VRAM.") : "";
+    message(hint, "", optionalStatus);
+    const list = element("ul", "setup-model-pack");
+    for (const node of nodes) {
+      const [row] = nodePackRows([node], { byFeature: true });
+      if (nodeInstallAvailable && canInstallNode(node)) {
+        const button = element("button", "text-button", "Install");
+        button.type = "button";
+        button.setAttribute("aria-label", "Install " + node.name);
+        button.addEventListener("click", () => void install([node], true));
+        row.querySelector(".setup-model-file-meta").append(button);
+      }
+      list.append(row);
+    }
+    extras.replaceChildren(list);
+    find("optional-restart").hidden = !nodeRestartAvailable || !nodes.some(needsNodeRestart);
+    find("lm").hidden = !goals.some((goal) => ["generation", "edit", "character", "video"].includes(goal));
+    find("lm-check").hidden = simulated;
+  }
+
+  find("optional-check").addEventListener("click", () => void run(async () => {
+    message("Checking optional nodes…", "working", optionalStatus);
+    await check();
+    renderOptional();
+  }, optionalStatus));
+
+  find("lm-check").addEventListener("click", async ({ currentTarget: button }) => {
+    const target = find("lm-status");
+    button.disabled = true;
+    message("Checking the local LM Studio server…", "working", target);
+    try {
+      const { models } = await api("/api/enhance/models", undefined, 6000);
+      message(models.length ? "Connected · " + models.length + (models.length === 1 ? " model" : " models")
+        : "Connected. Load a model in LM Studio to start.", "success", target);
+    } catch {
+      message("Start the local server in LM Studio and load a model, or continue without it.", "", target);
+    } finally { button.disabled = false; }
   });
 
-  async function open(nextStage) {
-    if (stage === nextStage) return load();
-    stage = nextStage;
-    selected = selections.get(stage) || new Set();
-    packs = [];
-    loaded = false;
-    cards.style.minHeight = `${cards.offsetHeight}px`;
-    cards.replaceChildren();
-    try { await load(); }
-    finally { cards.style.minHeight = ""; }
+  async function optional(nextGoals, specs, saved) {
+    if (!loaded || goals.join() !== nextGoals.join()) await open(nextGoals, specs, saved);
+    renderOptional();
   }
-  function clearPreviewSelections() {
-    if (!canDownload()) return;
-    for (const step of nextLabels.keys()) saveSelection(step, null);
+
+  async function summary(nextGoals, saved, preferred, linkedGoal) {
+    const goalsToCheck = [...new Set([...nextGoals, ...(linkedGoal ? [linkedGoal] : [])])];
+    const data = await api(modelUrl(goalsToCheck, true), undefined, 30_000);
+    const choices = initialSelection(data.packs, nextGoals, saved || data.selected, preferred);
+    const activePack = (pack) => pack.id === "post" || choices[pack.id]?.length > 0;
+    const activeGoals = new Set(data.packs.filter(activePack).flatMap((pack) => pack.goals));
+    const entries = new Map();
+    for (const pack of data.packs) {
+      const active = activePack(pack);
+      for (const id of pack.workspaces) {
+        if (id !== preferred && !pack.goals.some((goal) => nextGoals.includes(goal))) continue;
+        if (id !== preferred && !active && !ready(pack) && pack.goals.every((goal) => activeGoals.has(goal))) continue;
+        // FL2VA and REF2VA open the same workspace. Prefer a working mode, then the selected one.
+        const rank = Number(ready(pack)) * 2 + Number(active);
+        if (entries.get(id)?.rank >= rank) continue;
+        const label = workspaceLabels[id];
+        const name = label === pack.name ? label : label + " · " + pack.name;
+        const extras = pack.nodePacks.filter(({ required, installed }) => !required && !installed).length;
+        const state = requirements(pack) + (extras && ready(pack) ? " · " + extras + (extras === 1 ? " optional node pack missing" : " optional node packs missing") : "");
+        entries.set(id, { id, name, ready: ready(pack), active, state, rank });
+      }
+    }
+    const items = [...entries.values()];
+    const target = items.find((item) => item.id === preferred) || items.find((item) => item.ready && item.active)
+      || items.find((item) => item.ready) || items.find((item) => item.active) || items[0];
+    const results = find("results");
+    results.replaceChildren(...items.map((item) => {
+      const row = element("label", "setup-model-pack setup-model-header");
+      const option = element("input");
+      option.type = "radio";
+      option.name = "setup-workspace";
+      option.value = item.id;
+      option.checked = item === target;
+      const info = element("span", "setup-model-summary");
+      info.append(element("strong", "setup-model-name", item.name), element("small", "setup-model-meta", item.state));
+      row.toggleAttribute("data-ready", item.ready);
+      row.append(option, info);
+      return row;
+    }));
+    results.scrollTop = 0;
+    const available = items.filter((item) => item.ready).length;
+    return available ? (items.length === 1 ? "Your workspace is ready" : available + " of " + items.length + " workspaces ready") + (data.simulated ? " in this preview." : ".")
+      : "You can open a workspace now and finish its setup later.";
   }
-  return { open, clearPreviewSelections };
+
+  return { open, optional, summary, get busy() { return busy; } };
 }

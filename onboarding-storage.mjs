@@ -2,7 +2,7 @@ import { lstat, opendir, readlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { InputError, text } from "./workflow.mjs";
 
-const tasks = ["generation", "edit", "i2i", "character", "video", "post"];
+export const workspaceTasks = ["generation", "edit", "i2i", "character", "video", "video-edit", "post"];
 const invalidPart = /[<>:"|?*\x00-\x1f]|[. ]$|^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
 const isRecord = (value) => value && typeof value === "object" && !Array.isArray(value);
 
@@ -20,7 +20,7 @@ export function validateStorage(value) {
   if (!isRecord(value) || (value.tabs !== undefined && !isRecord(value.tabs))) throw new InputError("Enter valid storage settings.");
   const tabs = {};
   for (const [task, settings] of Object.entries(value.tabs || {})) {
-    if (!tasks.includes(task) || !isRecord(settings)) throw new InputError("Choose a valid workspace for its storage settings.");
+    if (!workspaceTasks.includes(task) || !isRecord(settings)) throw new InputError("Choose a valid workspace for its storage settings.");
     const inputFolder = storagePath(settings.inputFolder, "Input folder");
     const outputFolder = storagePath(settings.outputFolder, "Output folder");
     const prefix = text(settings.prefix ?? "", "Filename prefix", 100).trim();
@@ -35,7 +35,7 @@ export function storageTask(panel, mode) {
   if (panel === "pruna") return mode === "edit" ? "edit" : "generation";
   if (panel === "qwen") return "edit";
   if (panel === "character-swap") return "character";
-  return tasks.includes(panel) ? panel : "";
+  return workspaceTasks.includes(panel) ? panel : "";
 }
 
 export function storagePrefix(original, settings) {

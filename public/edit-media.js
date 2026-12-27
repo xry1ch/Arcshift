@@ -10,7 +10,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, isMaskWo
   const images = { source: null, reference: null };
   const inputVersions = { source: 0, reference: 0 }, loading = new Set();
   let mask = null, pendingSelection = null, draft = null, base = null, tint = null, effectiveCache = null;
-  let maskKey = null, draftKey = null;
+  let maskKey = null, draftKey = null, acceptFrameMask;
   let loaded = false, loadPromise, busy = false, task = null, taskVersion = 0;
   let stopped = false;
   let tool = "brush", drag = null, space = false, pointer = null;
@@ -208,7 +208,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, isMaskWo
   }
   function draw(withEdges = true) {
     if (!draft || !base) return;
-    const shown = withEdges ? effective(draft, base.width, base.height, values()).canvas : draft;
+    const shown = withEdges && !acceptFrameMask ? effective(draft, base.width, base.height, values()).canvas : draft;
     paintTint(tint, shown);
     const ctx = display.getContext("2d"); ctx.clearRect(0, 0, display.width, display.height); ctx.drawImage(base, 0, 0); ctx.drawImage(tint, 0, 0);
   }
@@ -243,10 +243,10 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, isMaskWo
     view.x = x - (x - view.x) * next / view.scale; view.y = y - (y - view.y) * next / view.scale; view.scale = next; moveView();
   }
   function fit() { view.scale = 1; view.x = 0; view.y = 0; moveView(); }
-  function openMask(selection = usableMask(values()), key = maskSignature(values(), images.source?.id)) {
+  function openMask(selection = usableMask(values()), key = maskSignature(values(), images.source?.id), frame) {
     try {
-      if (!images.source) throw new Error("Add a source image first.");
-      base = isQwen() ? qwenWorking(images.source) : working(images.source, values().processingMP);
+      if (!images.source && !frame) throw new Error("Add a source image first.");
+      base = frame || (isQwen() ? qwenWorking(images.source) : working(images.source, values().processingMP));
       draft = canvas(base.width, base.height); tint = canvas(base.width, base.height);
       draftKey = key;
       if (selection) draft.getContext("2d").drawImage(selection, 0, 0, base.width, base.height);
@@ -254,7 +254,10 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, isMaskWo
       dialog.style.setProperty("--mask-aspect", base.width / base.height);
       $("#mask-editor-dimensions").textContent = `${base.width} × ${base.height} px`;
       dialog.showModal(); fit(); draw(); display.focus();
-    } catch (failure) { error(failure.message, true); }
+    } catch (failure) {
+      if (frame) { acceptFrameMask = null; throw failure; }
+      error(failure.message, true);
+    }
   }
   function point(event) {
     const r = display.getBoundingClientRect();
@@ -300,7 +303,7 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, isMaskWo
     if (event.key === "0") fit();
   });
   dialog.addEventListener("keyup", (event) => { if (event.code === "Space") { space = false; moveView(); } });
-  dialog.addEventListener("close", () => { draft = null; base = null; tint = null; drag = null; space = false; pointer = null; cursor.hidden = true; effectiveCache = null; $("#mask-status").textContent = ""; });
+  dialog.addEventListener("close", () => { acceptFrameMask = null; draft = null; base = null; tint = null; drag = null; space = false; pointer = null; cursor.hidden = true; effectiveCache = null; $("#mask-status").textContent = ""; });
   for (const button of document.querySelectorAll("[data-mask-tool]")) button.addEventListener("click", () => {
     tool = button.dataset.maskTool;
     for (const item of document.querySelectorAll("[data-mask-tool]")) item.setAttribute("aria-pressed", item === button);
@@ -317,7 +320,9 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, isMaskWo
     const saved = canvas(draft.width, draft.height); saved.getContext("2d").drawImage(draft, 0, 0);
     const key = draftKey;
     dialog.close();
-    await saveMask(alphaOf(saved).some((value) => value) ? saved : null, key);
+    const selection = alphaOf(saved).some((value) => value) ? saved : null;
+    if (acceptFrameMask) return acceptFrameMask(selection);
+    await saveMask(selection, key);
     refresh();
   });
   $("#mask-edit").addEventListener("click", async () => {
@@ -432,6 +437,10 @@ export function createEditMedia({ api, getSettings, getCatalog, isEdit, isMaskWo
   });
   window.addEventListener("resize", () => { if (dialog.open) moveView(); });
   return {
+    editFrameMask(frame, selection, accept) {
+      acceptFrameMask = accept;
+      openMask(selection, null, frame);
+    },
     load, refresh, hasSource: () => !!images.source, isLoading: () => !!loading.size, isBusy: () => busy || !!pendingSelection || !!loading.size,
     setSource, isSourceLoading: () => loading.has("source"),
     async transfer(file, options) {

@@ -36,7 +36,7 @@ function button(label, symbol, className, action) {
   return control;
 }
 
-async function preparePhoto(file) {
+export async function preparePhoto(file) {
   const { bitmap } = await openImage(file);
   try {
     const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
@@ -198,7 +198,7 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     else cover.removeAttribute("src");
     $("swap-profile-placeholder").hidden = !!profile?.cover;
     $("swap-profile-name").textContent = profile?.name || "No character selected";
-    $("swap-profile-detail").textContent = profile ? countText(profile)
+    $("swap-profile-detail").textContent = profile ? (settings.mode === "swap" ? "First identity photo" : countText(profile))
       : settings?.mode === "ref2va" ? "Optional · H3 identity photos"
       : profiles.length ? "Choose a saved character" : "Create a character with identity photos";
     $("swap-profile-edit").hidden = !profile;
@@ -431,6 +431,7 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
       renderSummary();
     },
     ready: () => !$("swap-character").inert && Boolean(selected()) && !libraryError,
+    choices: () => profiles.map(({ id, name }) => ({ id, name })),
     identity() {
       const profile = selected();
       return { identityMode: profile?.identityMode ?? "mosaic", identityPhotoIds: profile?.images.map(({ id }) => id) || [] };

@@ -6,6 +6,8 @@ from importlib import import_module
 import nodes
 
 _NODE_MODULES = (
+    ("video_edit", ("ArcshiftEditVideo", "ArcshiftEditTracks", "ArcshiftEditTracker", "ArcshiftEditMask", "ArcshiftEditDescribe",
+                    "ArcshiftH3EditMasks", "ArcshiftH3EditSegment", "ArcshiftH3EditComposite")),
     ("soundtrack", ("ArcshiftLastVideoFrame", "ArcshiftEnhanceVideoAudio", "ArcshiftSaveEnhancedAudio")),
     ("image_approval", ("ArcshiftImageApproval", "ArcshiftVideoApproval", "ArcshiftPreviewImage")),
     ("image_prompt", ("ArcshiftPromptTrigger",)),

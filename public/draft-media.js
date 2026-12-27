@@ -68,8 +68,11 @@ export async function readDraftAsset(key) {
   await pendingWrite;
   if (!remember) return;
   const response = await fetch(draftUrl(key), { cache: "no-store" });
-  if (response.status === 404) return;
-  if (!response.ok) throw new Error("Could not load the draft from Arcshift.");
+  if (!response.ok) {
+    await response.text();
+    if (response.status === 404) return;
+    throw new Error("Could not load the draft from Arcshift.");
+  }
   const value = await decodeDraft(await response.blob());
   if (!remember) return;
   if (!sessionAssets.has(key)) sessionAssets.set(key, value);

@@ -2,8 +2,8 @@ import { createSettingsModels } from "./settings-models.js";
 import { createSettingsPreferences } from "./settings-preferences.js";
 
 export function createAppSettings({
-  dialog, api, appearance, animate, syncSelectionIndicator, refresh,
-  onRememberInputsChange, onStartupWorkspaceChange, onGenerateShortcutChange, onSimplifyQueueChange, onNormalizeLoraNamesChange,
+  dialog, api, appearance, animate, syncSelectionIndicator, refresh, openSetup,
+  soundToggle, onPreferencesChange,
 }) {
   const find = (selector) => dialog.querySelector(selector);
   const nav = find(".app-settings-nav");
@@ -11,20 +11,25 @@ export function createAppSettings({
   const panelFor = (tab) => find("#" + tab.getAttribute("aria-controls"));
   const generalPanel = find("#app-settings-general");
   const appearancePanel = find("#app-settings-appearance");
+  const queuePanel = find("#app-settings-queue");
+  const memoryPanel = find("#app-settings-memory");
   const storagePanel = find("#app-settings-storage");
   const loraPanel = find("#app-settings-loras");
-  const editablePanels = [generalPanel, appearancePanel, storagePanel, loraPanel];
+  const editablePanels = [generalPanel, appearancePanel, queuePanel, memoryPanel, storagePanel, loraPanel];
   const status = find("#app-settings-status");
   const cancel = find("#app-settings-cancel");
   const close = find("#app-settings-close");
   const save = find("#app-settings-save");
   const reconnect = find("#app-settings-reconnect");
+  const wizard = find("#app-settings-wizard");
+  const wizardHint = find("#app-settings-wizard-hint");
+  const wizardDescription = wizardHint.textContent;
   const hardware = [...dialog.querySelectorAll("[data-app-hardware]")];
   const gib = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
   let activeTab = tabs[0], saved, baseline, connection, saving = false, session = 0;
   const models = createSettingsModels({ panel: find("#app-settings-models"), api, onChange: refresh });
   const preferences = createSettingsPreferences({
-    generalPanel, appearancePanel, loraPanel, storagePanel, api,
+    generalPanel, appearancePanel, queuePanel, memoryPanel, loraPanel, storagePanel, api,
     previewTheme: (theme) => appearance?.preview(theme),
     onChange: () => { report(""); syncActions(); },
   });
@@ -43,6 +48,9 @@ export function createAppSettings({
   function syncActions() {
     const dirty = Object.keys(dirtyFields()).length > 0;
     save.disabled = saving || !dirty;
+    wizard.disabled = saving || dirty || !connection?.connected || !saved;
+    wizardHint.textContent = dirty ? "Save your changes before opening setup."
+      : connection && !connection.connected ? "Connect to ComfyUI to open setup." : wizardDescription;
     close.disabled = cancel.disabled = saving;
     cancel.textContent = dirty ? "Cancel" : "Close";
     for (const panel of editablePanels) panel.inert = !saved || saving;
@@ -50,6 +58,7 @@ export function createAppSettings({
 
   function renderConnection(info) {
     connection = info;
+    syncActions();
     const state = info.connected ? "connected" : "offline";
     find("#app-settings-connection").dataset.state = state;
     find("#app-settings-connection-label").textContent = info.connected ? "Connected" : "Offline";
@@ -123,12 +132,24 @@ export function createAppSettings({
     tabs[target].focus();
   });
 
+  const discard = document.getElementById("settings-discard");
+  wizard.addEventListener("click", () => {
+    if (wizard.disabled) return;
+    dialog.close();
+    openSetup({ ...connection, ...saved });
+  });
+  discard.addEventListener("close", () => {
+    if (discard.returnValue === "discard") dialog.close();
+  });
   function dismiss() {
-    if (!saving) dialog.close();
+    if (saving) return;
+    if (!Object.keys(dirtyFields()).length) return dialog.close();
+    discard.returnValue = "";
+    discard.showModal();
   }
   close.addEventListener("click", dismiss);
-  cancel.addEventListener("click", dismiss);
-  dialog.addEventListener("cancel", (event) => { if (saving) event.preventDefault(); });
+  cancel.addEventListener("click", () => { if (!saving) dialog.close(); });
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); dismiss(); });
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
     const bounds = dialog.getBoundingClientRect();
@@ -162,21 +183,29 @@ export function createAppSettings({
     syncActions();
     report("Saving settings…");
     try {
-      const result = await api("/api/settings", changes);
-      saved = { ...saved, ...result };
+      let blocked = false;
+      if (changes.desktopNotifications && globalThis.Notification?.permission !== "granted") {
+        try { blocked = await Notification.requestPermission() !== "granted"; }
+        catch { blocked = true; }
+        if (blocked) {
+          delete changes.desktopNotifications;
+          preferences.syncPermission();
+        }
+      }
+      const { soundEnabled, ...request } = changes;
+      const result = Object.keys(request).length ? await api("/api/settings", request) : {};
+      saved = { ...saved, ...result, soundEnabled: soundEnabled ?? soundToggle.checked };
       if (result.theme) appearance?.save(result.theme);
       preferences.show(saved);
       baseline = preferences.collect();
-      if (Object.hasOwn(changes, "startupWorkspace")) onStartupWorkspaceChange(result.startupWorkspace);
-      if (Object.hasOwn(changes, "generateShortcut")) onGenerateShortcutChange(result.generateShortcut);
-      if (Object.hasOwn(changes, "simplifyQueue")) onSimplifyQueueChange(result.simplifyQueue);
-      if (Object.hasOwn(changes, "normalizeLoraNames")) onNormalizeLoraNamesChange(result.normalizeLoraNames);
       if (changes.loraFolders || changes.storage) void refresh();
       try {
-        if (Object.hasOwn(changes, "rememberInputs")) await onRememberInputsChange(result.rememberInputs);
+        if (changes.visibleWorkspaces) changes.startupWorkspace = saved.startupWorkspace;
+        await onPreferencesChange(changes);
         if (changes.autoFillLoras === false) find("#app-settings-civitai-status").hidden = true;
-        report(changes.autoFillLoras ? "Changes saved. Restart Arcshift to scan your LoRAs." : "Changes saved.", "success");
-      } catch { report("Settings saved. Could not update drafts in this browser.", "error"); }
+        if (blocked) report((Object.keys(changes).length ? "Other changes saved. " : "") + "Notification permission was not granted.", "error");
+        else report(changes.autoFillLoras ? "Changes saved. Restart Arcshift to scan your LoRAs." : "Changes saved.", "success");
+      } catch { report("Could not apply all settings in this browser.", "error"); }
     } catch (failure) { report(failure.message, "error"); }
     finally { saving = false; syncActions(); }
   });
@@ -200,12 +229,7 @@ export function createAppSettings({
         const [info, storage] = await Promise.all([api("/api/setup", undefined, 5000), api("/api/setup/storage", undefined, 8000)]);
         if (!dialog.open || version !== session) return;
         if (info.theme) appearance?.save(info.theme);
-        saved = {
-          ...storage, theme: info.theme || appearance?.current || "midnight",
-          rememberInputs: info.rememberInputs, saveOutputMetadata: info.saveOutputMetadata,
-          startupWorkspace: info.startupWorkspace, generateShortcut: info.generateShortcut, simplifyQueue: info.simplifyQueue,
-          normalizeLoraNames: info.normalizeLoraNames, autoFillLoras: info.autoFillLoras,
-        };
+        saved = { ...info, ...storage, theme: info.theme || appearance?.current || "midnight", soundEnabled: soundToggle.checked };
         preferences.show(saved);
         baseline = preferences.collect();
         renderConnection(info);

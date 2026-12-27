@@ -60,11 +60,12 @@ const openSettings = async (page) => {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await request;
   const dialog = page.locator("#app-settings-dialog");
-  await dialog.locator("#app-settings-general:not([inert])").waitFor();
+  await dialog.locator("#app-settings-general:not([inert])").waitFor({ state: "attached" });
   return dialog;
 };
 async function setSwitch(page, name, on) {
   const dialog = await openSettings(page);
+  await dialog.getByRole("tab", { name: name === "Simplify queue" ? "Queue & notifications" : "General" }).click();
   await dialog.getByRole("switch", { name, exact: true }).setChecked(on);
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await dialog.getByText("Changes saved.", { exact: true }).waitFor();
@@ -156,7 +157,7 @@ try {
   await setSwitch(restored, "Simplify queue", false);
   await archived.waitFor();
 
-  await setSwitch(restored, "Remember prompts and inputs", false);
+  await setSwitch(restored, "Remember prompts", false);
   await archived.locator(".queue-title").getByText("Krea 2", { exact: true }).waitFor();
   await restored.locator("#prompt").fill("A separate draft");
   await archived.getByRole("button", { name: "Reuse settings · Krea 2" }).click();

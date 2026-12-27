@@ -3,7 +3,10 @@ import { downloadFailed, downloadFailure, fileRow, isDownloading, updateFileRow 
 const stages = [
   ["models", "Image Generation"],
   ["edit", "Image Edit"],
+  ["character-swap", "Character Swap"],
   ["video", "Video Generation"],
+  ["h3-reference", "Video References"],
+  ["video-edit", "Video Edit"],
 ];
 
 function element(tag, className = "", content) {
@@ -92,8 +95,10 @@ export function createSettingsModels({ panel, api, onChange }) {
       const { card, meta, rows } = state.views.get(pack.id);
       const ready = pack.files.filter((file) => file.installed || file.location).length;
       const alternatives = pack.files.some((file) => !file.installed && file.location);
-      meta.textContent = `${ready} of ${pack.files.length} ${alternatives ? "ready" : "installed"}`;
-      card.toggleAttribute("data-ready", ready === pack.files.length);
+      const complete = pack.missing.length === 0;
+      meta.textContent = complete && ready !== pack.files.length ? "Required files ready · One checkpoint is enough"
+        : `${ready} of ${pack.files.length} ${alternatives ? "ready" : "installed"}`;
+      card.toggleAttribute("data-ready", complete);
       for (const file of pack.files) {
         const row = rows.get(file.id);
         const selected = state.selected.has(file.id);

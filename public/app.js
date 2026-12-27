@@ -1,3 +1,4 @@
+import { setupUpdates } from "./updates.js";
 import { createEditMedia } from "./edit-media.js";
 import { createCompletionSound } from "./completion-sound.js";
 import { createI2iMedia } from "./i2i-media.js";
@@ -16,8 +17,9 @@ import { createCharacterMedia } from "./character-media.js";
 import { PHOTO_REMIX_MEGAPIXELS } from "./character-size.js";
 import { createCharacterProfiles } from "./character-profiles.js";
 import { createSwapProfiles, createSwapReferences } from "./character-swap.js";
+import { createVideoEdit } from "./video-edit.js";
 import { setDraftMediaPersistence } from "./draft-media.js";
-import { loadWorkspaceState, persistedQueueJob } from "./workspace-state.js";
+import { draftSettings, loadWorkspaceState, persistedQueueJob } from "./workspace-state.js";
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -61,6 +63,7 @@ const compareToggle = $("#compare-toggle");
 let titleMotion;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const glassCueMotion = matchMedia("(prefers-reduced-motion: no-preference) and (forced-colors: none)");
+const skipMotion = () => reducedMotion.matches || document.documentElement.hasAttribute("data-reduce-animations");
 const promptToggle = $("#expand-prompt");
 const editInputs = $(".edit-inputs");
 const postMediaType = $("#post-media-type");
@@ -68,7 +71,6 @@ const STORAGE = "workflow-studio.krea2.";
 const AUTO_APPROVE_KEY = "autoApproveImages";
 const COMPARE_KEY = "compareEdits";
 const LAST_WORKSPACE_KEY = "lastUsedWorkspace";
-const DRAFT_FIELDS = new Set(["prompt", "negative", "gridImage", "animationDraftId"]);
 const CHARACTER_PRESET_KEYS = [
   "character_trigger", "character_info", "identity_mode", "output_style", "prompt_detail", "additional_instructions",
   "ignore_character_appearance", "appearance_override", "ignore_character_clothing", "clothing_override",
@@ -84,10 +86,13 @@ const WORKSPACES = [
   { id: "character", task: "character", panel: "character", hash: "#character", name: "Krea 2" },
   { id: "character-swap", task: "character", panel: "character-swap", hash: "#character-swap", name: "MiniMax H3 Image" },
   { id: "video", task: "video", panel: "video", hash: "#video-generation", name: "MiniMax H3" },
+  { id: "video-edit", task: "video-edit", panel: "video-edit", hash: "#video-edit", name: "MiniMax H3" },
   { id: "post", task: "post", panel: "post", hash: "#post-processing", name: "Image & Video" },
 ];
 const legacyH3Routes = ["#minimax-h3-image", "#pruna-h3"];
 let startupWorkspace = "generation";
+let visibleWorkspaces = [...new Set(WORKSPACES.map(({ task }) => task))];
+let desktopNotifications = false;
 let generateShortcut = false;
 let simplifyQueue = false;
 const initialImages = read("savedImages", "generation");
@@ -104,8 +109,12 @@ function legacyH3Workspace() {
 function workspaceForRoute(hash = location.hash) {
   if (legacyH3Routes.includes(hash)) return legacyH3Workspace();
   if (hash) return WORKSPACES.find((item) => item.hash === hash) || WORKSPACES[0];
-  const last = startupWorkspace === "last" ? read(LAST_WORKSPACE_KEY, "generation") : null;
-  return WORKSPACES.find((item) => item.id === last) || preferredWorkspace("generation");
+  if (startupWorkspace === "last") {
+    const last = read(LAST_WORKSPACE_KEY, "generation");
+    const target = WORKSPACES.find((item) => item.id === last && visibleWorkspaces.includes(item.task));
+    if (target) return target;
+  }
+  return preferredWorkspace(visibleWorkspaces.includes(startupWorkspace) ? startupWorkspace : visibleWorkspaces[0]);
 }
 function rememberWorkspace(current) {
   if (!location.hash || legacyH3Routes.includes(location.hash)) history.replaceState(history.state, "", current.hash);
@@ -118,7 +127,7 @@ let panel = workspace.panel;
 const isMaskWorkspace = () => panel === "edit" || panel === "qwen";
 const isImageEnhanceWorkspace = () => panel === "generation" || isMaskWorkspace();
 let inheritedPrompt;
-let rememberInputs = true;
+let rememberPrompts = true, rememberMedia = true;
 const profileSettings = new Map();
 const pinnedPrompts = new Map();
 let editMedia;
@@ -127,7 +136,7 @@ let characterMedia;
 let characterProfiles;
 let swapMedia, swapProfiles, swapReferences;
 let postMedia;
-let videoMedia, videoTemplates;
+let videoMedia, videoTemplates, videoEdit;
 let prunaMedia, qwenMedia;
 let refmodMedia, creatingRefmod = false;
 const queueFailures = new Set(["failed", "missing"]);
@@ -141,7 +150,7 @@ let retryStartupConnection;
 let settings;
 let savedPresets = {};
 let pendingPresets = Promise.resolve();
-const loraPresetScope = () => panel === "character" ? "character-remix" : panel;
+const loraPresetScope = () => panel === "character" ? "character-remix" : panel === "video-edit" ? "video" : panel;
 const loraPresets = () => savedPresets[loraPresetScope()] || [];
 const loraStackLimit = () => workspace.task === "character" ? 63 : 64;
 const videoSettingsPresets = () => savedPresets["video-settings"] || [];
@@ -189,16 +198,9 @@ function storageKey(key, workspaceId = workspace.id) {
   const namespace = { edit: "klein", "h3-generation": "pruna.generation", "h3-edit": "pruna.edit" }[workspaceId] || workspaceId;
   return `workflow-studio.${namespace === "generation" ? "krea2" : namespace}.${key}`;
 }
-function withoutDrafts(settings) {
-  const clean = Object.fromEntries(Object.entries(settings).filter(([field]) => !DRAFT_FIELDS.has(field)));
-  if (clean.post) clean.post = { ...clean.post, audioDescription: "" };
-  return clean;
-}
 function store(key, value, workspaceId) {
   if (key === "settings" && continuationSource && value === settings) return;
-  if (key === "settings" && value && !rememberInputs) {
-    value = withoutDrafts(value);
-  }
+  if (key === "settings" && value) value = draftSettings(value, rememberPrompts, rememberMedia);
   workspaceState.set(storageKey(key, workspaceId), value);
 }
 function setGenerateShortcut(enabled) {
@@ -207,27 +209,30 @@ function setGenerateShortcut(enabled) {
   if (enabled) generateButton.setAttribute("aria-keyshortcuts", "Control+Enter Meta+Enter");
   else generateButton.removeAttribute("aria-keyshortcuts");
 }
-async function setRememberInputs(enabled, shareChange = true) {
-  const changed = enabled !== rememberInputs;
-  rememberInputs = enabled;
-  if (!enabled) {
+async function setDraftPreferences(changes, saveSession) {
+  const promptsChanged = changes.rememberPrompts !== undefined && changes.rememberPrompts !== rememberPrompts;
+  const mediaChanged = changes.rememberMedia !== undefined && changes.rememberMedia !== rememberMedia;
+  if (!promptsChanged && !mediaChanged) return;
+  rememberPrompts = changes.rememberPrompts ?? rememberPrompts;
+  rememberMedia = changes.rememberMedia ?? rememberMedia;
+  if (!rememberPrompts || !rememberMedia) {
     for (const id of [...WORKSPACES.map(({ id }) => id), "pruna"]) {
       const key = storageKey("settings", id);
       const saved = workspaceState.read(key);
-      if (saved && (saved.post?.audioDescription || [...DRAFT_FIELDS].some((field) => Object.hasOwn(saved, field)))) {
-        workspaceState.set(key, withoutDrafts(saved), false);
-      }
+      if (saved) workspaceState.set(key, draftSettings(saved, rememberPrompts, rememberMedia), false);
     }
-  } else if (changed && shareChange) {
+  }
+  if (saveSession && ((promptsChanged && rememberPrompts) || (mediaChanged && rememberMedia))) {
     for (const [id, profile] of profileSettings) store("settings", profile, id);
   }
-  if (changed && !enabled) {
+  if (promptsChanged && !rememberPrompts) {
+    for (const entry of jobs) delete entry.settings;
+    for (const reuse of $$("#queue-list .queue-history-reuse")) reuse.remove();
     savedImages = [];
     renderSavedImages();
     void refreshSavedImages();
   }
-  await setDraftMediaPersistence(enabled, enabled && changed && shareChange);
-  if (changed && shareChange) workspaceEvents.postMessage({ rememberInputs: enabled });
+  await setDraftMediaPersistence(rememberMedia, rememberMedia && mediaChanged && saveSession);
 }
 function workspaceLoraPreset() {
   return read("loraPreset") ?? (panel === "pruna" ? read("loraPreset", "pruna") : null) ?? "";
@@ -235,9 +240,9 @@ function workspaceLoraPreset() {
 const soundToggle = $("#completion-sound");
 soundToggle.checked = read("soundEnabled") === true;
 const completionSound = createCompletionSound(() => soundToggle.checked);
-soundToggle.addEventListener("change", () => { store("soundEnabled", soundToggle.checked); completionSound.unlock(); });
+soundToggle.addEventListener("change", () => void applyPreferences({ soundEnabled: soundToggle.checked }, true).catch(() => {}));
 for (const name of ["pointerdown", "keydown"]) document.addEventListener(name, () => completionSound.unlock(), { capture: true });
-function get(path) { return path.split(".").reduce((object, key) => object?.[key], settings); }
+function get(path, profile = settings) { return path.split(".").reduce((object, key) => object?.[key], profile); }
 function set(path, value) {
   const keys = path.split(".");
   const last = keys.pop();
@@ -279,13 +284,20 @@ function restoreWorkspace(workspace, defaults, prompt) {
   const saved = read("settings", workspace.id);
   const legacy = workspace.panel === "pruna" ? read("settings", "pruna") : null;
   const profile = restoreProfile(defaults, saved || legacy);
+  if (workspace.panel === "video-edit" && rememberPrompts && saved?.modeDrafts) {
+    profile.modeDrafts = {};
+    for (const { value } of $("#ve-mode").options) {
+      const draft = saved.modeDrafts[value];
+      if (draft) profile.modeDrafts[value] = restore({ prompt: "", target: "" }, draft);
+    }
+  }
   if (workspace.panel === "video" && defaults.lowVram === false) profile.lowVram = false;
-  if (!rememberInputs) {
+  if (!rememberPrompts) {
     if (profile.post) profile.post.audioDescription = "";
-    for (const field of DRAFT_FIELDS) if (typeof profile[field] === "string") profile[field] = "";
+    for (const field of ["prompt", "negative", "target"]) if (typeof profile[field] === "string") profile[field] = "";
   }
   if (!saved && (!legacy || (legacy.mode ?? "t2i") !== workspace.mode) && workspace.workflow) {
-    profile.prompt = prompt ?? (rememberInputs ? defaults.prompt : "");
+    profile.prompt = prompt ?? (rememberPrompts ? defaults.prompt : "");
   }
   if (workspace.mode) profile.mode = workspace.mode;
   if (!saved && workspace.workflow) store("settings", profile, workspace.id);
@@ -303,22 +315,6 @@ async function api(path, data, timeout = 40_000) {
   const result = await response.json();
   if (!response.ok) { const failure = new Error(result.error || "Could not complete the operation."); failure.status = response.status; throw failure; }
   return result;
-}
-
-async function checkGitHubRelease() {
-  if (stopped || document.hidden) return;
-  const link = $("#github-link");
-  try {
-    const { update } = await api("/api/update", undefined, 5000);
-    link.toggleAttribute("data-update", Boolean(update));
-    link.href = update?.url ?? "/github";
-    link.title = update ? `Arcshift ${update.version} available` : "Arcshift on GitHub";
-    link.setAttribute("aria-label", update
-      ? `Arcshift ${update.version} available (opens release notes in a new tab)`
-      : "Arcshift repository on GitHub (opens in a new tab)");
-  } catch {
-    // The GitHub link is available even when the update check fails.
-  }
 }
 
 function requestPresets(data) {
@@ -344,7 +340,7 @@ function saveJobs() {
   const add = [], update = [];
   for (const job of jobs) {
     if (!visibleQueueJob(job)) continue;
-    const entry = persistedQueueJob(job, rememberInputs);
+    const entry = persistedQueueJob(job, rememberPrompts);
     const serialized = JSON.stringify(entry);
     next.set(entry.id, serialized);
     if (!savedQueue.has(entry.id)) add.push(entry);
@@ -389,6 +385,7 @@ const queueWorkflows = {
   character: ["Character", "person"],
   pruna: ["MiniMax H3 Image", "image"],
   video: ["Video Generation", "video"],
+  "video-edit": ["Video Edit", "edit"],
   post: ["Post Processing", "tune"],
 };
 
@@ -460,25 +457,7 @@ function renderSavedImages() {
       else { thumb.dataset.fallback = "true"; thumb.src = output.url; }
       });
     }
-    const reuse = row.querySelector(".queue-history-reuse");
-    reuse.setAttribute("aria-label", "Reuse settings · " + title);
-    reuse.disabled = !origin || !Object.keys(entry.settings).length;
-    let feedbackTimer;
-    reuse.addEventListener("click", async () => {
-      if (shuttingDown || stopped || reuse.getAttribute("aria-busy") === "true") return;
-      clearTimeout(feedbackTimer);
-      delete reuse.dataset.state;
-      reuse.setAttribute("aria-busy", "true");
-      queueHistoryMessage.textContent = "";
-      try {
-        await reuseSavedSettings(entry, origin);
-        if (workspace !== origin) return;
-        reuse.dataset.state = "applied";
-        queueHistoryMessage.textContent = "Settings loaded · " + workflow;
-        feedbackTimer = setTimeout(() => { delete reuse.dataset.state; }, 2400);
-      } catch (failure) { error("Could not load saved settings. " + failure.message); }
-      finally { reuse.removeAttribute("aria-busy"); }
-    });
+    setupReuse(row.querySelector(".queue-history-reuse"), entry, title);
     queueHistoryList.insertBefore(row, queueHistoryList.children[index] ?? null);
   }
   syncSavedImageSelection();
@@ -495,14 +474,26 @@ async function refreshSavedImages() {
   } catch { /* Keep the most recent local list until Arcshift reconnects. */ }
 }
 
-function setSimplifyQueue(enabled, share = true) {
-  const changed = simplifyQueue !== enabled;
-  simplifyQueue = enabled;
-  renderSavedImages();
-  if (changed && share) {
-    if (!enabled) void refreshSavedImages();
-    workspaceEvents.postMessage({ simplifyQueue });
-  }
+function setupReuse(reuse, entry, title) {
+  const origin = queuedWorkspace(entry);
+  reuse.setAttribute("aria-label", "Reuse settings · " + title);
+  reuse.disabled = !origin || !Object.keys(entry.settings).length;
+  let feedbackTimer;
+  reuse.addEventListener("click", async () => {
+    if (shuttingDown || stopped || reuse.getAttribute("aria-busy") === "true") return;
+    clearTimeout(feedbackTimer);
+    delete reuse.dataset.state;
+    reuse.setAttribute("aria-busy", "true");
+    queueHistoryMessage.textContent = "";
+    try {
+      await reuseSavedSettings(entry, origin);
+      if (workspace !== origin) return;
+      reuse.dataset.state = "applied";
+      queueHistoryMessage.textContent = "Settings loaded · " + jobWorkflow(entry).title;
+      feedbackTimer = setTimeout(() => { delete reuse.dataset.state; }, 2400);
+    } catch (failure) { error("Could not load saved settings. " + failure.message); }
+    finally { reuse.removeAttribute("aria-busy"); }
+  });
 }
 
 async function reuseSavedSettings(entry, origin) {
@@ -584,6 +575,12 @@ function renderQueue() {
       select.setAttribute("aria-label", select.title);
       select.setAttribute("aria-describedby", state.id);
       select.addEventListener("click", () => selectJob(entry.id));
+      if (entry.settings) {
+        const reuse = $("#queue-history-template").content.querySelector(".queue-history-reuse").cloneNode(true);
+        reuse.title = "Reuse settings with current inputs";
+        setupReuse(reuse, entry, title);
+        select.after(reuse);
+      }
       row.querySelector(".queue-cancel").addEventListener("click", () => {
         if (queueFailures.has(entry.state.status)) dismissQueueJob(entry);
         else void cancelJob(entry);
@@ -599,11 +596,11 @@ function renderQueue() {
     const { step, steps, position } = entry.state;
     const label = {
       queued: position > 0 ? `Queued · ${position}` : "Queued",
-      running: progressPercent(entry.state) === null ? "Running" : `Running · ${step}/${steps}`,
+      running: progressPercent(entry.state) === null ? "Running" : `Step ${step}/${steps}`,
       approval: "Needs review", saving: "Saving…", discarding: "Discarding…", canceling: "Canceling…",
       failed: "Failed", missing: "Unavailable",
     }[display] || "Queued";
-    if (badge.textContent !== label) badge.textContent = label;
+    if (badge.textContent !== label) badge.title = badge.textContent = label;
     if (badge.dataset.state !== display) badge.dataset.state = display;
     const cancel = row.querySelector(".queue-cancel");
     const action = queueFailures.has(status) ? "Dismiss job" : "Cancel job";
@@ -714,6 +711,7 @@ function syncSelectionIndicator(group) {
 function selectWorkflowTab() {
   const selected = workflowLinks.find((link) => workspaceForRoute(link.hash).task === workspace.task);
   for (const link of workflowLinks) {
+    link.hidden = link !== selected && !visibleWorkspaces.includes(workspaceForRoute(link.hash).task);
     link.classList.toggle("active", link === selected);
     if (link === selected) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -738,7 +736,7 @@ function finishTitleMotion() {
 function setWorkspaceTitle(title, animate) {
   const previous = workspaceTitle.textContent;
   if (previous === title) return;
-  const startWidth = animate && !reducedMotion.matches ? workspaceTitle.getBoundingClientRect().width : 0;
+  const startWidth = animate && !skipMotion() ? workspaceTitle.getBoundingClientRect().width : 0;
   finishTitleMotion();
   workspaceTitle.parentElement.setAttribute("aria-label", title);
   workspaceTitle.textContent = title;
@@ -823,7 +821,7 @@ function setupGlassPointer() {
   }
 
   workspace.addEventListener("pointermove", (event) => {
-    if (!enabled.matches || event.pointerType !== "mouse") return;
+    if (skipMotion() || !enabled.matches || event.pointerType !== "mouse") return;
     target = event.target.closest(surfaces);
     if (!target) { clear(); return; }
     x = event.clientX;
@@ -843,11 +841,12 @@ function setupGlassPointer() {
   workspace.addEventListener("pointerleave", clear);
   window.addEventListener("blur", clear);
   enabled.addEventListener("change", clear);
+  return clear;
 }
 
 function playGlassCue(element, keyframes, duration) {
   element.getAnimations().find((animation) => animation.id === "glass-cue")?.cancel();
-  if (glassCueMotion.matches && keyframes) {
+  if (!skipMotion() && glassCueMotion.matches && keyframes) {
     element.animate(keyframes, { id: "glass-cue", duration, easing: "cubic-bezier(.22, 1, .36, 1)" });
   }
 }
@@ -865,7 +864,7 @@ function cancelTabAnimation(element) {
 
 function animateTabContent(element, from, duration) {
   cancelTabAnimation(element);
-  if (!reducedMotion.matches) {
+  if (!skipMotion()) {
     const to = from.translate ? { opacity: 1, translate: "0 0" } : { opacity: 1 };
     element.animate([from, to], {
       id: "tab-content", duration, easing: "cubic-bezier(.22, 1, .36, 1)",
@@ -882,7 +881,7 @@ function beginWorkspaceTransition() {
   }
   const started = alreadyWaiting ? workspaceTransition.started : performance.now();
   const elapsed = performance.now() - started;
-  const leaveTime = reducedMotion.matches ? 0 : 120;
+  const leaveTime = skipMotion() ? 0 : 120;
   const transition = { started, ready: elapsed >= leaveTime ? Promise.resolve()
     : new Promise((resolve) => setTimeout(resolve, leaveTime - elapsed)) };
   workspaceTransition = transition;
@@ -910,7 +909,7 @@ function finishWorkspaceTransition(transition) {
     workflowGrid.removeAttribute("data-workspace-transition");
     workflowGrid.removeAttribute("data-workspace-skeleton");
   };
-  if (reducedMotion.matches) clear();
+  if (skipMotion()) clear();
   else {
     workflowGrid.dataset.workspaceTransition = "entering";
     setTimeout(clear, 220);
@@ -926,9 +925,23 @@ function isModelBlocked() { return Boolean(currentModelSetup()); }
 
 function optionalNodeSetup(packageId) {
   if (currentModelSetup() === undefined) return undefined;
-  const nodePacks = (bootstrap.nodeDependencies || []).filter(({ id, required, installed }) =>
-    !required && !installed && (!packageId || id === packageId)
-    && !(id === "seedvr2_videoupscaler" && settings?.post && postUpscaler(settings.post) !== "seedvr2"));
+  const nodePacks = (bootstrap.nodeDependencies || []).filter(({ id, required, installed }) => {
+    if (required || installed || (packageId && id !== packageId)) return false;
+    const post = settings?.post;
+    if (panel !== "post" || !post) return true;
+    const { effects } = post;
+    switch (id) {
+      case "seedvr2_videoupscaler": return postUpscaler(post) === "seedvr2";
+      case "rtx": return effects.upscale && postUpscaler(post) === "rtx";
+      case "comfyui:Model Upscaler": return effects.upscale && postUpscaler(post) === "model";
+      case "rife": return post.mediaType === "video" && effects.interpolation;
+      case "mmaudio": return post.mediaType === "video" && effects.enhanceAudio && post.audioLevel > 0;
+      case "arcshift:Voice enhancement": return post.mediaType === "video" && effects.enhanceAudio;
+      case "arcshift:Watermark": return effects.watermark;
+      case "arcshift:Video effects": return post.mediaType === "video" && ["transitions", "colorSuite", "deflicker", "motionBlur", "filmGrain"].some((key) => effects[key]);
+      default: return true;
+    }
+  });
   return nodePacks.length ? { name: workspace.name, nodePacks } : null;
 }
 
@@ -987,7 +1000,7 @@ async function openModelSetup(optional = false) {
     const getSetup = () => workspace.id === workspaceId ? (optional ? optionalNodeSetup(packageId) : currentModelSetup()) : undefined;
     const installAvailable = () => bootstrap?.nodeInstallAvailable === true;
     const restartAvailable = () => bootstrap?.nodeRestartAvailable === true;
-    if (getSetup()) await openWorkspaceModelSetup({ api, getSetup, refresh, installAvailable, restartAvailable, restart: restartForNodes });
+    if (getSetup()) await openWorkspaceModelSetup({ api, getSetup, refresh, installAvailable, restartAvailable, restart: restartWhenIdle });
   } catch (failure) {
     if (workspace.id !== workspaceId) return;
     if (optional) error(failure.message || "Could not open node setup.");
@@ -1110,6 +1123,24 @@ function setupSettingsDisclosures() {
   }
 }
 
+function markChanged(element) {
+  const path = element.dataset.setting;
+  if (!path || !bootstrap || !["number", "select-one"].includes(element.type)) return;
+  if (element.title && !element.hasAttribute("data-default")) return;
+  const initial = get(path, bootstrap.defaults);
+  const changed = initial != null && initial !== "" && element.value !== String(initial);
+  if (changed) {
+    const description = "Default: " + initial;
+    element.title = description;
+    element.dataset.default = initial;
+    element.setAttribute("aria-description", description);
+  } else if (element.hasAttribute("data-default")) {
+    if (element.title === "Default: " + element.dataset.default) element.removeAttribute("title");
+    element.removeAttribute("data-default");
+    element.removeAttribute("aria-description");
+  }
+}
+
 function setControl(element, value) {
   if (element.id === "steps-slider") element.max = Math.max(64, Math.min(Number(value) || 0, Number($("#steps").max)));
   if (element.type === "checkbox") element.checked = value;
@@ -1118,6 +1149,7 @@ function setControl(element, value) {
     if (element.checked) syncSelectionIndicator(element.closest(".segment-options"));
   }
   else element.value = value ?? "";
+  markChanged(element);
 }
 
 function fillSelect(id, options, value) {
@@ -1169,6 +1201,9 @@ function renderForm() {
     set(path, temperature.valueAsNumber);
   }
   for (const element of $$("[data-panel-only]")) element.hidden = !element.dataset.panelOnly.split(" ").includes(panel);
+  if (panel === "video-edit") $("#ve-character").append($("#swap-character"));
+  else if ($("#ve-character").childElementCount) $(".prompt-section").before($("#swap-character"));
+  $("#seed").max = panel === "video-edit" ? "4294967295" : "9007199254740991";
   $("#continuation-settings").hidden = !continuationSource;
   if (continuationSource) {
     for (const id of ["input", "advanced", "refmod"]) $("#inspector-tab-" + id).hidden = true;
@@ -1188,6 +1223,12 @@ function renderForm() {
     renderFinishPresets();
   }
   if (post) { postMedia.render(bootstrap); syncControls(); return; }
+  if (panel === "video-edit") {
+    $("#seed").required = true;
+    $("#seed-title .heading-label").textContent = "Seed";
+    videoEdit.render(settings, bootstrap.catalog);
+    renderLoras(); syncControls(); return;
+  }
   if (panel === "character-swap") {
     $("#seed").required = true;
     $("#seed-title .heading-label").textContent = "Seed";
@@ -1393,6 +1434,14 @@ function syncControls() {
   setTabEnabled("enhance", enhancementEnabled(), "Prompt enhancement");
   setTabEnabled("mask", isMaskWorkspace() && settings.maskEnabled === true, "Mask");
 
+  if (panel === "video-edit") {
+    for (const element of $$("[data-setting]")) {
+      element.disabled = !element.closest('[data-panel-only~="video-edit"]') || (element.id === "seed" && settings.randomSeed);
+    }
+    $("#prompt").required = false;
+    videoEdit.refresh(); syncButtons(); return;
+  }
+
   if (panel === "character-swap") {
     for (const element of $$("[data-setting]")) {
       element.disabled = !!element.closest("[data-panel-only]")?.hidden || (element.dataset.setting === "seed" && settings.randomSeed);
@@ -1513,18 +1562,55 @@ function syncControls() {
   if (panel === "i2i") i2iMedia?.refresh();
 }
 
-function canAutoApprove(task, profile) {
-  return task !== "video" && (task !== "post" || profile?.post?.mediaType === "image");
+function autoApproveEnabled() {
+  return autoApprovalSupported && read(AUTO_APPROVE_KEY) === true;
 }
 
 function syncAutoApprove() {
   queueAutoApprove.disabled = !autoApprovalSupported || shuttingDown || stopped;
-  queueAutoApprove.checked = autoApprovalSupported && read(AUTO_APPROVE_KEY) === true;
-  queueAutoApproveControl.title = autoApprovalSupported ? "Automatically approve and save new image jobs in all workspaces."
+  queueAutoApprove.checked = autoApproveEnabled();
+  queueAutoApproveControl.title = autoApprovalSupported ? "Automatically save new images and videos. Replacing an original always requires review."
     : "Restart Arcshift with Start Arcshift.bat to enable automatic approval.";
 }
 
+function generationRequirement(prunaEdit) {
+  const image = "Choose a source image";
+  if (panel === "edit" || panel === "i2i") {
+    const media = panel === "edit" ? editMedia : i2iMedia;
+    return media?.isBusy() ? "Preparing image…" : media?.hasSource() ? "" : image;
+  }
+  if (panel === "qwen" && !qwenMedia?.ready()) return image;
+  if (panel === "character" && !characterReady()) {
+    if (!characterProfiles.ready()) return "Choose a character";
+    if (!characterMedia?.hasSource()) return image;
+    return characterMedia.isBusy() ? "Preparing image…" : "Check the vision model";
+  }
+  if (panel === "character-swap") {
+    if (!bootstrap.catalog.characterSwapModels) return "Check character models";
+    if (!swapMedia?.hasSource()) return image;
+    if (settings.upsamplePrompt && bootstrap.catalog.characterSwapUpsamplerError) return "Check the prompt upsampler";
+    if (swapMedia.isBusy() || swapReferences.isBusy()) return "Preparing images…";
+    if (!swapProfiles.ready()) return "Choose a character";
+  }
+  if (panel === "video") {
+    if (!continuationSource) {
+      if (videoMedia?.isBusy()) return "Preparing input…";
+      if (settings.mode === "ref2va" && settings.characterProfileId && !swapProfiles.ready()) return "Check the character";
+      if (!videoMedia?.hasSource()) return settings.mode === "ref2va" ? "Check references" : settings.mode === "t2va" ? "Check video models" : "Choose a first frame";
+    }
+    if (enhancementEnabled() && !pinnedPrompts.has(workspace.id) && !videoModelAvailable()) return "Check the Enhance model";
+  }
+  if (panel === "post") return postMedia.requirement();
+  if (panel === "video-edit") return videoEdit.requirement();
+  if (panel === "pruna") {
+    if (prunaMissing().length) return "Check models in Advanced";
+    if (prunaEdit && !prunaMedia.ready()) return image;
+  }
+  return "";
+}
+
 function syncButtons() {
+  videoEdit?.placePlayers(panel === "video-edit" && !job && !previewUrl);
   $("#shutdown").disabled = shuttingDown || stopped;
   workflowSelect.disabled = shuttingDown || stopped;
   syncAutoApprove();
@@ -1551,20 +1637,13 @@ function syncButtons() {
   if (sourceHint.textContent !== sourceName) sourceHint.textContent = sourceHint.title = sourceName;
   sourceHint.hidden = !!source && !continuationSource;
   const missingActiveNode = renderOptionalNodeNotice();
-  const needsVideoInput = panel === "video" && !continuationSource;
-  generateButton.disabled = !bootstrap?.catalog || isModelBlocked() || missingActiveNode || starting
-    || (panel === "edit" && (!editMedia?.hasSource() || editMedia?.isBusy()))
-    || (panel === "qwen" && !qwenMedia?.ready())
-    || (panel === "i2i" && (!i2iMedia?.hasSource() || i2iMedia?.isBusy()))
-    || (panel === "character" && !characterReady())
-    || (panel === "character-swap" && (!bootstrap?.catalog?.characterSwapModels || !swapMedia?.hasSource()
-      || (settings?.upsamplePrompt && bootstrap.catalog.characterSwapUpsamplerError)
-      || swapMedia.isBusy() || swapReferences.isBusy() || !swapProfiles.ready()))
-    || (needsVideoInput && (!videoMedia?.hasSource() || videoMedia?.isBusy()
-      || (settings.mode === "ref2va" && settings.characterProfileId && !swapProfiles.ready())))
-    || (panel === "video" && enhancementEnabled() && !pinnedPrompts.has(workspace.id) && !videoModelAvailable())
-    || (panel === "post" && !postMedia?.canProcess())
-    || (panel === "pruna" && (prunaMissing().length > 0 || (prunaEdit && !prunaMedia.ready())));
+  $("#swap-to-video-edit").hidden = panel !== "character-swap" || !swapProfiles?.ready();
+  const reason = !bootstrap?.catalog || isModelBlocked() || starting ? ""
+    : missingActiveNode ? "Set up missing nodes" : generationRequirement(prunaEdit);
+  generateButton.disabled = !bootstrap?.catalog || isModelBlocked() || starting || !!reason;
+  const hint = $("#generate-hint");
+  if (hint.textContent !== reason) hint.textContent = reason;
+  hint.hidden = !reason;
   $("#save-lora-preset").disabled = !settings;
   $("#save-character-preset").disabled = characterTab.hidden || !settings?.characterEnabled;
   const openingImage = isMaskWorkspace() && editMedia?.isLoading();
@@ -1579,6 +1658,7 @@ function syncButtons() {
     : panel === "video" && videoDirector.takes() > 1 ? `Queue ${videoDirector.takes()} takes`
     : jobs.some((entry) => !terminal.has(entry.state.status)) ? "Add to queue"
     : panel === "video" ? "Generate video"
+    : panel === "video-edit" ? "Edit video"
     : panel === "post" ? `Process ${settings?.post.mediaType || "image"}`
     : panel === "character-swap" ? "Swap character"
     : workspace.task === "edit" ? "Edit image" : "Generate image";
@@ -1605,6 +1685,7 @@ function syncButtons() {
   $("#send-preview").disabled = reviewBusy;
   $("#send-preview-label").textContent = sendingPreview ? "Sending…" : "Send to";
   $("#send-to-edit").hidden = preview?.media_type !== "image";
+  $("#send-to-video-edit").hidden = preview?.media_type !== "video";
   $("#send-to-video").hidden = preview?.media_type !== "image" || !["generation", "edit", "character"].includes(queuedWorkspace(job)?.task ?? job.panel);
   $("#review-toolbar").hidden = !preview && !approval;
   if ((!preview || reviewBusy) && $("#send-preview-options").matches(":popover-open")) $("#send-preview-options").hidePopover();
@@ -2625,7 +2706,7 @@ function updateStatus(state) {
     const source = selectedVideoSource();
     if (source && source.id !== continuationSource.id) setContinuation(source);
   }
-  videoDirector.highlight(job?.id, state);
+  videoDirector.highlight(job?.id, state, job?.panel === "video-edit");
   jobState = state.status;
   if (job && state.sourceImage) job.sourceImage = state.sourceImage;
   const stageLabels = {
@@ -2651,6 +2732,15 @@ function updateStatus(state) {
     source: "Loading source image", reference: "Loading reference image", reference_encode: "Encoding source image", reference_2_encode: "Encoding reference image", crop: "Preparing edit area", composite: "Blending edit area",
   };
   const audioJob = job?.label === "Enhance audio";
+  const editNode = String(state.node).split(".").at(-1);
+  const editStage = job?.panel === "video-edit" && ({
+    source: "Loading video", track: "Tracking subjects", describe: "Describing reference", describe_shots: "Describing shots",
+    mask: "Preparing mask", reference: "Encoding references", encode: "Encoding video",
+    sample: state.step ? "Rendering video" : "Starting H3 and rendering step 1", assemble: "Assembling clips",
+    edit_segment: "Collecting H3 masks", composite: "Restoring original detail",
+    decode: "Decoding video", decode_audio: "Decoding audio", retry: "Preparing shorter segments",
+    "47": "Preparing review", "69": "Saving video",
+  }[editNode] || "Editing video");
   const identityStage = /^swap_identity_/.test(state.node ?? "") ? "Preparing character references" : "";
   const referenceStage = /^h3_ref_image_\d+_detect$/.test(state.node) ? "Isolating the person with SAM3"
     : /^h3_ref_video_/.test(state.node) ? "Preparing video reference" : "";
@@ -2658,7 +2748,8 @@ function updateStatus(state) {
   const labels = {
     idle: "",
     queued: state.position > 0 ? `Queued · position ${state.position}` : "Queued",
-    running: audioJob ? (state.steps ? `Enhancing audio · ${state.step} of ${state.steps}` : "Enhancing audio…") : state.steps ? `${job?.refmodCreation || identityStage ? "Encoding photos" : "Generating"} · ${state.step} of ${state.steps} steps`
+    running: editStage ? editStage + (state.steps ? ` · ${state.step} of ${state.steps}` : "…")
+      : audioJob ? (state.steps ? `Enhancing audio · ${state.step} of ${state.steps}` : "Enhancing audio…") : state.steps ? `${job?.refmodCreation || identityStage ? "Encoding photos" : "Generating"} · ${state.step} of ${state.steps} steps`
       : identityStage || referenceStage || stageLabels[state.node] || (job?.refmodCreation ? "Preparing RefMod…" : "Preparing image…"),
     approval: "Awaiting approval",
     saved: state.originalVideo ? "Enhanced copy saved" : voice ? "Voice preview ready" : state.refmod ? "RefMod saved" : "Saved",
@@ -2670,7 +2761,8 @@ function updateStatus(state) {
   };
   const canceling = (job?.canceling || job?.cancelRequested) && !terminal.has(jobState);
   const display = canceling ? "canceling" : reviewPhase(job) || jobState;
-  setPreviewStatus(labels[display] ?? "Preparing…");
+  const retry = state.retrySeconds && ["queued", "running"].includes(display) ? `VRAM retry · ${state.retrySeconds} s segments · ` : "";
+  setPreviewStatus(retry + (labels[display] ?? "Preparing…"));
   $("#job-status").className = `job-status ${display}`;
   approval = state.approval || null;
   if (approval?.images?.[0] && !(state.originalVideo && $("#compare-audio [value=original]").checked)) showImage(approval.images[0].url, approval.images[0].media_type);
@@ -2701,13 +2793,23 @@ function schedulePoll(delay = 1200) {
   clearTimeout(pollTimer);
   if (!shuttingDown && !stopped) pollTimer = setTimeout(poll, delay);
 }
+function notifyDesktop(entry, message) {
+  if (!desktopNotifications || (!document.hidden && document.hasFocus()) || globalThis.Notification?.permission !== "granted") return;
+  try {
+    const alert = new Notification("Arcshift", {
+      body: message, icon: "/favicon.svg", tag: `arcshift-${entry.id}-${entry.state.status}`, silent: true,
+    });
+    alert.onclick = () => { window.focus(); selectJob(entry.id); alert.close(); };
+  } catch { /* Notification support can change while the queue is running. */ }
+}
+
 async function poll() {
   if (shuttingDown || stopped) return;
   if (polling) { schedulePoll(); return; }
   const pending = jobs.filter((entry) => !terminal.has(entry.state.status));
   if (!pending.length) return;
   polling = true;
-  let nextApproval = null, saved = null, historyChanged = false;
+  let nextApproval = null, saved = null, failed = null, historyChanged = false;
   try {
     const results = await Promise.allSettled(pending.map((entry) => api(`/api/jobs/${encodeURIComponent(entry.id)}`)));
     for (const [index, result] of results.entries()) {
@@ -2719,12 +2821,13 @@ async function poll() {
       let state = result.value;
       if (typeof state.enhancedPrompt === "string" && state.enhancedPrompt.trim() && !entry.enhancementCaptured && entry.workspaceId) {
         entry.enhancementCaptured = true;
-        workspaceState.set(storageKey("lastEnhancedPrompt", entry.workspaceId), state.enhancedPrompt, rememberInputs);
+        workspaceState.set(storageKey("lastEnhancedPrompt", entry.workspaceId), state.enhancedPrompt, rememberPrompts);
         if (entry.workspaceId === workspace.id && settings) syncPromptReuse();
       }
       delete state.enhancedPrompt;
       if (entry.cancelRequested && ["missing", "discarded"].includes(state.status)) state = { status: "canceled" };
       if (state.status === "approval" && entry.state.status !== "approval" && !reviewPhase(entry)) nextApproval ??= entry;
+      if (state.status === "failed" && !entry.cancelRequested) failed ??= entry;
       if (state.status === "saved") saved = entry;
       if (state.status === "saved" && entry.replaceOriginal) {
         entry.replaceOriginal(state.images?.[0]).catch((failure) =>
@@ -2760,6 +2863,10 @@ async function poll() {
         if (state.savedImageUnavailable) error("File saved. Could not record it in Recent saves.", "#result-error");
       }
     }
+    if (failed) notifyDesktop(failed, "A job failed. Open the queue for details.");
+    if (nextApproval && !nextApproval.cancelRequested) notifyDesktop(nextApproval, "A result is ready for review.");
+    else if (!failed && saved && !saved.cancelRequested && !sequenceBuilder.hasNext(saved.id)
+      && !jobs.some((entry) => !terminal.has(entry.state.status))) notifyDesktop(saved, "Queue finished.");
     if (historyChanged) {
       void refreshSavedImages();
       workspaceEvents.postMessage({ savedImagesChanged: true });
@@ -2789,6 +2896,7 @@ async function poll() {
 
 function queueJob(details) {
   const entry = { ...details, state: { status: "queued" } };
+  if (!rememberPrompts) delete entry.settings;
   jobs.push(entry);
   if (!job || terminal.has(job.state.status)) selectJob(entry.id);
   renderQueue(); saveJobs(); schedulePoll(250);
@@ -2859,7 +2967,7 @@ async function generate(event) {
     }
     const takes = origin.panel === "video" ? videoDirector.takes() : 1;
     values.panel = origin.panel;
-    if (autoApprovalSupported && canAutoApprove(origin.task, profile) && read(AUTO_APPROVE_KEY) === true) values.autoApprove = true;
+    const autoApprove = autoApproveEnabled();
     if (values.panel === "edit") Object.assign(values, await editMedia.prepare(values));
     if (values.panel === "i2i") {
       if (characterTab.hidden) values.characterEnabled = false;
@@ -2872,7 +2980,9 @@ async function generate(event) {
       Object.assign(values, source, { references });
     }
     const replaceOriginal = values.panel === "post" && postMedia.replacement();
+    if (autoApprove && !replaceOriginal) values.autoApprove = true;
     if (values.panel === "post") Object.assign(values, await postMedia.prepare(values));
+    if (values.panel === "video-edit") Object.assign(values, await videoEdit.prepare(values));
     const continuation = continuationSource && {
       id: continuationSource.id, ...videoDirector.continuation(),
       enhance: videoEnhancement(values[videoEnhanceSetting(values)]),
@@ -2884,7 +2994,7 @@ async function generate(event) {
       const [source, ...references] = await prunaMedia.prepare();
       Object.assign(values, { source, references });
     }
-    if (rememberInputs) {
+    if (rememberPrompts) {
       const label = values.panel === "post" ? `${postMedia.label(values)} · ${values.sourceLabel}`
         : values.prompt.trim() || values.sourceLabel || values.gridImage?.split("/").pop() || (values.panel === "character-swap" ? "Character Swap" : queueWorkflows[origin.task][0]);
       values.queueLabel = label.replace(/\s+/g, " ").slice(0, 100);
@@ -2895,10 +3005,10 @@ async function generate(event) {
       if (takes > 1) values.queueLabel = `Take ${i + 1}/${takes} · ${label}`;
       if (i) { values.randomSeed = false; values.seed = baseSeed + i * 1000; }
       const result = continuation ? await api("/api/video/continue", {
-        ...continuation, prompt: values.prompt.trim(), duration: values.duration, loras: values.loras,
+        ...continuation, autoApprove, prompt: values.prompt.trim(), duration: values.duration, loras: values.loras,
         queueLabel: values.queueLabel && "Continue · " + values.queueLabel,
         seed: values.randomSeed ? null : values.seed, unloadTextEncoder: values.unloadTextEncoder, unloadH3: values.unloadH3,
-      }) : await api("/api/generate", values, values.panel === "character-swap" ? 180_000 : undefined);
+      }) : await api("/api/generate", values, ["character-swap", "video-edit"].includes(values.panel) ? 180_000 : undefined);
       if (!i) {
         baseSeed = result.seed;
         rememberSubmittedSeeds(origin, profile, submittedPost, values, result);
@@ -3101,6 +3211,7 @@ async function sendPreview(destination) {
     }
     if (destination === "edit") await editMedia.transfer(file, { validateForKlein: target.panel === "edit" });
     else if (destination === "video") await videoMedia.transfer(file);
+    else if (destination === "video-edit") await videoEdit.transfer(file);
     else await postMedia.transfer(file);
     if (job === sourceJob && location.hash === sourceRoute) {
       if (destination === "video") openVideoDraft();
@@ -3203,7 +3314,8 @@ async function refresh(transition) {
     $("#connection-label").textContent = bootstrap.catalog ? "ComfyUI connected" : "Reconnect";
     connection.title = `${bootstrap.comfyUrl} · Refresh connection and models`;
     $("#connection-notice").hidden = !bootstrap.connectionError;
-    $("#connection-notice").textContent = bootstrap.connectionError || "";
+    $("#connection-details").textContent = bootstrap.connectionError || "";
+    if (!bootstrap.connectionError) $("#connection-notice").open = false;
     useAvailableModelChoices();
     if (requestedPanel === "video") {
       await videoMedia.load();
@@ -3221,6 +3333,12 @@ async function refresh(transition) {
     }
     if (requestedPanel === "character-swap") {
       await Promise.all([swapMedia.load(), swapReferences.load(), swapProfiles.load(settings)]);
+      if (!current()) return;
+    }
+    if (requestedPanel === "video-edit") {
+      await videoEdit.load(settings);
+      if (!current()) return;
+      await swapProfiles.load(settings);
       if (!current()) return;
     }
     renderForm();
@@ -3247,7 +3365,7 @@ async function refresh(transition) {
       $("#character-composition").inert = !settings || panel !== "character";
       $("#swap-composition").inert = !settings || panel !== "character-swap";
       postMediaType.inert = !settings || panel !== "post";
-      $("#prompt").disabled = !settings || panel === "post";
+      $("#prompt").disabled = !settings || panel === "post" || panel === "video-edit";
       videoTemplates.sync();
       renderModelCover();
       if (booting) {
@@ -3265,32 +3383,66 @@ async function refresh(transition) {
   }
 }
 
-function applyStartupSettings(info) {
+async function applyPreferences(changes, share = false) {
+  if (share) workspaceEvents.postMessage({ preferences: changes });
+  if (changes.startupWorkspace) startupWorkspace = changes.startupWorkspace;
+  if (changes.visibleWorkspaces) {
+    const hideCurrent = visibleWorkspaces.includes(workspace.task) && !changes.visibleWorkspaces.includes(workspace.task);
+    visibleWorkspaces = changes.visibleWorkspaces;
+    if (hideCurrent && share) location.hash = workspaceForRoute("").hash;
+    selectWorkflowTab();
+  }
+  if (typeof changes.generateShortcut === "boolean") setGenerateShortcut(changes.generateShortcut);
+  if (typeof changes.normalizeLoraNames === "boolean") setNormalizeLoraNames(changes.normalizeLoraNames);
+  if (typeof changes.desktopNotifications === "boolean") desktopNotifications = changes.desktopNotifications;
+  if (typeof changes.reduceAnimations === "boolean") {
+    document.documentElement.toggleAttribute("data-reduce-animations", changes.reduceAnimations);
+    stopMotionIfNeeded();
+  }
+  const revealHistory = simplifyQueue && changes.simplifyQueue === false;
+  const trimHistory = changes.recentSavesLimit < savedImages.length;
+  if (trimHistory) {
+    savedImagesVersion++;
+    savedImages = savedImages.slice(0, changes.recentSavesLimit);
+  }
+  if (trimHistory || typeof changes.simplifyQueue === "boolean") {
+    simplifyQueue = changes.simplifyQueue ?? simplifyQueue;
+    renderSavedImages();
+  }
+  if (revealHistory) void refreshSavedImages();
+  if (typeof changes.soundEnabled === "boolean") {
+    soundToggle.checked = changes.soundEnabled;
+    workspaceState.set(storageKey("soundEnabled"), soundToggle.checked, share);
+    completionSound.unlock();
+  }
+  await setDraftPreferences(changes, share);
+  if (share) await workspaceState.flush();
+}
+
+async function applyStartupSettings(info) {
   const version = $("#app-version");
   if (typeof info.appVersion === "string" && info.appVersion) {
     version.textContent = info.appVersion;
     version.hidden = false;
   }
-  startupWorkspace = info.startupWorkspace === "last" ? "last" : "generation";
-  setGenerateShortcut(info.generateShortcut !== false);
-  setSimplifyQueue(info.simplifyQueue === true, false);
-  setNormalizeLoraNames(info.normalizeLoraNames !== false);
+  await applyPreferences(info);
   if (!location.hash) {
     workspace = workspaceForRoute();
     panel = workspace.panel;
     loraPresetName = workspaceLoraPreset();
     characterPresetName = read("characterPreset") || "";
   }
-  rememberWorkspace(workspace);
+  if (!info.needsSetup && !info.onboarding) rememberWorkspace(workspace);
   selectWorkflowTab();
   renderWorkspaceHeader();
 }
 
+let reopenSetup;
 async function setupFirstRun() {
+  const linkedWorkspace = location.hash ? workspace.id : null;
   const check = () => api("/api/setup", undefined, 3500).catch(() => null);
   const initial = await check();
-  if (initial) applyStartupSettings(initial);
-  await setRememberInputs(initial?.rememberInputs !== false, false).catch(() => {});
+  if (initial) await applyStartupSettings(initial);
   const appearance = window.arcshiftTheme;
   const restoreSetupPreferences = (preferences = {}) => {
     for (const { id } of WORKSPACES) {
@@ -3298,10 +3450,6 @@ async function setupFirstRun() {
     }
   };
   if (initial?.theme) appearance?.save(initial.theme);
-  if (initial?.connected && initial.needsSetup === false && !initial.onboarding) {
-    restoreSetupPreferences(initial.preferences);
-    return true;
-  }
   const dialog = $("#setup-dialog"), status = $("#setup-status-label"), path = $("#setup-path");
   const search = $("#setup-search"), connect = $("#setup-connect"), installations = $("#setup-installations");
   const connectLabel = $("#setup-connect-label");
@@ -3319,9 +3467,9 @@ async function setupFirstRun() {
   const storageWorkflow = $("#setup-storage-workflow"), storageGallery = $("#setup-storage-gallery-folder");
   const storageFields = $$(".setup-storage-fields input");
   const storageOpen = $$(".setup-storage-open");
-  const storageTabs = {};
+  let storageTabs = {};
   const themeForm = $("#setup-theme-form"), themeOptions = $("#setup-theme-options");
-  const themeStatus = $("#setup-theme-status"), themeBack = $("#setup-theme-back"), themeContinue = $("#setup-theme-continue");
+  const themeStatus = $("#setup-theme-status"), themeBack = $("#setup-theme-back");
   const selectedTheme = () => themeForm.elements.theme.value;
   if (appearance) themeForm.elements.theme.value = appearance.current;
   const steps = $$("[data-setup-step]");
@@ -3333,20 +3481,26 @@ async function setupFirstRun() {
   dialog.addEventListener("close", () => {
     setupSize.disconnect();
     dialog.style.height = "";
-  }, { once: true });
-  const modelSteps = new Map([
-    ["models", { title: "Image generation", previous: "hardware", backLabel: "System check" }],
-    ["edit", { title: "Image edit", previous: "models", backLabel: "Image generation" }],
-    ["video", { title: "Video generation", previous: "edit", backLabel: "Image edit" }],
-  ]);
+    appearance?.preview(appearance.current);
+  });
+  const closeSetup = $("#setup-close");
+  const goalFields = $$("#setup-goal-options input");
+  const goalNext = $("#setup-goals-continue");
+  const postOnly = () => plan.goals.length === 1 && plan.goals[0] === "post";
+  const summaryOpen = $("#setup-summary-open");
+  const summaryStatus = $("#setup-summary-status");
+  let revisiting = false, reviewing = false;
+  let plan = read("setupPlan", "generation") || {};
+  let selectedWorkspace = linkedWorkspace;
   let hardware, modelSetup, loadingFolderSuggestions = false;
   let loraEdited = false, storageEdited = false, storageLoaded = false, loadingStorage = false;
 
   function showStep(step) {
-    const sectionId = modelSteps.has(step) ? "setup-models" : `setup-${step}`;
+    const sectionId = `setup-${step}`;
     const from = steps.findIndex((item) => item.dataset.setupStep === dialog.dataset.step);
     const to = steps.findIndex((item) => item.dataset.setupStep === step);
     dialog.dataset.step = step;
+    closeSetup.hidden = !revisiting;
     for (const section of panels) section.hidden = section.id !== sectionId;
     for (const item of steps) {
       if (item.dataset.setupStep === step) item.setAttribute("aria-current", "step");
@@ -3359,7 +3513,7 @@ async function setupFirstRun() {
     }
     if (from !== to) {
       dialog.scrollTop = 0;
-      if (glassCueMotion.matches) {
+      if (!skipMotion() && glassCueMotion.matches) {
         animateTabContent($(`#${sectionId}`), { opacity: 0, translate: `${to > from ? 20 : -20}px 0` }, 380);
       }
     }
@@ -3392,23 +3546,32 @@ async function setupFirstRun() {
       hardwareStatus.dataset.tone = "error";
       hardwareStatus.textContent = failure.message;
       hardwareRetry.hidden = false;
+      hardwareContinue.disabled = false;
     } finally { specs.setAttribute("aria-busy", "false"); }
   }
 
-  async function openWorkspace({ preferences, theme } = {}) {
+  async function openWorkspace(result = {}, destination = workspace) {
+    const { preferences, theme } = result;
     restoreSetupPreferences(preferences);
     if (theme) appearance?.save(theme);
     retryStartupConnection = null;
-    await refresh();
+    if (destination !== workspace) {
+      history.replaceState(history.state, "", destination.hash);
+      await switchPanel();
+    } else {
+      rememberWorkspace(workspace);
+      await refresh();
+    }
+    store("setupPlan", null, "generation");
     dialog.close();
-    modelSetup?.clearPreviewSelections();
+    resumeAfterRestart(result);
   }
 
   function showStorageExample() {
     const tab = storageWorkflow.value;
     const folder = $("#setup-storage-output-folder").value.trim().replaceAll("\\", "/").replace(/\/+$/, "");
-    const prefix = $("#setup-storage-prefix").value.trim() || { video: "VideoGeneration", post: "PostProcessing" }[tab] || "Image";
-    const filename = `${prefix}_00001.${tab === "video" ? "mp4" : "png"}`;
+    const prefix = $("#setup-storage-prefix").value.trim() || { video: "VideoGeneration", "video-edit": "VideoEdit", post: "PostProcessing" }[tab] || "Image";
+    const filename = `${prefix}_00001.${tab.startsWith("video") ? "mp4" : "png"}`;
     $("#setup-storage-example").value = ["output", folder, filename].filter(Boolean).join("/");
   }
 
@@ -3421,7 +3584,9 @@ async function setupFirstRun() {
 
   async function showStorage() {
     showStep("storage");
+    storageBack.querySelector("[data-label]").textContent = postOnly() ? "Optional features" : "LoRA folders";
     if (storageLoaded || loadingStorage) return;
+    storageWorkflow.value = plan.goals[0];
     loadingStorage = true;
     try {
       const { input, output, inputFolders = [], outputFolders = [], galleryDefault, storage, loraFolders } = await api("/api/setup/storage", undefined, 6000);
@@ -3471,7 +3636,12 @@ async function setupFirstRun() {
 
   function showSetupStep(result) {
     const { stage } = result;
-    if (modelSteps.has(stage)) return showModels(stage);
+    if (["loras", "storage", "theme"].includes(stage)) {
+      if (plan.step === "goals") return showGoals();
+      if (plan.step === "models") return showModels();
+      if (plan.step === "optional") return showOptional();
+    }
+    if (["models", "edit", "video"].includes(stage)) return plan.step === "models" || stage !== "models" ? showModels() : showGoals();
     if (stage === "hardware") return checkHardware();
     if (stage === "loras") return showLoraFolders();
     if (stage === "storage") return showStorage();
@@ -3481,12 +3651,9 @@ async function setupFirstRun() {
   }
 
   async function resumeSetup(result) {
-    if (!initial) applyStartupSettings(result);
-    else if (typeof result.generateShortcut === "boolean") setGenerateShortcut(result.generateShortcut);
-    if (typeof result.simplifyQueue === "boolean") setSimplifyQueue(result.simplifyQueue, false);
-    if (typeof result.rememberInputs === "boolean" && result.rememberInputs !== rememberInputs) {
-      await setRememberInputs(result.rememberInputs).catch(() => {});
-    }
+    if (!initial) await applyStartupSettings(result);
+    else await applyPreferences(result);
+    initGoals(plan.goals || result.goals, result.onboarding);
     restoreLoraFolders(result.loraFolders);
     if (result.theme) {
       appearance?.save(result.theme);
@@ -3495,46 +3662,163 @@ async function setupFirstRun() {
     return showSetupStep({ ...result, stage: result.onboarding || "complete" });
   }
 
-  async function showModels(stage = "models") {
-    const { title, backLabel } = modelSteps.get(stage);
-    $("#setup-models-title").textContent = title;
-    $("#setup-models-back [data-label]").textContent = backLabel;
-    showStep(stage);
+  function initGoals(goals, stage) {
+    const fallback = stage === "edit" ? "edit" : stage === "video" ? "video"
+      : workspace.task === "i2i" ? "generation" : workspace.task;
+    const valid = Array.isArray(goals) && goalFields.some((input) => goals.includes(input.value));
+    for (const input of goalFields) input.checked = valid ? goals.includes(input.value) : input.value === fallback;
+    syncGoals();
+  }
+
+  function syncGoals() {
+    plan.goals = goalFields.filter((input) => input.checked).map((input) => input.value);
+    goalNext.disabled = !plan.goals.length;
+    const video = plan.goals.some((goal) => goal.startsWith("video"));
+    const vram = hardware?.hardware?.vram;
+    const disk = hardware?.hardware?.disk;
+    const space = disk == null ? "" : Math.floor(disk / 1024 ** 3) + " GiB free. ";
+    $("[data-setup-step=loras]").hidden = postOnly();
+    $("#setup-goals-status").textContent = !plan.goals.length ? "Select at least one activity."
+      : postOnly() ? "No generation model is required. Check the nodes for the effects you want."
+      : video && vram && vram <= 16 * 1024 ** 3 ? space + "Start with short clips at 480p to reduce video memory use."
+      : space + "You’ll see the download size before installing anything.";
+  }
+
+  function savePlan(changes) {
+    Object.assign(plan, changes);
+    if (!revisiting) store("setupPlan", plan, "generation");
+  }
+
+  function showGoals() {
+    syncGoals();
+    savePlan({ step: "goals" });
+    showStep("goals");
+  }
+
+  async function picker() {
+    if (!modelSetup) {
+      const { createModelSetup } = await import("./onboarding-models.js");
+      modelSetup = createModelSetup({
+        api, restart: () => restartWhenIdle(revisiting ? plan : null),
+        saveSelection: (selections) => savePlan({ selections: { ...plan.selections, ...selections } }),
+        onAdvance: async (payload) => {
+          if (revisiting) plan.completed = payload;
+          else await api("/api/setup/finish", payload, 30_000);
+          await showOptional();
+        },
+      });
+    }
+    return modelSetup;
+  }
+
+  async function showModels() {
+    savePlan({ step: "models" });
+    showStep("models");
     try {
-      if (!modelSetup) {
-        const { createImageModelSetup } = await import("./onboarding-models.js");
-        modelSetup = createImageModelSetup({
-          api, restart: restartForNodes, onAdvance: showSetupStep,
-          readSelection: (stage) => read(`setupModelSelection.${stage}`, "generation"),
-          saveSelection: (stage, value) => store(`setupModelSelection.${stage}`, value, "generation"),
-        });
-      }
-      await modelSetup.open(stage);
-    } catch {
+      const setup = await picker();
+      hardware ??= await api("/api/setup/hardware").catch(() => null);
+      await setup.open(plan.goals, hardware?.hardware, plan.selections, selectedWorkspace);
+    } catch (failure) {
       const notice = $("#setup-models-status");
       notice.hidden = false;
       notice.dataset.tone = "error";
-      notice.textContent = "Could not load model setup. Reopen Arcshift and try again.";
+      notice.textContent = failure.message;
     }
+  }
+
+  async function showOptional() {
+    savePlan({ step: "optional" });
+    showStep("optional");
+    try {
+      await (await picker()).optional(plan.goals, hardware?.hardware, plan.selections);
+    } catch (failure) {
+      $("#setup-optional-status").textContent = failure.message;
+    }
+  }
+
+  async function showSummary() {
+    showStep("summary");
+    summaryStatus.dataset.tone = "working";
+    summaryStatus.textContent = "Checking your workspaces…";
+    const review = $("#setup-summary-review"), back = $("#setup-summary-back");
+    summaryOpen.disabled = review.disabled = back.disabled = true;
+    $("#setup-results").replaceChildren();
+    try {
+      const linkedGoal = !revisiting && linkedWorkspace ? (workspace.task === "i2i" ? "generation" : workspace.task) : null;
+      summaryStatus.textContent = await (await picker()).summary(plan.goals, plan.selections, selectedWorkspace, linkedGoal);
+      summaryStatus.dataset.tone = "";
+    } catch (failure) {
+      summaryStatus.textContent = "Could not verify workspaces. " + failure.message;
+      summaryStatus.dataset.tone = "error";
+    } finally { summaryOpen.disabled = review.disabled = back.disabled = false; }
   }
 
   hardwareRetry.addEventListener("click", checkHardware);
   hardwareContinue.addEventListener("click", async () => {
     hardwareContinue.disabled = true;
     try {
-      const result = await api("/api/setup/hardware", {});
-      await showSetupStep({ ...result, stage: result.stage || "models" });
+      if (!revisiting) await api("/api/setup/hardware", {});
+      showGoals();
     } catch (failure) {
       hardwareStatus.dataset.tone = "error";
       hardwareStatus.textContent = failure.message;
       hardwareContinue.disabled = false;
     }
   });
-  $("#setup-models-back").addEventListener("click", () => {
-    const { previous } = modelSteps.get(dialog.dataset.step);
-    if (previous === "hardware") void checkHardware();
-    else void showModels(previous);
+  $("#setup-goal-options").addEventListener("change", () => { syncGoals(); savePlan({}); });
+  $("#setup-goals-back").addEventListener("click", checkHardware);
+  goalNext.addEventListener("click", showModels);
+  $("#setup-models-back").addEventListener("click", showGoals);
+  $("#setup-optional-back").addEventListener("click", showModels);
+  $("#setup-optional-continue").addEventListener("click", () => {
+    if (reviewing) return showSummary();
+    savePlan({ step: postOnly() ? "storage" : "loras" });
+    if (postOnly()) return showStorage();
+    showLoraFolders();
   });
+  $("#setup-summary-review").addEventListener("click", () => {
+    reviewing = true;
+    if (!revisiting && linkedWorkspace && selectedWorkspace === linkedWorkspace) {
+      const task = workspace.task === "i2i" ? "generation" : workspace.task;
+      goalFields.find((input) => input.value === task).checked = true;
+      syncGoals();
+    }
+    void showModels();
+  });
+  $("#setup-summary-back").addEventListener("click", () => {
+    reviewing = false;
+    showTheme();
+  });
+  $("#setup-results").addEventListener("change", ({ target }) => { selectedWorkspace = target.value; });
+
+  function resumeAfterRestart(info) {
+    const { setupRestart, ...state } = history.state || {};
+    if (!setupRestart) return;
+    history.replaceState(state, "");
+    reopenSetup(info, setupRestart);
+  }
+
+  reopenSetup = (info, draft) => {
+    revisiting = true;
+    reviewing = false;
+    selectedWorkspace = null;
+    plan = draft || {};
+    hardware = null;
+    const storage = plan.storage || info.storage;
+    storageTabs = structuredClone(storage?.tabs || {});
+    storageGallery.value = storage?.galleryFolder || "";
+    storageLoaded = storageEdited = loraEdited = false;
+    storageWorkflow.selectedIndex = 0;
+    showStorageTab();
+    for (const status of [loraStatus, storageStatus, themeStatus, $("#setup-lm-status")]) status.hidden = true;
+    themeForm.elements.theme.value = appearance.current;
+    restoreLoraFolders(plan.loraFolders || info.loraFolders || { global: true });
+    storageEdited = !!plan.storage;
+    loraEdited = !!plan.loraFolders;
+    initGoals(plan.goals || info.goals);
+    if (draft) return plan.step === "optional" ? showOptional() : showModels();
+    void checkHardware();
+  };
 
   async function loadLoraFolderSuggestions() {
     if (loadingFolderSuggestions) return;
@@ -3565,7 +3849,7 @@ async function setupFirstRun() {
     animateTabContent(loraCustom, { opacity: 0, translate: "0 6px" }, 240);
     void loadLoraFolderSuggestions();
   });
-  loraBack.addEventListener("click", () => void showModels("video"));
+  loraBack.addEventListener("click", showOptional);
   $("#setup-loras-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     if (loraContinue.disabled) return;
@@ -3575,15 +3859,19 @@ async function setupFirstRun() {
     const folders = global ? {} : Object.fromEntries(fields.map((field) => [
       field.dataset.loraFolder, field.value.trim().replace(/([^\\/ .])[\\/]\*$/, "$1"),
     ]));
+    if (revisiting) {
+      if (loraEdited) plan.loraFolders = { global, folders };
+      return showStorage();
+    }
     loraEdited = true;
     loraBack.disabled = loraContinue.disabled = loraOptions.disabled = true;
     loraStatus.dataset.tone = "working";
     loraStatus.textContent = "Saving LoRA preferences…";
     loraStatus.hidden = false;
     try {
-      const result = await api("/api/setup/finish", { stage: "loras", loraFolders: { global, folders } });
+      await api("/api/setup/finish", { stage: "loras", loraFolders: { global, folders } });
       loraStatus.hidden = true;
-      await showSetupStep(result);
+      await showStorage();
     } catch (failure) {
       loraStatus.dataset.tone = "error";
       loraStatus.textContent = failure.message;
@@ -3617,19 +3905,23 @@ async function setupFirstRun() {
       storageStatus.hidden = false;
     } finally { button.disabled = false; }
   });
-  storageBack.addEventListener("click", showLoraFolders);
+  storageBack.addEventListener("click", () => postOnly() ? showOptional() : showLoraFolders());
   storageForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (storageContinue.disabled) return;
+    const storage = { tabs: storageTabs, galleryFolder: storageGallery.value.trim() };
+    if (revisiting) {
+      if (storageEdited) plan.storage = storage;
+      return showTheme();
+    }
     storageBack.disabled = storageContinue.disabled = true;
     storageStatus.dataset.tone = "working";
     storageStatus.textContent = "Saving storage preferences…";
     storageStatus.hidden = false;
     try {
-      const storage = { tabs: storageTabs, galleryFolder: storageGallery.value.trim() };
-      const result = await api("/api/setup/finish", { stage: "storage", storage });
+      await api("/api/setup/finish", { stage: "storage", storage });
       storageStatus.hidden = true;
-      await showSetupStep(result);
+      showTheme();
     } catch (failure) {
       storageStatus.dataset.tone = "error";
       storageStatus.textContent = failure.message;
@@ -3644,21 +3936,33 @@ async function setupFirstRun() {
     appearance?.preview(appearance.current);
     void showStorage();
   });
-  themeForm.addEventListener("submit", async (event) => {
+  themeForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (themeContinue.disabled) return;
+    void showSummary();
+  });
+  summaryOpen.addEventListener("click", async () => {
+    if (summaryOpen.disabled) return;
     const theme = selectedTheme();
-    themeBack.disabled = themeContinue.disabled = themeOptions.disabled = true;
-    themeStatus.dataset.tone = "working";
-    themeStatus.textContent = "Saving theme…";
-    themeStatus.hidden = false;
+    const selected = $("#setup-results input:checked")?.value;
+    const destination = WORKSPACES.find((item) => item.id === selected) || workspace;
+    summaryOpen.disabled = closeSetup.disabled = true;
+    $("#setup-summary").inert = true;
+    summaryStatus.dataset.tone = "working";
+    summaryStatus.textContent = "Opening workspace…";
     try {
-      const result = await api("/api/setup/finish", { stage: "theme", theme });
-      await showSetupStep(result);
+      const payload = revisiting
+        ? { ...plan.completed, theme, loraFolders: plan.loraFolders, storage: plan.storage }
+        : { stage: "theme", theme };
+      const result = await api("/api/setup/finish", payload, 30_000);
+      if (result.stage === "complete") await openWorkspace(result, destination);
+      else await showSetupStep(result);
     } catch (failure) {
-      themeStatus.dataset.tone = "error";
-      themeStatus.textContent = failure.message;
-    } finally { themeBack.disabled = themeContinue.disabled = themeOptions.disabled = false; }
+      summaryStatus.dataset.tone = "error";
+      summaryStatus.textContent = failure.message;
+    } finally {
+      summaryOpen.disabled = closeSetup.disabled = false;
+      $("#setup-summary").inert = false;
+    }
   });
 
   function message(phase, text) {
@@ -3754,7 +4058,11 @@ async function setupFirstRun() {
     }
   }
 
-  dialog.addEventListener("cancel", (event) => event.preventDefault());
+  function dismissSetup() {
+    if (revisiting && !closeSetup.disabled && !modelSetup?.busy && !loraContinue.disabled && !storageContinue.disabled) dialog.close();
+  }
+  closeSetup.addEventListener("click", dismissSetup);
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); dismissSetup(); });
   if (initial && typeof initial.needsSetup !== "boolean") {
     path.disabled = search.disabled = connect.disabled = true;
     message("error", "Reopen Arcshift with the launcher to load the updated setup.");
@@ -3793,6 +4101,11 @@ async function setupFirstRun() {
     }
   });
 
+  if (initial?.connected && initial.needsSetup === false && !initial.onboarding) {
+    restoreSetupPreferences(initial.preferences);
+    resumeAfterRestart(initial);
+    return true;
+  }
   if (initial?.connected && initial.needsSetup === false) {
     void resumeSetup(initial);
   } else if (!initial || initial.needsSetup === false) startConfiguredConnection();
@@ -3811,8 +4124,9 @@ async function switchPanel() {
   const visibleInspector = inspectorPanels.find((section) => !section.hidden);
   if (visibleInspector) cancelTabAnimation(visibleInspector);
   if (panel === "post") postMedia.pauseSource();
+  if (panel === "video-edit") videoEdit.close();
   if (panel === "character") characterProfiles.close();
-  if (panel === "character-swap" || panel === "video") swapProfiles.close();
+  if (["character-swap", "video", "video-edit"].includes(panel)) swapProfiles.close();
   for (const id of ["#save-preset-dialog", "#delete-preset-dialog", "#enhance-preset-dialog", "#delete-enhance-preset-dialog"]) if ($(id).open) $(id).close();
   clearContinuation();
   if (settings) profileSettings.set(workspace.id, settings);
@@ -3843,11 +4157,14 @@ for (const link of workflowLinks) link.addEventListener("click", (event) => {
   if (target.hash === link.hash) return;
   event.preventDefault(); location.hash = target.hash;
 });
-reducedMotion.addEventListener("change", (event) => {
-  if (!event.matches) return;
+function stopMotionIfNeeded() {
+  if (!skipMotion()) return;
+  clearGlassPointer();
   finishTitleMotion();
   for (const element of [...inspectorPanels, ...$$(".app-settings-panel")]) cancelTabAnimation(element);
-});
+  for (const animation of document.getAnimations()) if (animation.id === "glass-cue") animation.cancel();
+}
+reducedMotion.addEventListener("change", stopMotionIfNeeded);
 glassCueMotion.addEventListener("change", (event) => {
   if (!event.matches) for (const animation of document.getAnimations()) {
     if (animation.id === "glass-cue") animation.cancel();
@@ -3879,14 +4196,9 @@ appSettingsButton.addEventListener("click", async ({ currentTarget: button }) =>
     if (!appSettings) {
       const { createAppSettings } = await import("./app-settings.js");
       appSettings = createAppSettings({
-        dialog: appSettingsDialog, api, appearance: window.arcshiftTheme,
-        animate: animateTabContent, syncSelectionIndicator, refresh: () => refresh(), onRememberInputsChange: setRememberInputs,
-        onGenerateShortcutChange: setGenerateShortcut, onSimplifyQueueChange: setSimplifyQueue,
-        onNormalizeLoraNamesChange: (normalizeLoraNames) => {
-          setNormalizeLoraNames(normalizeLoraNames);
-          workspaceEvents.postMessage({ normalizeLoraNames });
-        },
-        onStartupWorkspaceChange: (choice) => { startupWorkspace = choice; },
+        dialog: appSettingsDialog, api, appearance: window.arcshiftTheme, openSetup: reopenSetup,
+        animate: animateTabContent, syncSelectionIndicator, refresh: () => refresh(), soundToggle,
+        onPreferencesChange: (changes) => applyPreferences(changes, true),
       });
     }
     appSettingsButton.setAttribute("aria-expanded", "true");
@@ -3919,16 +4231,19 @@ async function waitForRestart(previousInstance) {
       const response = await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(2000) });
       if (!response.ok) continue;
       const health = await response.json();
-      if (["arcshift", "workflow-studio"].includes(health.app) && health.instanceId && health.instanceId !== previousInstance) return;
+      if (["arcshift", "workflow-studio"].includes(health.app) && health.instanceId && health.instanceId !== previousInstance) return health;
     } catch { /* The old process closes before the new listener starts. */ }
   }
   throw new Error("Arcshift did not come back online in time.");
 }
 
-async function restartForNodes() {
+async function restartWhenIdle(setupRestart, expectedVersion) {
   await workspaceState.flush();
   const { instanceId } = await api("/api/restart", { idleOnly: true });
-  await waitForRestart(instanceId);
+  const health = await waitForRestart(instanceId);
+  if (expectedVersion && health.appVersion !== expectedVersion) throw new Error("The new version did not start.");
+  // A reopened wizard must resume only in the tab that requested the restart.
+  if (setupRestart) history.replaceState({ ...history.state, setupRestart }, "");
   location.reload();
 }
 
@@ -4019,12 +4334,15 @@ document.addEventListener("input", (event) => {
   const path = element.dataset.setting;
   if (!path || !settings || (element.type === "radio" && !element.checked)) return;
   if (isTemperatureNumber(element) && !element.validity.valid) return;
-  const value = element.type === "checkbox" ? element.checked : ["number", "range"].includes(element.type) || path === "processingMP" || path === "post.targetFps" ? Number(element.value) : element.value;
-  set(path, value);
+  const value = element.type === "checkbox" ? element.checked : ["number", "range"].includes(element.type) || path === "processingMP" || path === "post.targetFps" || path === "segmentSeconds" ? Number(element.value) : element.value;
+  if (panel === "video-edit" && path === "mode") videoEdit.switchMode(settings, value);
+  else set(path, value);
+  markChanged(element);
   if ((path === "lmEnabled" && !value) || (panel === "video" && (path === "mode" || (path === videoEnhanceSetting(settings) && !value)))) {
     pinnedPrompts.delete(workspace.id);
   }
   if (panel === "post" && path.startsWith("post.")) postMedia.changed(path);
+  if (panel === "video-edit") videoEdit.changed(path);
   if (path === "lm.preset" && value !== "custom") {
     const preset = [...bootstrap.presets, ...(savedPresets["image-enhance"] || [])].find((item) => item.id === value);
     if (preset) { settings.lm.systemPrompt = preset.text; $("#system-prompt").value = preset.text; }
@@ -4092,8 +4410,13 @@ $("#reset-settings").addEventListener("click", () => {
   pinnedPrompts.delete(workspace.id);
   const { prompt, animationDraftId } = settings;
   const reset = { ...restoreProfile(bootstrap.defaults), prompt };
-  if (["character", "character-swap", "video"].includes(panel)) {
+  if (["character", "character-swap", "video", "video-edit"].includes(panel)) {
     reset.characterProfileId = settings.characterProfileId;
+    if (panel === "video-edit") {
+      reset.mode = settings.mode;
+      reset.target = settings.target;
+      if (reset.mode !== "swap") reset.margin = 20;
+    }
     Object.assign(settings, reset);
   } else settings = reset;
   if (panel === "video") settings.animationDraftId = animationDraftId;
@@ -4117,6 +4440,12 @@ $("#accept").addEventListener("click", () => decide("accept"));
 $("#animate").addEventListener("click", animateImage);
 $("#send-to-edit").addEventListener("click", () => sendPreview("edit"));
 $("#send-to-video").addEventListener("click", () => sendPreview("video"));
+$("#send-to-video-edit").addEventListener("click", () => sendPreview("video-edit"));
+$("#swap-to-video-edit").addEventListener("click", () => {
+  videoEdit.useCharacter(settings.characterProfileId);
+  location.hash = "#video-edit";
+});
+$("#ve-reset").onclick = () => { videoEdit.changed("start"); $("#reset-settings").click(); };
 $("#send-to-post").addEventListener("click", () => sendPreview("post"));
 queueAutoApprove.addEventListener("change", () => {
   if (queueAutoApprove.disabled) return;
@@ -4129,11 +4458,7 @@ workspaceEvents.addEventListener("message", ({ data }) => {
     workspaceState.set(storageKey(AUTO_APPROVE_KEY), data.autoApprove, false);
     syncAutoApprove();
   }
-  if (typeof data?.rememberInputs === "boolean") {
-    void setRememberInputs(data.rememberInputs, false).catch(() => {});
-  }
-  if (typeof data?.simplifyQueue === "boolean") setSimplifyQueue(data.simplifyQueue, false);
-  if (typeof data?.normalizeLoraNames === "boolean") setNormalizeLoraNames(data.normalizeLoraNames);
+  if (data?.preferences) void applyPreferences(data.preferences).catch(() => {});
   if (data?.savedImagesChanged) void refreshSavedImages();
 });
 window.addEventListener("focus", () => void refreshSavedImages());
@@ -4158,7 +4483,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (generateShortcut && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
     event.preventDefault();
-    if (!isModelBlocked()) $("#generation-form").requestSubmit();
+    if (!event.repeat && !isModelBlocked()) $("#generation-form").requestSubmit();
   }
 });
 $("#preview-image").addEventListener("error", () => { if (previewUrl) setPreviewStatus("Could not load the image. Check that ComfyUI is running and the file exists."); });
@@ -4188,17 +4513,19 @@ characterProfiles = createCharacterProfiles({
 swapMedia = createCharacterMedia({ panel: "character-swap", isActive: () => panelActive("character-swap"), onBusyChange: i2iMedia.refresh });
 swapReferences = createSwapReferences({ isActive: () => panelActive("character-swap"), onChange: syncButtons });
 swapProfiles = createSwapProfiles({
-  api, isActive: () => panelActive("character-swap") || (panelActive("video") && settings?.mode === "ref2va"),
+  api, isActive: () => panelActive("character-swap") || panelActive("video-edit") || (panelActive("video") && settings?.mode === "ref2va"),
   onStatus: (count) => {
     if (panel === "video") videoMedia.setIdentityPictures(count);
     else if (panel === "character-swap") swapReferences.setIdentityPictures(count || 1);
     syncButtons();
   },
   onSelect: (profile) => {
-    store("settings", profile, profileSettings.get("video") === profile ? "video" : "character-swap");
+    store("settings", profile, profileSettings.get("video-edit") === profile ? "video-edit" : profileSettings.get("video") === profile ? "video" : "character-swap");
     if (profile === settings) syncButtons();
   },
 });
+videoEdit = createVideoEdit({ api, isActive: () => panelActive("video-edit"), profiles: swapProfiles, onChange: syncButtons,
+  saveRange: profile => store("settings", profile, "video-edit"), fillSelect, setControl, editFrameMask: editMedia.editFrameMask });
 postMedia = createPostMedia({ getSettings: () => (panel === "post" ? settings : null) || profileSettings.get("post"), isActive: () => panelActive("post"), onBusyChange: syncButtons, fillSelect, setControl, onChange: () => {
   if (panel === "post" && settings) { syncControls(); saveSettings(); }
   else store("settings", profileSettings.get("post"), "post");
@@ -4207,16 +4534,16 @@ const videoDirector = createVideoDirector({
   read, store, preview: selectPreview, sync: syncButtons, currentId: () => job?.id,
   getSettings: () => structuredClone(settings),
   getCatalog: () => bootstrap?.catalog,
-  finishClip: async (values) => queueJob(await api("/api/video/finish", { ...values,
+  finishClip: async (values) => queueJob(await api("/api/video/finish", { ...values, autoApprove: autoApproveEnabled(),
     unloadTextEncoder: settings.unloadTextEncoder, unloadH3: settings.unloadH3 })),
-  importClip: async (values) => queueJob(await api("/api/video/import", values, 120_000)),
+  importClip: async (values) => queueJob(await api("/api/video/import", { ...values, autoApprove: autoApproveEnabled() }, 120_000)),
   async renderSequence(id) {
     try { queueJob(await api("/api/video/sequence", { id })); }
     catch (failure) { error(failure.message, "#result-error"); }
   },
 });
 setupSoundtrack({
-  api, queueJob, current: () => job,
+  api, queueJob, autoApproveEnabled, current: () => job,
   switchVersion(original) {
     const player = $("#preview-video");
     const time = player.ended ? 0 : player.currentTime, playing = !player.paused;
@@ -4262,10 +4589,8 @@ videoTemplates = setupVideoTemplates({ api, read, store, videoMedia, mode: () =>
 prunaMedia = createPrunaMedia({ isActive: () => workspace.mode === "edit" && !isModelBlocked(), editMedia, onChange: syncButtons });
 qwenMedia = createPrunaMedia({ qwen: true, isActive: () => panelActive("qwen"), editMedia, onChange: syncButtons });
 refmodMedia = createPrunaMedia({ refmod: true, isActive: () => refmodDialog.open && !creatingRefmod, onChange: syncRefmodForm });
-setupGlassPointer();
+const clearGlassPointer = setupGlassPointer();
 setupSettingsDisclosures();
-void checkGitHubRelease();
-document.addEventListener("visibilitychange", checkGitHubRelease);
-setInterval(checkGitHubRelease, 30 * 60_000);
+setupUpdates({ api, restart: version => restartWhenIdle(null, version), stopped: () => stopped });
 if (await setupFirstRun()) await refresh();
 if (!stopped) elapsedTimer = setInterval(updateElapsed, 1000);

@@ -1,14 +1,6 @@
-const omittedKeys = new Set(["api_token", "gridImage", "animationDraftId"]);
-const promptKeys = new Set([
-  "prompt", "negative", "audioDescription", "systemPrompt", "triggerWord", "character_trigger", "character_info", "additional_instructions",
-  "appearance_override", "clothing_override", "pose_override", "background_override",
-]);
+import { withoutPrompts } from "./public/workspace-state.js";
 
-export function historySettingsWithoutInputs(settings) {
-  return Object.fromEntries(Object.entries(settings ?? {}).filter(([key]) => !promptKeys.has(key))
-    .map(([key, value]) => [key, value && typeof value === "object" && !Array.isArray(value)
-      ? historySettingsWithoutInputs(value) : value]));
-}
+const omittedKeys = new Set(["api_token", "gridImage", "animationDraftId"]);
 
 function captureProfile(defaults, submitted) {
   const values = {};
@@ -32,7 +24,7 @@ const fixSeed = (target, seed) => {
   if (target && seedWasUsed(seed)) Object.assign(target, { seed, randomSeed: false });
 };
 
-export function captureSavedImage(panel, defaults, submitted, built, seeds, rememberInputs) {
+export function captureSavedImage(panel, defaults, submitted, built, seeds, rememberPrompts) {
   const { prompt: graph } = built;
   const settings = captureProfile(defaults, submitted);
   const postSeedUsed = graph.enhance_audio || graph.upscale || graph.video_effects?.inputs.grain || ["ArcshiftLowQualityImage", "ArcshiftLowQualityVideo"].includes(graph.processed?.class_type);
@@ -47,7 +39,7 @@ export function captureSavedImage(panel, defaults, submitted, built, seeds, reme
   const seed = panel === "post" && !postSeedUsed ? seeds.finishSeed : seeds.seed;
   const workspaceId = panel === "pruna" ? (submitted.mode === "edit" ? "h3-edit" : "h3-generation") : panel === "qwen" ? "qwen-edit" : panel;
   return { workspaceId, panel, seed: seedWasUsed(seed) ? seed : null,
-    settings: rememberInputs ? settings : historySettingsWithoutInputs(settings) };
+    settings: rememberPrompts ? settings : withoutPrompts(settings) };
 }
 
 function outputMedia({ filename, subfolder = "", type } = {}) {

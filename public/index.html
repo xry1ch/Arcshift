@@ -24,6 +24,8 @@
     <symbol id="heading-layers" viewBox="0 0 20 20"><path d="m2 7 8-4 8 4-8 4-8-4Zm0 3.5 8 4 8-4M2 14l8 4 8-4"/></symbol>
     <symbol id="heading-video" viewBox="0 0 20 20"><rect x="2.5" y="4.5" width="10.5" height="11" rx="2"/><path d="m13 8 4.5-2.5v9L13 12"/></symbol>
     <symbol id="heading-tune" viewBox="0 0 20 20"><path d="M3 5h2m4 0h8M3 10h6m4 0h4M3 15h1m4 0h9M7 3v4m4 1v4M6 13v4"/></symbol>
+    <symbol id="heading-bell" viewBox="0 0 20 20"><path d="M4.5 8a5.5 5.5 0 0 1 11 0c0 3 2 4 2 6h-15c0-2 2-3 2-6Zm3.5 9a3 3 0 0 0 4 0"/></symbol>
+    <symbol id="heading-sound" viewBox="0 0 20 20"><path d="M3 7h3l4-4v14l-4-4H3ZM13 7a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/></symbol>
     <symbol id="heading-settings" viewBox="0 0 24 24"><path d="M9.6 3.5h4.8l.5 2a7 7 0 0 1 1.8 1.1l2-.5 2.4 4.1-1.5 1.5a7 7 0 0 1 0 2.1l1.5 1.5-2.4 4.1-2-.5a7 7 0 0 1-1.8 1.1l-.5 2H9.6l-.5-2a7 7 0 0 1-1.8-1.1l-2 .5-2.4-4.1 1.5-1.5a7 7 0 0 1 0-2.1l-1.5-1.5 2.4-4.1 2 .5a7 7 0 0 1 1.8-1.1l.5-2Z"/><circle cx="12" cy="12.7" r="3"/></symbol>
     <symbol id="heading-text" viewBox="0 0 20 20"><path d="M5 3.5h8l2.5 2.5v10a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1ZM7 8h5.5M7 11h5.5M7 14h3.5"/></symbol>
     <symbol id="heading-input" viewBox="0 0 20 20"><path d="M10 3v9m-3-3 3 3 3-3M4 12v4a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-4"/></symbol>
@@ -82,17 +84,18 @@
             <svg class="wordmark-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><use href="/favicon.svg#arcshift-mark"/></svg>
             <span class="wordmark-label">Arcshift <small id="app-version" class="app-version" hidden></small></span>
           </a>
-          <a id="github-link" class="header-github-link" href="/github" target="_blank" rel="noopener noreferrer" aria-label="Arcshift repository on GitHub (opens in a new tab)" title="Arcshift on GitHub">
+          <button id="github-link" class="header-github-link" type="button" aria-haspopup="dialog" aria-controls="update-dialog" aria-label="Arcshift updates and GitHub" title="Arcshift updates and GitHub">
             <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-          </a>
+          </button>
         </div>
         <span class="top-divider" aria-hidden="true"></span>
         <nav class="header-nav" aria-label="Workflows">
           <a class="nav-item active" href="#image-generation" aria-current="page"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="3"/><circle cx="7" cy="7" r="1.2"/><path d="m3 14 4-4 4 4 3-3 3 3"/></svg>Image Generation</a>
-          <a class="nav-item" href="#image-edit"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 13 9-9 3 3-9 9-4 1Z"/><path d="m11 6 3 3M4 4h4M4 4v4"/></svg>Image Edit</a>
-          <a class="nav-item" href="#image-2-image"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="10" height="10" rx="2"/><path d="M8 15v1a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1M5 8l2-2 3 3"/></svg>Image 2 Image</a>
+          <a class="nav-item" href="#image-edit" title="Change an image with instructions, references or a mask"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 13 9-9 3 3-9 9-4 1Z"/><path d="m11 6 3 3M4 4h4M4 4v4"/></svg>Image Edit</a>
+          <a class="nav-item" href="#image-2-image" title="Generate a variation and control how closely it follows the source with denoise"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="10" height="10" rx="2"/><path d="M8 15v1a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1M5 8l2-2 3 3"/></svg>Image 2 Image</a>
           <a class="nav-item" href="#character"><svg class="heading-icon" aria-hidden="true"><use href="#heading-person"/></svg>Character</a>
           <a class="nav-item" href="#video-generation"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="4" width="11" height="12" rx="2"/><path d="m13 8 5-3v10l-5-3"/></svg>Video Generation</a>
+          <a class="nav-item" href="#video-edit"><svg class="heading-icon" aria-hidden="true"><use href="#heading-edit"/></svg>Video Edit</a>
           <a class="nav-item" href="#post-processing"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14M7 3v4m6 1v4m-6 1v4"/></svg>Post Processing</a>
         </nav>
         <div class="header-actions">
@@ -129,7 +132,10 @@
           </a></li>
         </ul>
       </div>
-      <div class="connection-notice" id="connection-notice" role="status" hidden></div>
+      <details class="connection-notice" id="connection-notice" hidden>
+        <summary>ComfyUI unavailable. Check that it’s running, then select Reconnect.</summary>
+        <p id="connection-details"></p>
+      </details>
 
       <div class="studio-grid" data-workspace-booting aria-busy="true" inert>
         <section class="compose-panel" id="compose-workspace" aria-label="Workflow input">
@@ -158,7 +164,49 @@
               <button id="character-profile-edit" class="character-media-button character-media-icon" type="button" aria-label="Edit character" title="Edit character" aria-haspopup="dialog" hidden><svg class="heading-icon" aria-hidden="true"><use href="#heading-edit"/></svg></button>
             </div>
           </section>
-          <section class="form-section character-identity" id="swap-character" data-panel-only="character-swap" aria-labelledby="swap-character-title" hidden>
+          <div id="video-edit-input" data-panel-only="video-edit" hidden>
+            <section class="form-section">
+              <div class="section-heading">
+                <h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-video"/></svg>Source video</h2>
+                <button type="button" class="text-button" id="ve-clear" hidden>Clear video</button>
+              </div>
+              <div class="ve-fields">
+                <select aria-label="Video edit mode" data-setting="mode" id="ve-mode">
+                  <option value="swap">Character Swap</option><option value="change">Object Edit</option>
+                  <option value="remove">Remove</option><option value="background">Background</option>
+                  <option value="scene">From Picture</option>
+                </select>
+                <input id="ve-file" type="file" accept="video/*,.mov,.webm,.mp4,.mkv,.avi" hidden>
+                <button id="ve-pick" class="image-input" type="button"><svg class="heading-icon" aria-hidden="true"><use href="#heading-input"/></svg><span>Choose a video</span><small>Drop or paste · Up to 256 MB</small></button>
+                <div id="ve-player" hidden>
+                  <button type="button" id="ve-source-thumb" aria-label="Play or pause original video" hidden><canvas></canvas></button>
+                  <video id="ve-video" aria-label="Original video" controls playsinline preload="auto" hidden></video>
+                </div>
+                <p id="ve-info" class="input-hint" hidden></p>
+                <label id="ve-target-field" hidden><span>What to change</span><input id="ve-target" data-setting="target" maxlength="120" placeholder="Jacket, hair, car…"></label>
+                <div class="ve-photo-row" id="ve-mask-tools" hidden>
+                  <button type="button" class="text-button" id="ve-paint">Paint first frame</button>
+                  <button type="button" class="text-button" id="ve-mask-clear" hidden>Clear mask</button>
+                </div>
+                <p id="ve-help" class="input-hint" hidden></p>
+              </div>
+            </section>
+            <div id="ve-character"></div>
+            <section class="form-section ve-fields">
+              <div id="ve-reference" class="ve-fields">
+                <input id="ve-photo-file" type="file" accept="image/*,.heic,.heif" hidden>
+                <div class="ve-photo-row">
+                  <button type="button" class="image-input" id="ve-photo-pick"><img id="ve-photo" alt="" hidden><span>Or choose a portrait</span></button>
+                  <button type="button" class="text-button" id="ve-photo-clear" hidden>Remove</button>
+                </div>
+              </div>
+              <label><span id="ve-direction">Additional instructions (optional)</span>
+                <textarea rows="3" maxlength="2000" id="ve-prompt" data-setting="prompt" placeholder="Describe any other changes…"></textarea>
+              </label>
+              <p class="error-message" id="ve-error" role="alert" hidden></p>
+            </section>
+          </div>
+          <section class="form-section character-identity" id="swap-character" data-panel-only="character-swap video-edit" aria-labelledby="swap-character-title" hidden>
             <div class="section-heading">
               <h2 class="heading-with-icon" id="swap-character-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-person"/></svg>Character</h2>
               <button class="character-media-button" id="swap-profile-create" type="button"><svg class="heading-icon" aria-hidden="true"><use href="#character-add-icon"/></svg>New character</button>
@@ -176,6 +224,7 @@
               <button type="button" class="text-button" id="video-character-remove" aria-label="Remove character from video">Remove</button>
             </div>
             <p class="input-hint swap-profile-status" id="swap-library-status" role="status" hidden></p>
+            <button type="button" id="swap-to-video-edit" class="text-button" hidden>Use in Video Edit →</button>
           </section>
           <section class="form-section prompt-section" data-panel-only="generation edit qwen i2i character character-swap pruna video">
             <div class="section-heading">
@@ -231,7 +280,7 @@
                   <img id="i2i-thumbnail" alt="Attached source image" hidden>
                   <span class="character-source-empty" id="i2i-placeholder">
                     <svg class="heading-icon" aria-hidden="true"><use href="#heading-input"/></svg>
-                    <span><strong>Choose or drop an image</strong><small>Ctrl+V to paste from the clipboard</small></span>
+                    <span><strong>Choose an image</strong><small>Drop or paste here</small></span>
                   </span>
                 </button>
                 <p id="i2i-source-name" class="character-media-name" role="status"></p>
@@ -276,7 +325,7 @@
                 <img data-character-image alt="" hidden>
                 <span class="character-source-empty" data-character-placeholder>
                   <svg class="heading-icon" aria-hidden="true"><use href="#heading-input"/></svg>
-                  <span><strong>Choose or drop an image</strong><small>Ctrl+V to paste from the clipboard</small></span>
+                  <span><strong>Choose an image</strong><small>Drop or paste here</small></span>
                 </span>
               </button>
               <div class="character-library" id="character-library" data-character-library hidden></div>
@@ -303,7 +352,7 @@
                 <img data-character-image alt="" hidden>
                 <span class="character-source-empty" data-character-placeholder>
                   <svg class="heading-icon" aria-hidden="true"><use href="#heading-input"/></svg>
-                  <span><strong>Choose or drop a pose image</strong><small>Ctrl+V to paste from the clipboard</small></span>
+                  <span><strong>Choose a pose image</strong><small>Drop or paste here</small></span>
                 </span>
               </button>
               <div class="character-library" id="swap-library" data-character-library hidden></div>
@@ -327,7 +376,7 @@
               </div>
             </div>
             <input id="source-file" type="file" accept="image/*,.heic,.heif,.hif" hidden>
-            <button id="source-pick" class="image-input" type="button" aria-label="Choose source image"><img id="source-thumbnail" alt="Source image" hidden><span id="source-placeholder">＋ Add image</span></button>
+            <button id="source-pick" class="image-input" type="button" aria-label="Choose source image"><img id="source-thumbnail" alt="Source image" hidden><span id="source-placeholder"><strong>Choose an image</strong><small>Drop or paste here</small></span></button>
             <div class="processing-row"><label for="processing-size">Processing size</label><select id="processing-size" form="generation-form" data-setting="processingMP"><option value="0">Original</option><option value="2">2 MP</option><option value="1">1 MP</option><option value="0.5">0.5 MP</option></select></div>
             <div id="processing-dimensions" class="quiet"></div>
             <details class="reference-input" id="reference-input">
@@ -427,7 +476,7 @@
             </div>
           </section>
           <div class="compose-actions">
-            <button class="generate-button" id="generate" type="submit" form="generation-form" disabled>
+            <button class="generate-button" id="generate" aria-describedby="generate-hint" type="submit" form="generation-form" disabled>
               <svg id="generate-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
                 <path class="generate-ready" d="M10 2v16M2 10h16M4.5 4.5l11 11m0-11-11 11"/>
                 <path class="generate-progress" d="M10 3a7 7 0 1 1-7 7"/>
@@ -435,8 +484,9 @@
               </svg>
               <span id="generate-label">Generate image</span>
             </button>
-            <div class="compose-meta" data-panel-only="generation edit qwen i2i character character-swap pruna video">
-              <span class="quiet" id="prompt-count">0 characters</span><kbd id="generate-shortcut-hint">Ctrl + Enter</kbd>
+            <div class="compose-meta">
+              <span class="quiet" id="generate-hint" role="status" hidden></span>
+              <span class="quiet" id="prompt-count" data-panel-only="generation edit qwen i2i character character-swap pruna video">0 characters</span><kbd id="generate-shortcut-hint">Ctrl + Enter</kbd>
             </div>
           </div>
           <div id="form-error" class="error-message" role="alert" hidden></div>
@@ -451,15 +501,15 @@
           </div>
           <div class="inspector-header">
             <h2 id="inspector-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tune"/></svg>Settings</h2>
-            <nav class="inspector-nav" role="tablist" aria-label="Settings sections" data-panel-only="generation edit qwen i2i character character-swap pruna video">
+            <nav class="inspector-nav" role="tablist" aria-label="Settings sections" data-panel-only="generation edit qwen i2i character character-swap pruna video video-edit">
               <button type="button" id="inspector-tab-input" role="tab" aria-controls="inspector-panel-input" aria-selected="false" tabindex="-1" data-inspector-target="input" data-panel-only="video" hidden>Input</button>
               <button type="button" id="inspector-tab-settings" role="tab" aria-controls="inspector-panel-settings" aria-selected="true" tabindex="0" data-inspector-target="settings">Settings</button>
-              <button type="button" id="inspector-tab-loras" role="tab" aria-controls="inspector-panel-loras" aria-selected="false" tabindex="-1" data-inspector-target="loras" data-panel-only="generation edit qwen i2i character character-swap pruna video"><span>LoRAs</span></button>
+              <button type="button" id="inspector-tab-loras" role="tab" aria-controls="inspector-panel-loras" aria-selected="false" tabindex="-1" data-inspector-target="loras" data-panel-only="generation edit qwen i2i character character-swap pruna video video-edit"><span>LoRAs</span></button>
               <button type="button" id="inspector-tab-enhance" role="tab" aria-controls="inspector-panel-enhance" aria-selected="false" tabindex="-1" data-inspector-target="enhance" data-panel-only="generation edit qwen video" hidden><span>Enhance</span></button>
               <button type="button" id="inspector-tab-mask" role="tab" aria-controls="inspector-panel-mask" aria-selected="false" tabindex="-1" data-inspector-target="mask" data-panel-only="edit qwen" hidden><span>Mask</span></button>
               <button type="button" id="inspector-tab-character" role="tab" aria-controls="inspector-panel-character" aria-selected="false" tabindex="-1" data-inspector-target="character" hidden>Character</button>
               <button type="button" id="inspector-tab-refmod" role="tab" aria-controls="inspector-panel-refmod" aria-selected="false" tabindex="-1" data-inspector-target="refmod" data-panel-only="pruna video" hidden><span>RefMod</span></button>
-              <button type="button" id="inspector-tab-advanced" role="tab" aria-controls="inspector-panel-advanced" aria-selected="false" tabindex="-1" data-inspector-target="advanced" data-panel-only="generation edit qwen i2i character pruna video">Advanced</button>
+              <button type="button" id="inspector-tab-advanced" role="tab" aria-controls="inspector-panel-advanced" aria-selected="false" tabindex="-1" data-inspector-target="advanced" data-panel-only="generation edit qwen i2i character pruna video video-edit">Advanced</button>
             </nav>
           </div>
           <div class="inspector-content">
@@ -497,7 +547,7 @@
                     <input id="video-image-file" type="file" accept="image/*,.heic,.heif,.hif" hidden>
                     <button id="video-image-pick" class="image-input" type="button" aria-label="Choose video first frame" aria-describedby="video-image-help">
                       <img id="video-thumbnail" alt="First frame" hidden>
-                      <span class="video-drop-content" id="video-image-placeholder"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><use href="#heading-image"/></svg><span><strong>Attach image</strong><small id="video-image-help">Drop, paste or browse</small></span></span>
+                      <span class="video-drop-content" id="video-image-placeholder"><svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><use href="#heading-image"/></svg><span><strong>Choose an image</strong><small id="video-image-help">Drop or paste here</small></span></span>
                     </button>
                     <p id="video-source-name" class="input-hint" role="status"></p>
                     <div class="section-heading last-frame-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-image"/></svg>Last frame <small class="quiet">Optional</small></h2><button id="last-frame-remove" type="button" class="text-button" hidden>Remove</button></div>
@@ -527,6 +577,7 @@
                   <div class="post-stack-header">
                     <h2 id="post-stack-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>Effects</h2>
                     <span class="quiet">Top to bottom</span>
+                    <button id="post-undo" type="button" class="text-button" hidden>Undo reset</button>
                     <button id="post-reset" type="button" class="preset-cancel heading-with-icon" title="Reset Post Processing settings"><svg class="heading-icon" aria-hidden="true"><use href="#heading-restart"/></svg>Reset settings</button>
                   </div>
                   <div class="post-effects">
@@ -830,6 +881,122 @@
                 </section>
               </div>
               <section id="inspector-panel-settings" role="tabpanel" aria-labelledby="inspector-tab-settings" data-inspector-panel="settings">
+                <section class="form-section settings-section" data-panel-only="video-edit" hidden>
+                  <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-video"/></svg>Clip</h2></div>
+                  <div class="ve-fields">
+                    <div id="ve-trim" hidden>
+                      <div class="ve-trim-tools">
+                        <button type="button" id="ve-play" title="Play selection" aria-label="Play selection">
+                          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5 13 8 4 13.5Z"/><path d="M3 3h4v10H3zm6 0h4v10H9z"/></svg>
+                        </button>
+                        <span><strong id="ve-length"></strong> selected</span>
+                        <button type="button" id="ve-all" class="text-button">Select all</button>
+                      </div>
+                      <div id="ve-strip">
+                        <canvas id="ve-frames" aria-hidden="true"></canvas>
+                        <div id="ve-region" title="Drag to move the selection">
+                          <div role="slider" tabindex="0" id="ve-in" aria-label="Clip start"></div>
+                          <div role="slider" tabindex="0" id="ve-out" aria-label="Clip end"></div>
+                        </div>
+                        <i id="ve-head" aria-hidden="true"></i>
+                      </div>
+                      <div class="ve-scale" aria-hidden="true"><span>0:00</span><i></i><span id="ve-total"></span></div>
+                    </div>
+                    <div class="fields two" id="ve-times">
+                      <label>Start (s)<input id="ve-start" type="number" min="0" max="86400" step="0.01"></label>
+                      <label>End (s)<input id="ve-end" type="number" min="1" step="0.01"></label>
+                    </div>
+                    <p class="input-hint" id="ve-clip-info" role="status"></p>
+                    <label><span id="ve-resolution-label">Resolution</span><select data-setting="resolution"><option>480p</option><option>576p</option><option>736p</option><option>768p</option><option>1080p</option></select></label>
+                    <div class="module-heading" id="ve-detail" title="Keep the original video outside the H3 edit." hidden>
+                      <h3 class="heading-with-icon" id="ve-detail-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>Keep original detail</h3>
+                      <label class="switch"><input type="checkbox" role="switch" id="ve-detail-enabled" data-setting="keepOriginalDetail" aria-labelledby="ve-detail-title" aria-describedby="ve-output-info"><span></span></label>
+                    </div>
+                    <p class="input-hint" id="ve-output-info">Original audio · 24 fps · Source aspect ratio</p>
+                    <div class="module-heading" id="ve-faces" title="Keep detected faces from the original video." hidden>
+                      <h3 class="heading-with-icon" id="ve-faces-title"><svg class="heading-icon" aria-hidden="true"><use href="#heading-person"/></svg>Protect faces</h3>
+                      <label class="switch"><input type="checkbox" role="switch" id="ve-faces-enabled" data-setting="protectFaces" aria-labelledby="ve-faces-title" aria-describedby="ve-faces-hint"><span></span></label>
+                    </div>
+                    <p class="input-hint" id="ve-faces-hint" hidden></p>
+                  </div>
+                </section>
+                <section class="form-section settings-section" data-panel-only="video-edit" hidden>
+                  <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-mask"/></svg>Tracking</h2></div>
+                  <div class="ve-fields">
+                    <fieldset class="segment-control" id="ve-tracking-speed">
+                      <legend>Speed</legend>
+                      <div class="segment-options">
+                        <label title="Detect every 8 frames"><input type="radio" name="ve-tracking-speed" data-setting="trackingSpeed" value="fast"><span>Fast</span></label>
+                        <label title="Detect every 4 frames"><input type="radio" name="ve-tracking-speed" data-setting="trackingSpeed" value="balanced"><span>Balanced</span></label>
+                        <label title="Detect every 2 frames"><input type="radio" name="ve-tracking-speed" data-setting="trackingSpeed" value="quality"><span>Quality</span></label>
+                        <label title="Detect every frame"><input type="radio" name="ve-tracking-speed" data-setting="trackingSpeed" value="maximum"><span>Maximum</span></label>
+                      </div>
+                    </fieldset>
+                    <p class="input-hint" id="ve-track-hint"></p>
+                    <p class="input-hint" id="ve-cache" hidden></p>
+                    <div class="ve-track-actions">
+                      <button class="workspace-jump" type="button" id="ve-find">Find people</button>
+                      <button class="text-button" type="button" id="ve-recalculate" title="Ignore cached tracking and run SAM again">Recalculate</button>
+                    </div>
+                    <div class="progress-track" id="ve-progress" aria-hidden="true" hidden><div></div></div>
+                    <p class="input-hint" role="status" id="ve-track-status" hidden></p>
+                    <div id="ve-track-player" hidden>
+                      <div id="ve-track-view" hidden>
+                        <div id="ve-track-stage">
+                          <video id="ve-tracks" aria-label="Tracked subjects with numbered masks" controls playsinline muted></video>
+                          <canvas id="ve-object-overlay" aria-hidden="true" hidden></canvas>
+                          <canvas id="ve-margin-overlay" aria-hidden="true" hidden></canvas>
+                        </div>
+                        <div class="ve-trim-tools" id="ve-object-controls" hidden>
+                          <button type="button" id="ve-track-play" aria-label="Play tracking preview" title="Play tracking preview">
+                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5 13 8 4 13.5Z"/><path d="M3 3h4v10H3zm6 0h4v10H9z"/></svg>
+                          </button>
+                          <input type="range" min="0" step="1" value="0" id="ve-track-seek" aria-label="Tracking frame">
+                          <span id="ve-track-time"></span>
+                          <button type="button" id="ve-track-expand" aria-label="Toggle fullscreen" title="Toggle fullscreen"><svg class="heading-icon" aria-hidden="true"><use href="#heading-expand"/></svg></button>
+                        </div>
+                      </div>
+                    </div>
+                    <div id="ve-objects" hidden>
+                      <div class="ve-trim-tools"><strong id="ve-object-action">Objects to edit</strong><span id="ve-object-count" role="status"></span></div>
+                      <div id="ve-object-list" title="Select objects here or in the preview." role="group" aria-labelledby="ve-object-action"></div>
+                      <p class="input-hint" id="ve-object-hint" hidden></p>
+                    </div>
+                    <div id="ve-assignments" class="ve-fields" hidden></div>
+                    <div class="slider-field" id="ve-margin">
+                      <label for="ve-margin-range" title="Cyan marks the margin. Lighter shading follows motion. H3 may extend the mask.">Mask margin (px)<span id="ve-margin-hint" hidden><span class="sr-only">Cyan marks the margin. Lighter shading follows motion. H3 may extend the mask.</span></span></label>
+                      <input id="ve-margin-range" type="range" min="0" max="120" step="1" data-setting="margin" aria-describedby="ve-margin-hint">
+                      <input type="number" aria-label="Mask margin in pixels" min="0" max="120" step="1" data-setting="margin" required>
+                    </div>
+                  </div>
+                </section>
+                <section class="form-section settings-section" data-panel-only="video-edit" id="ve-upscale" hidden>
+                  <div class="section-heading">
+                    <h2 class="heading-with-icon" id="ve-upscale-title" title="Use NVIDIA RTX VSR on the edited area."><svg class="heading-icon" aria-hidden="true"><use href="#heading-expand"/></svg>Upscale masked area</h2>
+                    <label class="switch"><input type="checkbox" role="switch" id="ve-upscale-enabled" data-setting="maskUpscale" aria-labelledby="ve-upscale-title" aria-describedby="ve-upscale-hint" aria-controls="ve-rtx-options"><span></span></label>
+                  </div>
+                  <div class="ve-fields">
+                    <fieldset class="segment-control" id="ve-rtx-options" hidden>
+                      <legend>RTX quality</legend>
+                      <div class="segment-options">
+                        <label><input type="radio" name="ve-rtx-quality" data-setting="rtxQuality" value="LOW"><span>Low</span></label>
+                        <label><input type="radio" name="ve-rtx-quality" data-setting="rtxQuality" value="MEDIUM"><span>Medium</span></label>
+                        <label><input type="radio" name="ve-rtx-quality" data-setting="rtxQuality" value="HIGH"><span>High</span></label>
+                        <label><input type="radio" name="ve-rtx-quality" data-setting="rtxQuality" value="ULTRA"><span>Ultra</span></label>
+                      </div>
+                    </fieldset>
+                    <p class="input-hint" id="ve-upscale-hint" role="status"></p>
+                  </div>
+                </section>
+                <section class="form-section settings-section" data-panel-only="video-edit" hidden>
+                  <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tune"/></svg>Sampling</h2></div>
+                  <div class="ve-fields">
+                    <label>Steps<input type="number" min="1" max="100" data-setting="steps" required></label>
+                    <div class="slider-field"><label for="ve-sparse">Sparse ratio</label><input id="ve-sparse" data-setting="sparseRatio" type="range" min="0" max="0.95" step="0.05"><input aria-label="Video edit sparse ratio value" data-setting="sparseRatio" type="number" min="0" max="0.95" step="0.05"></div>
+                    <p class="input-hint" id="ve-sparse-hint"></p>
+                    <p id="ve-model-status" class="error-message" role="alert" hidden></p>
+                  </div>
+                </section>
                 <section class="form-section settings-section" data-panel-only="character" hidden>
                   <div class="section-heading">
                     <h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-reference"/></svg>Source</h2>
@@ -1081,7 +1248,7 @@
                     <p class="input-hint" id="video-unload-h3-hint"></p>
                   </div>
                 </section>
-                <section class="form-section settings-section" data-panel-only="generation edit qwen i2i character character-swap pruna video">
+                <section class="form-section settings-section" data-panel-only="generation edit qwen i2i character character-swap pruna video video-edit">
                   <div class="section-heading"><h2 id="seed-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#seed-dice-icon"/></svg><span class="heading-label">Seed</span></h2></div>
                   <div class="seed-row settings-seed"><label class="seed-field"><span class="sr-only">Seed</span><input data-setting="seed" id="seed" type="number" min="0" max="9007199254740991" step="1" aria-labelledby="seed-title" required></label><label class="seed-switch" title="Randomize seed"><svg aria-hidden="true"><use href="#seed-dice-icon"/></svg><span class="switch"><input type="checkbox" role="switch" aria-label="Randomize seed" data-setting="randomSeed"><span></span></span></label></div>
                 </section>
@@ -1253,7 +1420,7 @@
                 </section>
               </section>
               <section id="inspector-panel-loras" role="tabpanel" aria-labelledby="inspector-tab-loras" data-inspector-panel="loras" hidden>
-                <section class="form-section lora-section" data-panel-only="generation edit qwen i2i character character-swap pruna video">
+                <section class="form-section lora-section" data-panel-only="generation edit qwen i2i character character-swap pruna video video-edit">
                   <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg><span class="heading-label">LoRAs <span class="count-badge" id="lora-count">0</span></span></h2><button class="text-button" type="button" id="add-lora"><span aria-hidden="true">＋</span> Add</button></div>
                   <div class="lora-presets">
                     <label class="sr-only" for="lora-preset">LoRA preset</label>
@@ -1265,6 +1432,32 @@
                 </section>
               </section>
               <section id="inspector-panel-advanced" role="tabpanel" aria-labelledby="inspector-tab-advanced" data-inspector-panel="advanced" hidden>
+                <div class="advanced-settings" data-panel-only="video-edit" hidden>
+                  <section class="form-section advanced-group">
+                    <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tune"/></svg>Segments</h2></div>
+                    <div class="advanced-fields">
+                      <label>Maximum length<select data-setting="segmentSeconds" id="ve-segment-length">
+                        <option value="6">6 seconds</option><option value="8">8 seconds</option><option value="10">10 seconds</option>
+                        <option value="12">12 seconds</option><option value="15">15 seconds</option>
+                      </select></label>
+                      <p class="input-hint">Longer segments reduce overlap and use more VRAM. If GPU memory runs out, Arcshift retries with shorter segments down to 6 seconds.</p>
+                    </div>
+                  </section>
+                  <section class="form-section advanced-group">
+                    <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-model"/></svg>Models</h2></div>
+                    <div class="advanced-fields" id="ve-models">
+                      <label>H3 REF2VA<select data-setting="model"></select></label>
+                      <label>H3 text encoder<select data-setting="textEncoder"></select></label>
+                      <label>Video VAE<select data-setting="vae"></select></label>
+                      <label>Audio VAE<select data-setting="audioVae"></select></label>
+                      <label>Visual describer<select data-setting="vision"></select></label>
+                      <label>Tracking checkpoint<select data-setting="sam"></select></label>
+                    </div>
+                  </section>
+                  <footer class="form-section advanced-actions">
+                    <button id="ve-reset" class="workspace-jump advanced-reset-button" type="button"><svg class="heading-icon" aria-hidden="true"><use href="#heading-restart"/></svg>Reset video edit settings</button>
+                  </footer>
+                </div>
                 <div class="advanced-settings" id="pruna-advanced" data-panel-only="pruna" hidden>
                   <section class="form-section advanced-group">
                     <div class="section-heading"><h2 class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-model"/></svg>Models</h2></div>
@@ -1346,7 +1539,7 @@
           <div class="preview-heading">
             <div><span class="monitor-icon" aria-hidden="true"></span><h2>Preview</h2><span class="elapsed" id="elapsed" role="timer" aria-label="Generation time" title="Generation time, excluding queue, approval and final saving" hidden></span><span id="preview-media-info" class="media-info" hidden></span></div>
             <div class="preview-actions">
-              <div class="completion-sound"><span>Sound</span><label class="switch"><input id="completion-sound" type="checkbox" aria-label="Completion sound" title="Play a sound when an image is ready for approval."><span></span></label></div>
+              <div class="completion-sound"><span>Sound</span><label class="switch"><input id="completion-sound" type="checkbox" aria-label="Completion sound" title="Play a sound when a result needs review or is saved automatically."><span></span></label></div>
               <label id="compare-toggle-control" class="compare-toggle" hidden>
                 <span>Compare</span>
                 <span class="switch"><input id="compare-toggle" type="checkbox" role="switch" aria-label="Compare before and after" aria-controls="preview-comparison viewer-comparison" checked><span aria-hidden="true"></span></span>
@@ -1382,6 +1575,7 @@
             <div id="result-error" class="error-message" role="alert" hidden></div>
             <div class="job-status" id="job-status" role="status" aria-live="polite"></div>
             <div class="progress-track" id="progress-track" hidden><div id="progress-fill"></div></div>
+            <details id="ve-timings" class="input-hint" hidden><summary></summary><p></p></details>
             <div class="review-toolbar" id="review-toolbar" role="group" aria-label="Preview actions" hidden>
               <button type="button" class="preview-secondary" id="open-soundtrack" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 8v4m4-8v12m4-14v16m4-12v8m4-6v4"/></svg>Enhance audio</button>
               <div class="segment-options" id="compare-audio" role="radiogroup" aria-label="Compare audio" hidden>
@@ -1399,6 +1593,7 @@
             <div id="send-preview-options" class="send-preview-options" popover role="group" aria-label="Send preview to">
               <button id="send-to-edit" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m4 13 9-9 3 3-9 9-4 1Zm7-7 3 3"/></svg>Image Edit</button>
               <button id="send-to-video" type="button" hidden><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="2.5" y="4.5" width="11" height="11" rx="2"/><path d="m13.5 8 4-2.5v9l-4-2.5"/></svg>Video Generation (I2VA)</button>
+              <button id="send-to-video-edit" type="button" hidden><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m4 13 9-9 3 3-9 9-4 1Zm7-7 3 3"/></svg>Video Edit</button>
               <button id="send-to-post" type="button"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14M7 3v4m6 1v4m-6 1v4"/></svg>Post Processing</button>
             </div>
             <div class="result-footer"><span id="result-note"></span><button type="button" class="text-button" id="cancel" hidden>Cancel generation</button></div>
@@ -1454,9 +1649,9 @@
           </div>
           <header class="queue-summary">
             <h2 class="queue-summary-title heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-queue"/></svg>Queue <span class="count-badge" id="queue-count">0</span></h2>
-            <label class="queue-auto-approve" id="queue-auto-approve-control" title="Automatically approve and save new image jobs in all workspaces.">
+            <label class="queue-auto-approve" id="queue-auto-approve-control" title="Automatically save new images and videos. Replacing an original always requires review.">
               <span>Auto approve</span>
-              <span class="switch"><input id="queue-auto-approve" type="checkbox" role="switch" disabled><span aria-hidden="true"></span></span>
+              <span class="switch"><input id="queue-auto-approve" type="checkbox" role="switch" aria-description="Save new images and videos automatically. Replacing an original requires manual approval. Sequence Builder has its own setting." disabled><span aria-hidden="true"></span></span>
             </label>
             <span class="queue-summary-state" id="queue-summary-state" role="status" hidden></span>
             <button type="button" class="text-button" id="clear-queue" title="Clear recent saves and failed jobs. Files and active jobs are kept." hidden>Clear queue</button>
@@ -1466,8 +1661,8 @@
           <section class="queue-history" id="queue-history" aria-labelledby="queue-history-title" hidden>
             <h3 id="queue-history-title">Recent saves</h3>
             <ol class="queue-history-list" id="queue-history-list"></ol>
-            <p class="sr-only" id="queue-history-message" role="status"></p>
           </section>
+          <p class="sr-only" id="queue-history-message" role="status"></p>
         </section>
       </div>
     </main>
@@ -1633,6 +1828,7 @@
     </li>
   </template>
   <dialog id="setup-dialog" class="setup-dialog" data-step="connection" aria-labelledby="setup-title" aria-describedby="setup-description">
+    <button id="setup-close" type="button" class="text-button" aria-label="Close setup" hidden>×</button>
     <div class="setup-layout">
       <div class="setup-visual">
         <div class="setup-studio" aria-hidden="true"></div>
@@ -1652,12 +1848,13 @@
           <ol class="setup-journey" aria-label="Setup progress">
             <li data-setup-step="connection" aria-current="step">Connection</li>
             <li data-setup-step="hardware">System check</li>
-            <li data-setup-step="models">Image generation</li>
-            <li data-setup-step="edit">Image edit</li>
-            <li data-setup-step="video">Video generation</li>
+            <li data-setup-step="goals">Workspaces</li>
+            <li data-setup-step="models">Models &amp; nodes</li>
+            <li data-setup-step="optional">Optional features</li>
             <li data-setup-step="loras">LoRA folders</li>
             <li data-setup-step="storage">Storage</li>
             <li data-setup-step="theme">Theme</li>
+            <li data-setup-step="summary">Summary</li>
           </ol>
         </div>
       </div>
@@ -1695,12 +1892,30 @@
         <p id="setup-hardware-status" class="setup-step-status" role="status"></p>
         <div class="setup-step-actions">
           <button id="setup-hardware-retry" type="button" class="text-button" hidden>Check again</button>
-          <button id="setup-hardware-continue" type="button" class="accept-button" disabled>Continue to Image Generation <span aria-hidden="true">→</span></button>
+          <button id="setup-hardware-continue" type="button" class="accept-button" disabled>Choose workspaces <span aria-hidden="true">→</span></button>
+        </div>
+      </section>
+      <section class="setup-panel setup-next-panel" id="setup-goals" aria-labelledby="setup-goals-title" hidden>
+        <h3 id="setup-goals-title" tabindex="-1">What would you like to do?</h3>
+        <p id="setup-goals-description">Pick one or more. Add others later in Settings.</p>
+        <fieldset id="setup-goal-options">
+          <legend class="sr-only">Choose workspaces</legend>
+          <label><input type="checkbox" value="generation"><span><strong>Generate images</strong><small>Krea 2, Image 2 Image and H3</small></span></label>
+          <label><input type="checkbox" value="edit"><span><strong>Edit images</strong><small>Qwen, Klein and H3</small></span></label>
+          <label><input type="checkbox" value="character"><span><strong>Create characters</strong><small>Photo Remix and Character Swap</small></span></label>
+          <label><input type="checkbox" value="video"><span><strong>Generate videos</strong><small>Text, frames and references</small></span></label>
+          <label><input type="checkbox" value="video-edit"><span><strong>Edit videos</strong><small>Track people, objects and scenes</small></span></label>
+          <label><input type="checkbox" value="post"><span><strong>Enhance images and videos</strong><small>Upscale, color and audio effects</small></span></label>
+        </fieldset>
+        <p id="setup-goals-status" class="setup-step-status" role="status"></p>
+        <div class="setup-step-actions setup-model-footer">
+          <button id="setup-goals-back" type="button" class="text-button"><span aria-hidden="true">←</span>System check</button>
+          <button id="setup-goals-continue" type="button" class="accept-button">Review requirements <span aria-hidden="true">→</span></button>
         </div>
       </section>
       <section class="setup-panel setup-next-panel" id="setup-models" aria-labelledby="setup-models-title" hidden>
-        <h3 id="setup-models-title" tabindex="-1">Image generation</h3>
-        <p id="setup-models-description">Choose the workflows you want to set up and review their models and ComfyUI nodes.</p>
+        <h3 id="setup-models-title" tabindex="-1">Models &amp; nodes</h3>
+        <p id="setup-models-description">Shared files count once toward your download.</p>
         <div id="setup-model-packs" class="setup-model-packs"></div>
         <p id="setup-models-status" class="setup-step-status" role="status"></p>
         <div class="setup-model-tools">
@@ -1711,8 +1926,30 @@
           <button id="setup-models-download" class="text-button" type="button" hidden><svg class="heading-icon" aria-hidden="true"><use href="#heading-input"/></svg><span data-label>Simulate download</span></button>
         </div>
         <div class="setup-step-actions setup-model-footer">
-          <button id="setup-models-back" type="button" class="text-button"><span aria-hidden="true">←</span><span data-label>System check</span></button>
-          <button id="setup-models-continue" type="button" class="accept-button" disabled><span data-label>Continue</span><span aria-hidden="true">→</span></button>
+          <button id="setup-models-back" type="button" class="text-button"><span aria-hidden="true">←</span>Workspaces</button>
+          <button id="setup-models-skip" type="button" class="text-button" hidden>Set up later</button>
+          <button id="setup-models-continue" type="button" class="accept-button" disabled>Continue <span aria-hidden="true">→</span></button>
+        </div>
+      </section>
+      <section class="setup-panel setup-next-panel" id="setup-optional" aria-labelledby="setup-optional-title" hidden>
+        <h3 id="setup-optional-title" tabindex="-1">Optional features</h3>
+        <p id="setup-optional-description">These extra nodes are optional. Some effects also need their own models.</p>
+        <div id="setup-extras" class="setup-model-packs"></div>
+        <div id="setup-lm" class="setup-model-pack">
+          <div class="setup-model-header">
+            <div class="setup-model-summary"><strong class="setup-model-name">LM Studio</strong><small class="setup-model-meta">Use a local language model for prompts and image descriptions.</small></div>
+            <button type="button" class="text-button" id="setup-lm-check">Check connection</button>
+          </div>
+          <p id="setup-lm-status" class="setup-step-status" role="status" hidden></p>
+        </div>
+        <p id="setup-optional-status" class="setup-step-status" role="status"></p>
+        <div class="setup-model-tools">
+          <button id="setup-optional-check" type="button" class="text-button">Check again</button>
+          <button id="setup-optional-restart" type="button" class="text-button" hidden>Restart and check</button>
+        </div>
+        <div class="setup-step-actions setup-model-footer">
+          <button id="setup-optional-back" type="button" class="text-button"><span aria-hidden="true">←</span>Models &amp; nodes</button>
+          <button id="setup-optional-continue" type="button" class="accept-button">Continue <span aria-hidden="true">→</span></button>
         </div>
       </section>
       <section class="setup-panel setup-next-panel" id="setup-loras" aria-labelledby="setup-loras-title" hidden>
@@ -1740,7 +1977,7 @@
           </fieldset>
           <p id="setup-loras-status" class="setup-step-status" role="status" hidden></p>
           <div class="setup-step-actions setup-model-footer">
-            <button id="setup-loras-back" type="button" class="text-button"><span aria-hidden="true">←</span>Video generation</button>
+            <button id="setup-loras-back" type="button" class="text-button"><span aria-hidden="true">←</span>Optional features</button>
             <button id="setup-loras-continue" type="submit" class="accept-button">Continue to Inputs &amp; outputs <span aria-hidden="true">→</span></button>
           </div>
         </form>
@@ -1771,6 +2008,7 @@
                   <option value="i2i">Image 2 Image</option>
                   <option value="character">Character</option>
                   <option value="video">Video Generation</option>
+                  <option value="video-edit">Video Edit</option>
                   <option value="post">Post Processing</option>
                 </select>
               </label>
@@ -1792,7 +2030,7 @@
           <datalist id="setup-storage-output-suggestions"></datalist>
           <p id="setup-storage-status" class="setup-step-status" role="status" hidden></p>
           <div class="setup-step-actions setup-model-footer">
-            <button id="setup-storage-back" type="button" class="text-button"><span aria-hidden="true">←</span>LoRA folders</button>
+            <button id="setup-storage-back" type="button" class="text-button"><span aria-hidden="true">←</span><span data-label>LoRA folders</span></button>
             <button id="setup-storage-continue" type="submit" class="accept-button">Continue to Theme <span aria-hidden="true">→</span></button>
           </div>
         </form>
@@ -1819,9 +2057,22 @@
           <p id="setup-theme-status" class="setup-step-status" role="status" hidden></p>
           <div class="setup-step-actions setup-model-footer">
             <button id="setup-theme-back" type="button" class="text-button"><span aria-hidden="true">←</span>Storage</button>
-            <button id="setup-theme-continue" type="submit" class="accept-button">Open workspace <span aria-hidden="true">→</span></button>
+            <button id="setup-theme-continue" type="submit" class="accept-button">Review setup <span aria-hidden="true">→</span></button>
           </div>
         </form>
+      </section>
+      <section class="setup-panel setup-next-panel" id="setup-summary" aria-labelledby="setup-summary-title" hidden>
+        <h3 id="setup-summary-title" tabindex="-1">Your workspaces</h3>
+        <p id="setup-summary-description">Choose where to start. You can reopen setup from Settings at any time.</p>
+        <div id="setup-results" class="setup-model-packs"></div>
+        <p id="setup-summary-status" class="setup-step-status" role="status"></p>
+        <div class="setup-model-tools">
+          <button id="setup-summary-review" class="text-button" type="button">Review requirements</button>
+        </div>
+        <div class="setup-step-actions setup-model-footer">
+          <button id="setup-summary-back" type="button" class="text-button"><span aria-hidden="true">←</span>Theme</button>
+          <button id="setup-summary-open" type="button" class="accept-button" disabled>Open workspace <span aria-hidden="true">→</span></button>
+        </div>
       </section>
     </div>
   </dialog>
@@ -2423,6 +2674,7 @@
         <button id="app-settings-tab-general" type="button" role="tab" aria-selected="true" aria-controls="app-settings-general" autofocus><svg class="heading-icon" aria-hidden="true"><use href="#heading-tune"/></svg>General</button>
         <button id="app-settings-tab-appearance" type="button" role="tab" aria-selected="false" aria-controls="app-settings-appearance" tabindex="-1"><svg class="heading-icon" aria-hidden="true"><use href="#heading-tone"/></svg>Appearance</button>
         <button id="app-settings-tab-comfy" type="button" role="tab" aria-selected="false" aria-controls="app-settings-comfy" tabindex="-1"><svg class="heading-icon" aria-hidden="true"><use href="#heading-chip"/></svg>ComfyUI</button>
+        <button id="app-settings-tab-queue" type="button" role="tab" aria-selected="false" aria-controls="app-settings-queue" tabindex="-1"><svg class="heading-icon" aria-hidden="true"><use href="#heading-queue"/></svg>Queue &amp; notifications</button>
         <button id="app-settings-tab-models" type="button" role="tab" aria-selected="false" aria-controls="app-settings-models" tabindex="-1"><svg class="heading-icon" aria-hidden="true"><use href="#heading-model"/></svg>Models</button>
         <button id="app-settings-tab-loras" type="button" role="tab" aria-selected="false" aria-controls="app-settings-loras" tabindex="-1"><svg class="heading-icon" aria-hidden="true"><use href="#heading-layers"/></svg>LoRA folders</button>
         <button id="app-settings-tab-storage" type="button" role="tab" aria-selected="false" aria-controls="app-settings-storage" tabindex="-1"><svg class="heading-icon" aria-hidden="true"><use href="#heading-folder"/></svg>Inputs &amp; outputs</button>
@@ -2430,49 +2682,11 @@
       <div class="app-settings-content">
         <section id="app-settings-general" class="app-settings-panel" role="tabpanel" aria-labelledby="app-settings-tab-general" tabindex="0">
           <h3 class="app-settings-section-title">General</h3>
-          <label class="app-settings-option">
-            <svg class="heading-icon" aria-hidden="true"><use href="#heading-grid"/></svg>
-            <span class="app-settings-option-label">
-              <strong id="app-settings-startup-workspace-label">Startup workspace</strong>
-              <span id="app-settings-startup-workspace-description">Choose which workspace opens when you launch Arcshift.</span>
-            </span>
-            <select id="app-settings-startup-workspace" aria-labelledby="app-settings-startup-workspace-label" aria-describedby="app-settings-startup-workspace-description">
-              <option value="generation">Image Generation</option>
-              <option value="last">Last used</option>
-            </select>
-          </label>
-          <label class="app-settings-option">
-            <svg class="heading-icon" aria-hidden="true"><use href="#heading-timing"/></svg>
-            <span class="app-settings-option-label">
-              <strong id="app-settings-remember-inputs-label">Remember prompts and inputs</strong>
-              <span id="app-settings-remember-inputs-description">Restore your prompts and attached media when you reopen Arcshift, and include prompts in recent saves.</span>
-            </span>
-            <span class="switch"><input id="app-settings-remember-inputs" type="checkbox" role="switch" aria-labelledby="app-settings-remember-inputs-label" aria-describedby="app-settings-remember-inputs-description" checked><span aria-hidden="true"></span></span>
-          </label>
-          <label class="app-settings-option">
-            <svg class="heading-icon" aria-hidden="true"><use href="#heading-text"/></svg>
-            <span class="app-settings-option-label">
-              <strong id="app-settings-save-output-metadata-label">Save output metadata</strong>
-              <span id="app-settings-save-output-metadata-description">Embed Arcshift’s prompts and workflow details in new output files.</span>
-            </span>
-            <span class="switch"><input id="app-settings-save-output-metadata" type="checkbox" role="switch" aria-labelledby="app-settings-save-output-metadata-label" aria-describedby="app-settings-save-output-metadata-description" checked><span aria-hidden="true"></span></span>
-          </label>
-          <label class="app-settings-option">
-            <svg class="heading-icon" aria-hidden="true"><use href="#heading-queue"/></svg>
-            <span class="app-settings-option-label">
-              <strong id="app-settings-simplify-queue-label">Simplify queue</strong>
-              <span id="app-settings-simplify-queue-description">Show only active jobs. Recent saves stay in your history.</span>
-            </span>
-            <span class="switch"><input id="app-settings-simplify-queue" type="checkbox" role="switch" aria-labelledby="app-settings-simplify-queue-label" aria-describedby="app-settings-simplify-queue-description"><span aria-hidden="true"></span></span>
-          </label>
-          <label class="app-settings-option">
-            <svg class="heading-icon" aria-hidden="true"><use href="#heading-keyboard"/></svg>
-            <span class="app-settings-option-label">
-              <strong id="app-settings-generate-shortcut-label">Generate shortcut</strong>
-              <span id="app-settings-generate-shortcut-description">Queue a job with Ctrl + Enter or ⌘ + Enter.</span>
-            </span>
-            <span class="switch"><input id="app-settings-generate-shortcut" type="checkbox" role="switch" aria-labelledby="app-settings-generate-shortcut-label" aria-describedby="app-settings-generate-shortcut-description" checked><span aria-hidden="true"></span></span>
-          </label>
+          <div class="app-settings-option">
+            <svg class="heading-icon" aria-hidden="true"><use href="#heading-model"/></svg>
+            <span class="app-settings-option-label"><strong>Workspace setup</strong><span id="app-settings-wizard-hint">Add workflows or check your installed models and nodes.</span></span>
+            <button type="button" class="preset-cancel" id="app-settings-wizard" aria-describedby="app-settings-wizard-hint" disabled>Open setup</button>
+          </div>
         </section>
         <section id="app-settings-appearance" class="app-settings-panel" role="tabpanel" aria-labelledby="app-settings-tab-appearance" tabindex="0" hidden></section>
         <section id="app-settings-comfy" class="app-settings-panel" role="tabpanel" aria-labelledby="app-settings-tab-comfy" tabindex="0" hidden>
@@ -2487,6 +2701,7 @@
               <dt>Local address</dt><dd id="app-settings-comfy-url">—</dd>
             </dl>
           </div>
+          <div id="app-settings-memory"></div>
           <h4 class="app-settings-subheading">Hardware</h4>
           <dl class="app-settings-hardware" id="app-settings-hardware">
             <div><dt>Graphics</dt><dd data-app-hardware="gpu">—</dd></div>
@@ -2496,6 +2711,7 @@
             <div><dt>Free space for models</dt><dd data-app-hardware="disk">—</dd></div>
           </dl>
         </section>
+        <section id="app-settings-queue" class="app-settings-panel" role="tabpanel" aria-labelledby="app-settings-tab-queue" tabindex="0" hidden></section>
         <section id="app-settings-models" class="app-settings-panel" role="tabpanel" aria-labelledby="app-settings-tab-models" tabindex="0" hidden>
           <h3 class="app-settings-section-title">Models</h3>
         </section>
@@ -2509,6 +2725,40 @@
         <button id="app-settings-cancel" class="preset-cancel" type="button">Close</button>
         <button id="app-settings-save" class="accept-button" type="button" disabled>Save changes</button>
       </div>
+    </footer>
+  </dialog>
+  <dialog id="settings-discard" class="preset-dialog" aria-labelledby="settings-discard-title">
+    <form method="dialog">
+      <h2 id="settings-discard-title">Discard unsaved settings?</h2>
+      <div class="preset-dialog-actions">
+        <button type="submit" class="preset-cancel" value="keep" autofocus>Keep editing</button>
+        <button type="submit" class="deny-button" value="discard">Discard changes</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="update-dialog" class="preset-dialog" aria-labelledby="update-title" aria-describedby="update-status">
+    <header>
+      <img src="/favicon.svg" width="44" height="44" alt="">
+      <div>
+        <h2 id="update-title">Arcshift updates</h2>
+        <span id="update-version"></span>
+      </div>
+    </header>
+    <section id="update-notes" aria-labelledby="update-heading" hidden>
+      <div class="update-notes-heading">
+        <h3 id="update-heading">What’s new</h3>
+        <a id="update-release" target="_blank" rel="noopener noreferrer">Full release ↗</a>
+      </div>
+      <div id="update-changes" tabindex="0" role="region" aria-label="Release notes"></div>
+    </section>
+    <div id="update-status" role="status" aria-atomic="true">
+      <svg class="heading-icon" aria-hidden="true" viewBox="0 0 20 20"><path id="update-symbol"/></svg>
+      <span></span>
+    </div>
+    <footer class="preset-dialog-actions power-actions">
+      <a href="/github" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      <button id="update-close" type="button" class="preset-cancel" data-close="update-dialog" autofocus>Close</button>
+      <button id="update-action" type="button" class="accept-button">Check again</button>
     </footer>
   </dialog>
   <dialog id="shutdown-dialog" class="preset-dialog power-dialog" data-power-phase="ready" aria-labelledby="shutdown-title" aria-describedby="shutdown-message">

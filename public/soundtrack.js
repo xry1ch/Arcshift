@@ -1,6 +1,6 @@
 const $ = selector => document.querySelector(selector);
 
-export function setupSoundtrack({ api, queueJob, current, switchVersion }) {
+export function setupSoundtrack({ api, queueJob, autoApproveEnabled, current, switchVersion }) {
   const dialog = $("#soundtrack-dialog"), form = $("#soundtrack-form"), fields = form.elements;
   const error = $("#soundtrack-error");
   let sourceId;
@@ -35,7 +35,7 @@ export function setupSoundtrack({ api, queueJob, current, switchVersion }) {
     if (form.inert) return;
     form.inert = error.hidden = true;
     try {
-      const job = await api("/api/video/enhance-audio", { id: sourceId, level: fields.level.valueAsNumber / 100,
+      const job = await api("/api/video/enhance-audio", { id: sourceId, autoApprove: autoApproveEnabled(), level: fields.level.valueAsNumber / 100,
         followMotion: fields.mode.value === "motion", description: fields.description.value });
       dialog.close();
       queueJob(job);

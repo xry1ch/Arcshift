@@ -17,6 +17,21 @@ const VIDEO_EFFECTS = { deflicker: "Deflicker", interpolation: "Frame Interpolat
 const EFFECTS = { enhanceAudio: "Enhance audio", upscale: "Upscale", colors: "Image Processing", finish: "Photo Finish", ...VIDEO_EFFECTS, downgrade: "Low quality", watermark: "Watermark", transitions: "Start & end", optimize: "Optimize" };
 const compatible = (effect, media) => media === "image" ? !["enhanceAudio", "transitions", "optimize"].includes(effect) && !(effect in VIDEO_EFFECTS) : !["colors", "finish"].includes(effect);
 const activeEffects = (value) => Object.keys(EFFECTS).filter((effect) => value?.effects?.[effect] && compatible(effect, value.mediaType));
+export function resetPostSettings(current, defaults) {
+  const { mediaType } = current;
+  const reset = { ...structuredClone(defaults), mediaType };
+  const keep = mediaType === "image"
+    ? ["videoUpscaler", "rtxQuality", "videoBatch", "temporalOverlap", "audioLevel", "audioMode", "audioDescription",
+      "deflickerStrength", "targetFps", "shutterAngle", "grainAmount", "grade", "optimizePreset",
+      "startMode", "startSeconds", "startBlack", "startBlur", "endMode", "endSeconds", "endBlack", "endBlur"]
+    : ["colors", "finish", "imageUpscaler", "upscaleModel"];
+  for (const key of keep) reset[key] = current[key];
+  for (const effect of Object.keys(reset.effects)) {
+    if (!compatible(effect, mediaType)) reset.effects[effect] = current.effects[effect];
+  }
+  return reset;
+}
+
 const optimizeOnly = post => post.mediaType === "video" && post.effects.optimize && activeEffects(post).length === 1;
 export const postUpscaler = (post) => (post.mediaType === "video" ? post.videoUpscaler : post.imageUpscaler) ?? "seedvr2";
 export const usesPostSeed = (post) => post.effects.downgrade || (post.mediaType === "video" && (post.effects.filmGrain || post.effects.enhanceAudio)) || (post.effects.upscale && postUpscaler(post) === "seedvr2");
@@ -51,7 +66,7 @@ function upscaleSize(width, height, value) {
   return [w, h];
 }
 
-async function isVideoContainer(file) {
+export async function isVideoContainer(file) {
   const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const text = (start, end) => String.fromCharCode(...header.subarray(start, end));
   return header.length === 12 && (
@@ -126,7 +141,12 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
   const imageEffects = $("#post-image-effects");
   let busy = false, loaded = false, loadPromise, bootstrap;
   const config = () => getSettings()?.post;
-  const refreshGrade = createColorEditor(config, onChange);
+  let beforeReset;
+  function clearUndo() {
+    beforeReset = undefined;
+    $("#post-undo").hidden = true;
+  }
+  const refreshGrade = createColorEditor(config, () => { clearUndo(); onChange(); });
   const presets = $$("#post-model-presets input");
   const modelSelect = $("#post-upscale-model");
   let blocked = false;
@@ -282,8 +302,8 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     $("#post-replace-hint").textContent = !type ? (video ? "Only MP4 files can be replaced." : "Replacement supports PNG, JPEG and WebP.")
       : !supported ? "This browser can only save a copy."
       : checking ? "Confirm access to the original file…"
-      : overwrite.checked && optimizeOnly(value) ? "Replaces the original only if the saved file is smaller. Keep this tab open."
-      : overwrite.checked ? "Overwrites the original after approval. Keep this tab open."
+      : overwrite.checked && optimizeOnly(value) ? "Review required. Replaces only if smaller. Keep this tab open."
+      : overwrite.checked ? "Manual approval required to overwrite the original. Keep this tab open."
       : "The original stays unchanged.";
     $("#post-source-frame").hidden = !source;
     $("#post-source-image").hidden = !source || video;
@@ -406,7 +426,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       image.handle = await handle;
       if (image.bitmap && (Math.min(image.bitmap.width, image.bitmap.height) < 16 || image.bitmap.width * image.bitmap.height > 16_000_000)) { image.bitmap.close(); throw new Error("Choose an image between 16 pixels per side and 16 MP."); }
       if (versions[kind] !== version) { image.bitmap?.close(); return; }
-      if (kind !== "watermark") config().mediaType = kind;
+      if (kind !== "watermark") { clearUndo(); config().mediaType = kind; }
       replace(kind, { ...image, name: file.name || (kind === "video" ? "Video" : "Image") });
       syncValues(); onChange();
       try { await writeDraftAsset(`post-${kind}`, { blob: image.blob, name: file.name }); } catch { error("Arcshift storage is unavailable. This source is available for this session."); }
@@ -462,15 +482,36 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
     if (!isActive() || document.querySelector("dialog[open]")) return;
     const file = [...event.clipboardData.files].find(isImageFile); if (file) { event.preventDefault(); attach(file); }
   });
-  $("#post-reset").addEventListener("click", () => {
+  function applyPostSettings(value) {
     resetOverwrite();
-    getSettings().post = { ...structuredClone(bootstrap.defaults.post), mediaType: config().mediaType };
-    for (const row of effectRows) row.querySelector("details").open = false;
+    getSettings().post = value;
     renderUpscaleModels();
     syncValues(); refresh(); onChange();
+  }
+  $("#post-reset").addEventListener("click", () => {
+    beforeReset = config();
+    for (const row of effectRows) {
+      if (compatible(row.dataset.postEffect, beforeReset.mediaType)) row.querySelector("details").open = false;
+    }
+    applyPostSettings(resetPostSettings(beforeReset, bootstrap.defaults.post));
+    $("#post-undo").hidden = false;
+  });
+  $("#post-undo").addEventListener("click", () => {
+    applyPostSettings(beforeReset);
+    clearUndo();
+    $("#post-reset").focus();
   });
   return {
-    refresh, canProcess: () => !busy && !blocked && (!overwrite.checked || !!destination) && !!sources[config()?.mediaType] && activeEffects(config()).length > 0,
+    refresh,
+    requirement() {
+      if (busy) return "Preparing input…";
+      const value = config();
+      if (!value || !sources[value.mediaType]) return value?.mediaType === "video" ? "Choose a video" : "Choose an image";
+      if (!activeEffects(value).length) return "Enable an effect";
+      if (value.effects.watermark && !sources.watermark) return "Choose a watermark";
+      if (overwrite.checked && !destination) return "Allow file access";
+      return blocked ? "Check effect settings" : "";
+    },
     pauseSource: () => $("#post-source-video").pause(),
     replacement() {
       $("#post-replace-result").hidden = true;
@@ -524,6 +565,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       });
     },
     changed(path) {
+      clearUndo();
       if (path === "post.mediaType") { resetOverwrite(); $("#post-replace-result").hidden = true; error(); }
       if (path === "post.look") [config().blur, config().blockiness, config().noise, config().motion_smearing] = bootstrap.postFields.looks[config().look];
       const effect = effectRows.find((row) => path === `post.effects.${row.dataset.postEffect}`);
@@ -535,6 +577,7 @@ export function createPostMedia({ getSettings, isActive, onChange, onBusyChange,
       syncValues(); refresh();
     },
     render(data) {
+      clearUndo();
       bootstrap = data;
       if (destination && destination.kind !== config().mediaType) resetOverwrite();
       sliders("#post-colors", data.postFields.colors, "post.colors"); sliders("#post-low", data.postFields.low, "post");

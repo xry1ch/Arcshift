@@ -1,6 +1,7 @@
 import { findCharacterSwapModel } from "./character-swap.mjs";
 import {
-  CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_PACKS, isExactModelFile, matchesModelFile, modelPathKey,
+  CHARACTER_SWAP_PACK, EDIT_PACKS, GENERATION_PACKS, VIDEO_EDIT_PACK, VIDEO_PACKS, VIDEO_REFERENCE_PACK,
+  isExactModelFile, matchesModelFile, modelField, modelPathKey,
 } from "./onboarding-model-sources.mjs";
 
 const krea = { stage: "models", pack: GENERATION_PACKS.find(({ id }) => id === "krea2") };
@@ -13,15 +14,36 @@ const plans = new Map([
   ["pruna", h3Image],
   ["character-swap", { stage: "character-swap", pack: CHARACTER_SWAP_PACK, swap: true }],
   ["video", { stage: "video", pack: VIDEO_PACKS[0] }],
+  ["video-edit", { stage: "video-edit", pack: VIDEO_EDIT_PACK }],
 ]);
 
 const catalogFields = { model: "models", textEncoder: "textEncoders", vae: "vaes", audioVae: "audioVaes", lora: "loras" };
-const fileSettings = { diffusion_models: "model", text_encoders: "textEncoder", vae: "vae", loras: "lora" };
-const modelField = ({ folder, setting }) => setting || fileSettings[folder];
 const basename = (name) => modelPathKey(name).split("/").at(-1);
 
 export function workspaceModelPlan(panel) {
   return plans.get(panel);
+}
+
+// Keep alternatives together and show shared packs once, even across several goals.
+export const setupGoals = {
+  generation: [["generation", krea.pack], ["i2i", krea.pack], ["h3-generation", h3Image.pack]],
+  edit: [["qwen-edit", qwen.pack], ["edit", plans.get("edit").pack], ["h3-edit", h3Image.pack]],
+  character: [["character", krea.pack], ["character-swap", CHARACTER_SWAP_PACK]],
+  video: [["video", VIDEO_PACKS[0]], ["video", VIDEO_REFERENCE_PACK]],
+  "video-edit": [["video-edit", VIDEO_EDIT_PACK]],
+  post: [["post", { id: "post", name: "Post Processing", files: [] }]],
+};
+
+export function setupGoalPacks(goals) {
+  const packs = new Map();
+  for (const goal of goals) {
+    for (const [workspace, pack] of setupGoals[goal]) {
+      if (!packs.has(pack.id)) packs.set(pack.id, { ...pack, goals: [], workspaces: [] });
+      if (!packs.get(pack.id).goals.includes(goal)) packs.get(pack.id).goals.push(goal);
+      packs.get(pack.id).workspaces.push(workspace);
+    }
+  }
+  return [...packs.values()];
 }
 
 export function workspaceModelChoices(panel, field, names, families) {
@@ -57,14 +79,15 @@ export function workspaceModelStatus(panel, catalog, simulatedPack, hints = {}) 
     if (!requirements.has(field)) requirements.set(field, []);
     requirements.get(field).push(file);
   }
-  const installed = new Set(simulatedPack?.files.filter((file) => file.installed || file.location).map((file) => file.id));
+  const installed = new Set(simulatedPack?.files.filter((file) => file.installed || file.location).map(modelField));
   const modelChoices = {};
   const fileIds = [];
   for (const [field, files] of requirements) {
     if (simulatedPack) {
-      if (!files.some((file) => installed.has(file.id))) fileIds.push(...files.map((file) => file.id));
+      if (!installed.has(field)) fileIds.push(...files.map((file) => file.id));
     } else {
-      const choices = choicesFor(field, files, catalog[catalogFields[field]] || [], plan, catalog.families, hints[field]);
+      const choices = panel === "video-edit" ? catalog.choices[field]
+        : choicesFor(field, files, catalog[catalogFields[field]] || [], plan, catalog.families, hints[field]);
       if (!swap) modelChoices[field] = choices;
       const referenceOnly = panel === "video" && field === "model" && catalog.refModels?.length && catalog.nodes.includes("MiniMaxH3ReferenceToVideo");
       if (!choices.length && !referenceOnly) fileIds.push(...files.map((file) => file.id));

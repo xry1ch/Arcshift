@@ -321,6 +321,7 @@ export function setupSequenceBuilder({ api, getSettings, getCatalog, path, curre
   };
   return {
     refresh,
+    hasNext: (id) => !plan?.paused && plan?.job?.id === id && plan.completed.length + 1 < plan.clips.length,
     canRegenerate: (id) => plan?.mode === "review" && plan.job?.id === id,
     regenerate: (requestId) => command("regenerate", { requestId }),
   };

@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { modelsRoot } from "./onboarding-generation.mjs";
 import { InputError } from "./workflow.mjs";
 
-const folders = new Set(["diffusion_models", "text_encoders", "vae", "loras"]);
+const folders = new Set(["diffusion_models", "text_encoders", "vae", "loras", "checkpoints"]);
 const hub = "huggingface.co";
 // Hugging Face's published download hosts and its legacy LFS/Xet bridges.
 const downloadHosts = new Set([
