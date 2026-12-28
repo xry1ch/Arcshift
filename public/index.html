@@ -219,10 +219,20 @@
               </button>
               <button class="character-media-button character-media-icon" id="swap-profile-edit" type="button" aria-label="Edit character" title="View identity photos or edit character" hidden><svg class="heading-icon" aria-hidden="true"><use href="#heading-edit"/></svg></button>
             </div>
+            <div class="swap-preset-row" id="swap-preset-row" hidden>
+              <label for="swap-preset">Preset</label>
+              <select id="swap-preset"></select>
+              <button type="button" id="swap-preset-edit" class="character-media-button character-media-icon" title="Edit preset" aria-label="Edit preset" aria-haspopup="dialog" hidden><svg class="heading-icon" aria-hidden="true"><use href="#heading-edit"/></svg></button>
+              <button type="button" id="swap-preset-create" class="character-media-button character-media-icon" title="New preset" aria-label="New preset" aria-haspopup="dialog"><svg class="heading-icon" aria-hidden="true"><use href="#character-add-icon"/></svg></button>
+            </div>
             <div class="section-heading video-character-tools" id="video-character-tools" hidden>
               <button type="button" class="text-button" id="video-character-tag" title="Insert character references into the prompt"></button>
               <button type="button" class="text-button" id="video-character-remove" aria-label="Remove character from video">Remove</button>
             </div>
+            <label class="module-heading" id="video-character-frame" hidden>
+              Use first photo as first frame
+              <span class="switch"><input type="checkbox" data-setting="characterFirstFrame"><span></span></span>
+            </label>
             <p class="input-hint swap-profile-status" id="swap-library-status" role="status" hidden></p>
             <button type="button" id="swap-to-video-edit" class="text-button" hidden>Use in Video Edit →</button>
           </section>
@@ -2382,7 +2392,7 @@
             <p class="error-message" id="swap-cover-error" role="alert" hidden></p>
           </div>
           <div class="character-profile-fields">
-            <label for="swap-profile-name-input">Name<input id="swap-profile-name-input" type="text" maxlength="80" required></label>
+            <label for="swap-profile-name-input"><span id="swap-profile-name-label">Name</span><input id="swap-profile-name-input" type="text" maxlength="80" required></label>
             <section aria-labelledby="swap-photos-title">
               <div class="section-heading">
                 <h3 id="swap-photos-title" class="heading-with-icon"><svg class="heading-icon" aria-hidden="true"><use href="#heading-reference"/></svg>Identity photos</h3>
@@ -2428,7 +2438,7 @@
     <form id="swap-delete-form">
       <header class="refmod-modal-header">
         <span class="refmod-icon-well"><svg class="heading-icon" aria-hidden="true"><use href="#heading-trash"/></svg></span>
-        <div><h2 id="swap-delete-title">Delete character</h2><p>Remove this character and its identity photos from the Swap library.</p></div>
+        <div><h2 id="swap-delete-title">Delete character</h2><p id="swap-delete-description">Remove this character and its identity photos from the Swap library.</p></div>
       </header>
       <div class="refmod-modal-body">
         <div class="refmod-delete-target"><svg class="heading-icon" aria-hidden="true"><use href="#heading-person"/></svg><p id="swap-delete-name"></p></div>

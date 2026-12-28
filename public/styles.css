@@ -371,7 +371,20 @@ h1 .heading-icon { width: 22px; height: 22px; }
 .character-preset-field > label { margin-bottom: 8px; }
 .character-preset-field .lora-presets { margin-bottom: 0; }
 .character-identity { flex: none; }
+#swap-character { container-type: inline-size; }
 .character-identity .video-character-tools { margin: 8px 0 0; }
+#video-character-frame { flex-flow: row nowrap; gap: 8px; margin: 8px 0 0; font-size: 12px; }
+.swap-preset-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.swap-preset-row label { margin: 0; color: var(--muted); font-size: 12px; }
+.swap-preset-row select { flex: 1; width: 0; padding: 8px; column-gap: 6px; font-size: 12px; }
+.swap-preset-row .character-media-icon { flex: none; width: 30px; min-height: 34px; }
+@container (max-width: 232px) {
+  .swap-preset-row { flex-wrap: wrap; }
+  .swap-preset-row label { flex-basis: 100%; }
+  .swap-preset-row select { padding-inline: 6px; font-size: 11px; }
+  #swap-profile-detail { white-space: normal; }
+  #video-character-tag { font-size: 10px; }
+}
 .character-profile-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
 .character-profile-pick {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center;
@@ -2231,6 +2244,7 @@ dialog.refmod-modal { padding: 0; overflow: hidden; }
 .character-picker-dialog[open] { display: flex; flex-direction: column; max-block-size: calc(100dvh - 40px); }
 .character-profile-dialog { width: 652px; }
 .character-dialog-header > button { margin-inline-start: auto; }
+#swap-profile-title, #swap-picker-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .character-dialog-header > button .heading-icon { width: 14px; height: 14px; color: inherit; }
 .character-editor-tabs {
   padding: 4px 20px 0; border-bottom: 1px solid var(--line); background: var(--glass-rail);

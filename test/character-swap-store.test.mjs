@@ -119,6 +119,55 @@ test("Character Swap keeps local photos ordered across edits, restart and deleti
   assert.equal((await lstat(damagedPath)).isSymbolicLink(), true);
 });
 
+test("Character presets keep the original library intact and isolate saved photos, modes and revisions", async (t) => {
+  const { directory, store } = await libraryFixture(t);
+  const photos = [makePng(288, 320), makePng(336, 400), makePng(258, 256)];
+  const create = (name, parentId, images = photos, identityMode = "individual") =>
+    store.update({ action: "create", parentId, profile: { name, identityMode, images: images.map(upload) } });
+  await create("A");
+  const { profiles: [a, b] } = await create("B");
+  const file = join(directory, "profiles.json"), original = await readFile(file);
+  const reversed = [photos[2], photos[0]];
+  await Promise.all([create("Day", a.id, reversed), create("Night", a.id, photos, "mosaic"), create("Day", b.id)]);
+  const reopened = createCharacterSwapStore(directory);
+  const { profiles } = await reopened.read();
+  assert.equal(profiles.length, 2);
+  const [day, night] = profiles[0].presets;
+  assert.deepEqual(profiles[0], { ...a, presets: [day, night] });
+  assert.notEqual(day.id, profiles[1].presets[0].id);
+  assert.deepEqual(await reopened.find(day.id), day);
+  assert.deepEqual(await reopened.resolve(day.id, photoIds(day), "individual"), { profile: day, photos: reversed });
+  assert.deepEqual((await reopened.resolve(a.id)).photos, photos);
+  assert.ok((await reopened.resolve(night.id)).mosaic);
+  assert.deepEqual(await reopened.image(day.id, day.images[0].id), reversed[0]);
+  assert.equal(new URL(day.images[0].url, "http://localhost").searchParams.get("profileId"), day.id);
+  await assert.rejects(reopened.image(day.id, a.images[1].id), { status: 404 });
+  await assert.rejects(reopened.resolve(day.id, photoIds(night)), { status: 409 });
+  await assert.rejects(reopened.resolve(day.id, photoIds(day), "mosaic"), { status: 409 });
+  await assert.rejects(create("day", a.id), { status: 409 });
+  await assert.rejects(create("Original", a.id), { status: 400 });
+  await assert.rejects(create("Nested", day.id), { status: 400 });
+  await assert.rejects(create("Escape", "../"), { status: 400 });
+  await assert.rejects(reopened.find(day.id.replace(a.id, b.id)), { status: 404 });
+  await assert.rejects(reopened.find(day.id + ".extra"), { status: 400 });
+  const edit = { action: "edit", id: day.id, revision: day.revision, profile: { name: "Sunrise", cover } };
+  const { profiles: [edited] } = await reopened.update(edit);
+  assert.equal(edited.presets[0].cover, cover);
+  assert.deepEqual(edited.presets[1], night);
+  await assert.rejects(reopened.update(edit), { status: 409 });
+  await assert.rejects(reopened.update({ action: "delete", id: a.id, revision: a.revision,
+    presetRevisions: [day.revision, night.revision] }), { status: 409 });
+  await reopened.update({ action: "delete", id: night.id, revision: night.revision });
+  await assert.rejects(reopened.find(night.id), { status: 404 });
+  assert.deepEqual((await reopened.resolve(day.id)).photos, reversed);
+  assert.deepEqual(await readFile(file), original);
+  await reopened.update({ action: "delete", id: a.id, revision: a.revision, presetRevisions: [edited.presets[0].revision] });
+  await assert.rejects(reopened.find(day.id), { status: 404 });
+  assert.deepEqual((await reopened.read()).profiles, [profiles[1]]);
+  assert.deepEqual((await reopened.resolve(profiles[1].presets[0].id)).photos, photos);
+  await assert.rejects(lstat(join(directory, "presets", a.id, "photos", day.images[0].id + ".png")), { code: "ENOENT" });
+});
+
 test("Character Swap rejects invalid photos and preserves an unreadable library", async (t) => {
   const { directory, store } = await libraryFixture(t);
   const first = upload(makePng(320, 480)), second = upload(makePng(480, 320));

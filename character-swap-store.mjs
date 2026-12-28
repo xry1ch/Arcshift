@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, rename, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { characterCoverFields } from "./character-profile-store.mjs";
@@ -64,14 +64,21 @@ function profileRevision(profile) {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
-function withUrls(profile) {
-  return { ...profile, revision: profileRevision(profile), images: profile.images.map((image) => ({
-    ...image, url: `/api/character-swap/image?${new URLSearchParams({ profileId: profile.id, photoId: image.id })}`,
+function withUrls(profile, parentId) {
+  const id = parentId ? `${parentId}.${profile.id}` : profile.id;
+  return { ...profile, id, revision: profileRevision(profile), images: profile.images.map((image) => ({
+    ...image, url: `/api/character-swap/image?${new URLSearchParams({ profileId: id, photoId: image.id })}`,
   })) };
 }
 
-const response = (profiles) => ({ profiles: profiles.map(withUrls) });
 const fileInfo = (path) => lstat(path).catch((error) => { if (error.code !== "ENOENT") throw error; });
+
+async function folder(path, create = false) {
+  if (create) await mkdir(path, { recursive: true });
+  const info = await fileInfo(path);
+  if (info && !info.isDirectory()) throw new InputError("Character Swap storage must use ordinary folders.", 500);
+  return Boolean(info);
+}
 
 async function writeAtomic(path, data) {
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -85,7 +92,7 @@ async function writeAtomic(path, data) {
   } finally { await unlink(temporary).catch(() => {}); }
 }
 
-export function createCharacterSwapStore(directory = fileURLToPath(new URL("./User/character-swap", import.meta.url))) {
+function photoLibrary(directory, parentId) {
   const root = resolve(directory), metadata = join(root, "profiles.json"), photos = join(root, "photos");
   const mosaics = join(root, "mosaics");
   const photoPath = (id) => join(photos, `${id}.png`);
@@ -93,20 +100,6 @@ export function createCharacterSwapStore(directory = fileURLToPath(new URL("./Us
     const key = createHash("sha256").update(JSON.stringify([version, ...profile.images.map(({ id }) => id)])).digest("hex");
     return join(mosaics, `${profile.id}-${key}.png`);
   };
-  let pending = Promise.resolve();
-
-  function serialize(operation) {
-    const task = pending.then(operation);
-    pending = task.catch(() => {});
-    return task;
-  }
-
-  async function folder(path, create = false) {
-    if (create) await mkdir(path, { recursive: true });
-    const info = await fileInfo(path);
-    if (info && !info.isDirectory()) throw new InputError("Character Swap storage must use ordinary folders.", 500);
-    return Boolean(info);
-  }
 
   async function readProfiles() {
     if (!await folder(root)) return [];
@@ -133,7 +126,10 @@ export function createCharacterSwapStore(directory = fileURLToPath(new URL("./Us
       if (new Set(profiles.map(({ id }) => id)).size !== profiles.length
         || new Set(profiles.map(({ name }) => name.toLowerCase())).size !== profiles.length) throw new Error("Duplicate Character Swap profile.");
       return profiles;
-    } catch { throw new InputError("User/character-swap/profiles.json is invalid. Fix the file before changing character profiles.", 500); }
+    } catch {
+      const file = parentId ? `presets/${parentId}/profiles.json` : "profiles.json";
+      throw new InputError(`User/character-swap/${file} is invalid. Fix the file before changing character profiles.`, 500);
+    }
   }
 
   function profileIndex(profiles, id) {
@@ -179,109 +175,184 @@ export function createCharacterSwapStore(directory = fileURLToPath(new URL("./Us
     return bytes;
   }
 
-  function update({ action, id, revision, profile }) {
-    return serialize(async () => {
-      if (!["create", "edit", "delete"].includes(action)) throw new InputError("Invalid Character Swap profile action.");
-      const profiles = await readProfiles();
-      const index = action === "create" ? profiles.length : profileIndex(profiles, id);
-      const previous = profiles[index];
-      if (previous && revision !== undefined && revision !== profileRevision(previous)) {
-        throw new InputError("This Character Swap profile changed. Reopen it and try again.", 409);
+  async function update({ action, id, revision, profile }) {
+    if (!["create", "edit", "delete"].includes(action)) throw new InputError("Invalid Character Swap profile action.");
+    const profiles = await readProfiles();
+    const index = action === "create" ? profiles.length : profileIndex(profiles, id);
+    const previous = profiles[index];
+    if (previous && revision !== undefined && revision !== profileRevision(previous)) {
+      throw new InputError("This Character Swap profile changed. Reopen it and try again.", 409);
+    }
+    const uploads = new Map();
+    if (action === "delete") profiles.splice(index, 1);
+    else {
+      const name = profileName(profile?.name);
+      const { identityMode = previous?.identityMode ?? "mosaic" } = profile;
+      choice(identityMode, CHARACTER_SWAP_IDENTITY_MODES, "Identity photo mode");
+      if (parentId && name.toLowerCase() === "original") throw new InputError("Original is reserved for the character's first photo set.");
+      if (profiles.some((item, position) => position !== index && item.name.toLowerCase() === name.toLowerCase())) {
+        throw new InputError(parentId ? "A preset with this name already exists." : "A character with this name already exists.", 409);
       }
-      const uploads = new Map();
-      if (action === "delete") profiles.splice(index, 1);
-      else {
-        const name = profileName(profile?.name);
-        const { identityMode = previous?.identityMode ?? "mosaic" } = profile;
-        choice(identityMode, CHARACTER_SWAP_IDENTITY_MODES, "Identity photo mode");
-        if (profiles.some((item, position) => position !== index && item.name.toLowerCase() === name.toLowerCase())) {
-          throw new InputError("A character with this name already exists.", 409);
+      const submitted = profile.images === undefined && previous ? previous.images : profile.images;
+      verifyPhotoCount(submitted);
+      const images = submitted.map((image) => {
+        if (image?.data !== undefined) {
+          const bytes = decodePhoto(image.data), photo = photoInfo(bytes);
+          uploads.set(photo.id, bytes);
+          return photo;
         }
-        const submitted = profile.images === undefined && previous ? previous.images : profile.images;
-        verifyPhotoCount(submitted);
-        const images = submitted.map((image) => {
-          if (image?.data !== undefined) {
-            const bytes = decodePhoto(image.data), photo = photoInfo(bytes);
-            uploads.set(photo.id, bytes);
-            return photo;
-          }
-          const retained = previous?.images.find(({ id }) => id === image?.id);
-          if (!retained) throw new InputError("Choose an identity photo for this profile.");
-          return retained;
-        });
-        verifyUniquePhotos(images);
-        const coverData = previous && !coverKeys.some((key) => Object.hasOwn(profile, key)) ? previous : profile;
-        profiles[index] = { id: previous?.id ?? randomUUID(), name, identityMode, images, ...swapCoverFields(coverData) };
-      }
+        const retained = previous?.images.find(({ id }) => id === image?.id);
+        if (!retained) throw new InputError("Choose an identity photo for this profile.");
+        return retained;
+      });
+      verifyUniquePhotos(images);
+      const coverData = previous && !coverKeys.some((key) => Object.hasOwn(profile, key)) ? previous : profile;
+      profiles[index] = { id: previous?.id ?? randomUUID(), name, identityMode, images, ...swapCoverFields(coverData) };
+    }
 
-      const created = [];
-      let hasPhotos;
-      try {
-        await folder(root, true);
-        hasPhotos = await folder(photos, action !== "delete");
-        if (action !== "delete") {
-          for (const image of profiles[index].images) {
-            const bytes = uploads.get(image.id), path = photoPath(image.id);
-            if (!bytes) { await readPhoto(image); continue; }
-            const existing = await fileInfo(path);
-            if (existing) {
-              if (!existing.isFile()) throw new InputError("Character Swap storage must use ordinary files.", 409);
-              try { await readPhoto(image); continue; }
-              catch (error) { if (error.status !== 409) throw error; }
-            }
-            await writeAtomic(path, bytes);
-            if (!existing) created.push(path);
+    const created = [];
+    let hasPhotos;
+    try {
+      await folder(root, true);
+      hasPhotos = await folder(photos, action !== "delete");
+      if (action !== "delete") {
+        for (const image of profiles[index].images) {
+          const bytes = uploads.get(image.id), path = photoPath(image.id);
+          if (!bytes) { await readPhoto(image); continue; }
+          const existing = await fileInfo(path);
+          if (existing) {
+            if (!existing.isFile()) throw new InputError("Character Swap storage must use ordinary files.", 409);
+            try { await readPhoto(image); continue; }
+            catch (error) { if (error.status !== 409) throw error; }
           }
-          await prepareMosaic(profiles[index], created);
+          await writeAtomic(path, bytes);
+          if (!existing) created.push(path);
         }
-        await writeAtomic(metadata, `${JSON.stringify({ profiles }, null, 2)}\n`);
-      } catch (error) {
-        for (const path of created) await unlink(path).catch(() => {});
-        if (error instanceof InputError) throw error;
-        throw new InputError("Could not save Character Swap profiles.", 500);
+        await prepareMosaic(profiles[index], created);
       }
+      await writeAtomic(metadata, `${JSON.stringify({ profiles }, null, 2)}\n`);
+    } catch (error) {
+      for (const path of created) await unlink(path).catch(() => {});
+      if (error instanceof InputError) throw error;
+      throw new InputError("Could not save Character Swap profiles.", 500);
+    }
 
-      if (previous && hasPhotos) {
-        const retained = new Set(profiles.flatMap(({ images }) => images.map((image) => image.id)));
-        for (const { id } of previous.images) if (!retained.has(id)) await unlink(photoPath(id)).catch(() => {});
+    if (previous && hasPhotos) {
+      const retained = new Set(profiles.flatMap(({ images }) => images.map((image) => image.id)));
+      for (const { id } of previous.images) if (!retained.has(id)) await unlink(photoPath(id)).catch(() => {});
+    }
+    if (previous && (action === "delete" || mosaicPath(previous) !== mosaicPath(profiles[index]))) {
+      if (await folder(mosaics).catch(() => false)) {
+        await Promise.all(["mosaic-v1", "mosaic-v2"].map((version) => unlink(mosaicPath(previous, version)).catch(() => {})));
       }
-      if (previous && (action === "delete" || mosaicPath(previous) !== mosaicPath(profiles[index]))) {
-        if (await folder(mosaics).catch(() => false)) {
-          await Promise.all(["mosaic-v1", "mosaic-v2"].map((version) => unlink(mosaicPath(previous, version)).catch(() => {})));
-        }
-      }
-      return response(profiles);
-    });
+    }
+    return profiles;
   }
 
   async function find(id) {
     const profiles = await readProfiles();
-    return withUrls(profiles[profileIndex(profiles, id)]);
+    return profiles[profileIndex(profiles, id)];
   }
 
-  function image(profileId, photoId) {
-    return serialize(async () => {
-      if (typeof photoId !== "string" || !photoIdPattern.test(photoId)) throw new InputError("Invalid identity photo ID.");
-      const profile = await find(profileId);
-      const photo = profile.images.find(({ id }) => id === photoId);
-      if (!photo) throw new InputError("This identity photo is unavailable.", 404);
-      return readPhoto(photo);
-    });
+  async function image(profileId, photoId) {
+    if (typeof photoId !== "string" || !photoIdPattern.test(photoId)) throw new InputError("Invalid identity photo ID.");
+    const profile = await find(profileId);
+    const photo = profile.images.find(({ id }) => id === photoId);
+    if (!photo) throw new InputError("This identity photo is unavailable.", 404);
+    return readPhoto(photo);
   }
 
-  function resolveIdentity(profileId, expectedPhotoIds, expectedMode) {
-    return serialize(async () => {
-      const profile = await find(profileId);
-      if (expectedMode !== undefined && profile.identityMode !== expectedMode) {
-        throw new InputError("The character's identity photo mode changed. Refresh Arcshift before swapping.", 409);
+  async function resolveIdentity(profileId, expectedPhotoIds, expectedMode) {
+    const profile = await find(profileId);
+    if (expectedMode !== undefined && profile.identityMode !== expectedMode) {
+      throw new InputError("The character's identity photo mode changed. Refresh Arcshift before swapping.", 409);
+    }
+    if (expectedPhotoIds && (profile.images.length !== expectedPhotoIds.length || profile.images.some(({ id }, index) => id !== expectedPhotoIds[index]))) {
+      throw new InputError("The character’s identity photos changed. Refresh Arcshift before swapping.", 409);
+    }
+    const identity = profile.identityMode === "individual" ? { photos: await Promise.all(profile.images.map(readPhoto)) }
+      : { mosaic: await prepareMosaic(profile) };
+    return { profile: withUrls(profile, parentId), ...identity };
+  }
+
+  return { read: readProfiles, update, find, image, resolve: resolveIdentity };
+}
+
+export function createCharacterSwapStore(directory = fileURLToPath(new URL("./User/character-swap", import.meta.url))) {
+  const characters = photoLibrary(directory);
+  // Keep the original library readable by releases without preset support.
+  const root = join(directory, "presets");
+  const presets = (parentId) => photoLibrary(join(root, parentId), parentId);
+  let pending = Promise.resolve();
+  function serialize(operation) {
+    const task = pending.then(operation);
+    pending = task.catch(() => {});
+    return task;
+  }
+
+  async function read(originals) {
+    const profiles = (originals ?? await characters.read()).map(profile => withUrls(profile));
+    if (profiles.length && await folder(root)) {
+      const saved = new Set(await readdir(root));
+      await Promise.all(profiles.filter(({ id }) => saved.has(id)).map(async profile => {
+        const items = await presets(profile.id).read();
+        if (items.length) profile.presets = items.map(item => withUrls(item, profile.id));
+      }));
+    }
+    return { profiles };
+  }
+
+  async function locate(key) {
+    if (typeof key !== "string" || !key.includes(".")) return { library: characters, id: key };
+    const [parentId, id, extra] = key.split(".", 3);
+    if (extra !== undefined || !profileIdPattern.test(id)) throw new InputError("Invalid character preset ID.");
+    await characters.find(parentId);
+    await folder(root);
+    return { library: presets(parentId), parentId, id };
+  }
+
+  async function update(data) {
+    if (data.parentId !== undefined) {
+      if (data.action !== "create") throw new InputError("Choose a saved preset to edit.");
+      await characters.find(data.parentId);
+      await folder(root);
+      await presets(data.parentId).update(data);
+      return read();
+    }
+    const { library, id, parentId } = await locate(data.id);
+    if (parentId) {
+      if (data.action === "create") throw new InputError("Choose a saved character for this preset.");
+      await library.update({ ...data, id });
+      return read();
+    }
+    if (data.action === "delete") {
+      await characters.find(id);
+      const children = await folder(root) ? await presets(id).read() : [];
+      const expected = data.presetRevisions ?? [];
+      if (!Array.isArray(expected) || expected.length !== children.length || children.some((child, i) => expected[i] !== profileRevision(child))) {
+        throw new InputError("This character's presets changed. Reopen it and try again.", 409);
       }
-      if (expectedPhotoIds && (profile.images.length !== expectedPhotoIds.length || profile.images.some(({ id }, index) => id !== expectedPhotoIds[index]))) {
-        throw new InputError("The character’s identity photos changed. Refresh Arcshift before swapping.", 409);
-      }
-      if (profile.identityMode === "individual") return { profile, photos: await Promise.all(profile.images.map(readPhoto)) };
-      return { profile, mosaic: await prepareMosaic(profile) };
-    });
+      const remaining = await characters.update(data);
+      for (const child of children) await presets(id).update({ action: "delete", id: child.id });
+      return read(remaining);
+    }
+    return read(await characters.update(data));
   }
 
-  return { async read() { return response(await readProfiles()); }, update, find, image, resolve: resolveIdentity };
+  return {
+    read: () => serialize(() => read()),
+    update: data => serialize(() => update(data)),
+    find: key => serialize(async () => {
+      const { library, parentId, id } = await locate(key);
+      return withUrls(await library.find(id), parentId);
+    }),
+    image: (key, photoId) => serialize(async () => {
+      const { library, id } = await locate(key);
+      return library.image(id, photoId);
+    }),
+    resolve: (key, ids, mode) => serialize(async () => {
+      const { library, id } = await locate(key);
+      return library.resolve(id, ids, mode);
+    }),
+  };
 }

@@ -171,7 +171,11 @@ Start in **Standard**. Choose **Image**, **Text** or **References** in Input. Re
 
 In **References**, you can choose a saved H3 character above the prompt or use **New character**. The library and edits are shared with **Character Swap**, but each workspace remembers its own selection. **Remove** clears the video selection without deleting the character. Image and Text modes ignore this selection.
 
-Click the character’s picture tag to insert it into your prompt. **Mosaic** uses `<Picture 1>` for all identity photos. **Individual** assigns one picture per photo in order. Other images follow those numbers, so check existing tags when changing characters. The character can be the only reference and counts toward the nine-image limit.
+Click the character’s picture tag to insert it into your prompt. **Mosaic** uses `<Picture 1>` for all identity photos. **Individual** assigns one picture per photo in order. Other images follow those numbers, so check existing tags when changing characters or presets. The character can be the only reference and counts toward the nine-image limit.
+
+Use **Preset** under the character to switch between **Original** and other photo sets. Select **+** to add a named preset with two to six photos, its own avatar and photo mode. The pencil beside the preset edits that set. The pencil beside the character edits the original. Character Swap, Video Generation and Video Edit share the presets and remember their selections separately.
+
+With **Individual**, turn on **Use first photo as first frame** to start a video on the selected set’s first photo. This uses the same image as `<Picture 1>` without taking another reference slot. Turn it off to return to a manually attached frame.
 
 In **References**, attach an optional **First frame** to guide the opening composition. For a turn, use a rear view here and add a frontal portrait under **Add references**. Try `The woman from <Picture 1> turns around and looks into the camera.` The frame has its own slot, separate from Image mode, and takes no reference number. Add at least one regular reference. Total Pixels follows the frame's aspect ratio. Fixed dimensions center-crop it. The guide applies to the opening shot only and requires ComfyUI's `MiniMaxH3AddGuide`.
 

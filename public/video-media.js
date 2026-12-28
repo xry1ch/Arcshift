@@ -46,10 +46,12 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   let reference, referenceBusy = false, referenceVersion = 0;
   const frames = { "last-frame": null, "ref-first-frame": null };
   let references = [], mediaBusy = false, catalog;
-  let identityPictures = [];
+  let identityPictures = [], identityPhoto;
+  const config = () => getSettings();
+  const characterFrame = (settings) => settings?.mode === "ref2va" && settings.characterFirstFrame && identityPhoto;
+  const firstFrame = () => characterFrame(config()) || frames["ref-first-frame"];
   const allTags = () => referenceTags([...identityPictures, ...references]);
   const imageCount = (items) => identityPictures.length + items.filter(item => item.kind === "image").length;
-  const config = () => getSettings();
   const profileControls = $("#video-profiles");
   profileControls.onchange = event => applyProfile(profiles[event.target.value]);
   function applyProfile(profile) {
@@ -68,7 +70,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     if (config()?.mode === "ref2va" && imageCount(references) > REFERENCE_LIMITS.image) {
       return "Use up to 9 images including the character. Remove images or switch the character to Mosaic.";
     }
-    if (frames["ref-first-frame"] && !catalog.nodes.includes("MiniMaxH3AddGuide")) return "Update ComfyUI or remove the first frame to use REF2VA.";
+    if (firstFrame() && !catalog.nodes.includes("MiniMaxH3AddGuide")) return "Update ComfyUI or remove the first frame to use REF2VA.";
     if (references.some((item) => item.kind === "video" && (!catalog.nodes.includes("ArcshiftH3VideoReference") || !supportsQuality(item.quality ?? "native")))) {
       return "Restart ComfyUI through Arcshift to use these video settings.";
     }
@@ -102,6 +104,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     duration.style.setProperty("--range-fill", `${(value.duration - 1) / (duration.max - 1) * 100}%`);
     $("#video-image-body").hidden = value.mode !== "i2va";
     $("#video-reference-body").hidden = value.mode !== "ref2va";
+    renderFrame("ref-first-frame", firstFrame());
     const refHint = $("#video-ref-hint");
     refHint.textContent = referenceProblem() || (!/ref2va/i.test(value.refModel) ? "Check that this custom model supports REF2VA." : "");
     refHint.hidden = !refHint.textContent;
@@ -122,7 +125,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
     megapixels.setAttribute("aria-valuetext", `${megapixelsLabel}${megapixelsOutput.title ? `. ${megapixelsOutput.title}` : ""}`);
     megapixels.style.setProperty("--range-fill", `${(megapixels.valueAsNumber - minMP) / (maxMP - minMP) * 100}%`);
     $("#video-dimensions").classList.toggle("sr-only", value.scaleMode === "dimensions");
-    const size = videoDimensions(value, value.mode === "ref2va" ? frames["ref-first-frame"] : source?.bitmap);
+    const size = videoDimensions(value, value.mode === "ref2va" ? firstFrame() : source?.bitmap);
     $("#video-dimensions").textContent = value.mode === "i2va" && !source && value.scaleMode === "mp" ? "Attach a first frame to use its aspect ratio." : size && Number.isFinite(size.width + size.height) ? `${size.width} × ${size.height} px` : "Choose a valid video size.";
     const frameCount = context ? extensionFrames(value.duration, context) - context : videoFrames(value.duration);
     $("#video-timing").textContent = Number.isFinite(frameCount) ? `${context ? "Adds" : "Output"} ~${(frameCount / 24).toFixed(2)} s at 24 fps` : "";
@@ -140,12 +143,15 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   function showFrame(slot, image) {
     if (frames[slot]) URL.revokeObjectURL(frames[slot].url);
     frames[slot] = image && { ...image, url: URL.createObjectURL(image.blob) };
+    renderFrame(slot, frames[slot]);
+  }
+  function renderFrame(slot, image) {
     const framePicker = $("#" + slot + "-pick");
     const thumbnail = framePicker.querySelector("img");
     thumbnail.hidden = $("#" + slot + "-remove").hidden = !image;
     framePicker.querySelector("span").hidden = !!image;
-    if (image) thumbnail.src = frames[slot].url;
-    else thumbnail.removeAttribute("src");
+    if (!image) thumbnail.removeAttribute("src");
+    else if (thumbnail.getAttribute("src") !== image.url) thumbnail.src = image.url;
   }
   function referenceControls(row, item, index) {
     const photo = item.kind === "image";
@@ -262,6 +268,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
         const frame = { blob, name, width: bitmap.width, height: bitmap.height };
         bitmap.close();
         showFrame(slot, frame);
+        if (slot === "ref-first-frame" && characterFrame(config())) disableCharacterFrame();
         await writeDraftAsset("video-" + slot, frame);
         return;
       }
@@ -380,11 +387,17 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
       renderReferences(); refresh();
     } catch { refError("Could not restore the video references."); }
   }
+  function disableCharacterFrame() {
+    config().characterFirstFrame = false;
+    $("#video-character-frame input").checked = false;
+    onChange();
+  }
   for (const slot of [...Object.keys(frames), null]) {
     const picker = slot ? $("#" + slot + "-pick") : $("#video-ref-pick");
     const field = slot ? $("#" + slot + "-file") : $("#video-ref-files");
     if (slot) $("#" + slot + "-remove").onclick = async () => {
       if (mediaBusy) return;
+      if (slot === "ref-first-frame" && characterFrame(config())) return disableCharacterFrame();
       const report = slot === "last-frame" ? error : refError;
       showFrame(slot, null); report(); refresh();
       try { await writeDraftAsset("video-" + slot, null); } catch { report("Could not remove the stored frame."); }
@@ -506,7 +519,8 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
   });
   return {
     refresh, transfer, applyProfile, animationDraft: () => source?.animationDraft,
-    setIdentityPictures(count) {
+    setIdentityPictures(count, firstPhoto) {
+      identityPhoto = firstPhoto;
       identityPictures = Array.from({ length: count }, () => ({ kind: "image" }));
       const tags = referenceTags(identityPictures).flat();
       const button = $("#video-character-tag");
@@ -555,7 +569,7 @@ export function createVideoMedia({ getSettings, isActive, onChange, onBusyChange
       if (snapshot.mode === "ref2va") {
         const problem = referenceProblem();
         if (problem) throw new Error(problem);
-        const first = frames["ref-first-frame"];
+        const first = !characterFrame(snapshot) && frames["ref-first-frame"];
         const items = [];
         for (const { kind, blob, soundtrack, identityOnly, quality } of structuredClone(references)) {
           const asset = kind === "image" ? await uploadStill({ blob }, kind, "reference") : await uploadVideoAsset(blob, kind, kind, "reference");

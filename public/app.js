@@ -2948,6 +2948,7 @@ async function prepareVideo(values) {
   if (identity) {
     const { references } = await api("/api/video/character", identity, 180_000);
     values.references.unshift(...references);
+    if (values.characterFirstFrame && identity.identityMode === "individual") values.source = references[0].name;
   }
 }
 
@@ -4514,8 +4515,8 @@ swapMedia = createCharacterMedia({ panel: "character-swap", isActive: () => pane
 swapReferences = createSwapReferences({ isActive: () => panelActive("character-swap"), onChange: syncButtons });
 swapProfiles = createSwapProfiles({
   api, isActive: () => panelActive("character-swap") || panelActive("video-edit") || (panelActive("video") && settings?.mode === "ref2va"),
-  onStatus: (count) => {
-    if (panel === "video") videoMedia.setIdentityPictures(count);
+  onStatus: (count, firstPhoto) => {
+    if (panel === "video") videoMedia.setIdentityPictures(count, firstPhoto);
     else if (panel === "character-swap") swapReferences.setIdentityPictures(count || 1);
     syncButtons();
   },

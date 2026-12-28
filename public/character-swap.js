@@ -180,9 +180,16 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
   const identityDrop = $("swap-identity-drop"), identityPick = $("swap-identity-pick");
   const identityModes = [...editor.querySelectorAll('[name="swap-identity-mode"]')];
   const input = $("swap-profile-files"), nameInput = $("swap-profile-name-input"), save = $("swap-profile-save");
+  const preset = $("swap-preset");
   let settings, profiles = [], photos = [], editingId = "", editingRevision, libraryError = "", opening = false, pending;
-  let request = 0;
-  const selected = () => profiles.find(({ id }) => id === settings?.characterProfileId);
+  let request = 0, editingParent, editingPresets;
+  const owner = (id) => profiles.find(profile => profile.id === id || profile.presets?.some(item => item.id === id));
+  const find = (id) => {
+    const character = owner(id);
+    return character?.id === id ? character : character?.presets?.find(item => item.id === id);
+  };
+  const selected = () => find(settings?.characterProfileId);
+  const avatar = (profile) => profile.cover || profile.images[0].url;
   const coverEditor = createCoverEditor({
     prefix: "swap-cover", onChange: renderEditor, onError: (message) => notice("swap-cover-error", message),
   });
@@ -192,19 +199,35 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
 
   function renderSummary() {
     const profile = selected();
+    const character = owner(profile?.id);
+    const isPreset = profile !== character;
+    const photo = isPreset ? avatar(profile) : profile?.cover;
     const cover = $("swap-profile-cover");
-    cover.hidden = !profile?.cover;
-    if (profile?.cover) cover.src = profile.cover;
+    cover.hidden = !photo;
+    if (photo) cover.src = photo;
     else cover.removeAttribute("src");
-    $("swap-profile-placeholder").hidden = !!profile?.cover;
-    $("swap-profile-name").textContent = profile?.name || "No character selected";
+    $("swap-profile-placeholder").hidden = !!photo;
+    $("swap-profile-name").textContent = character?.name || "No character selected";
     $("swap-profile-detail").textContent = profile ? (settings.mode === "swap" ? "First identity photo" : countText(profile))
       : settings?.mode === "ref2va" ? "Optional · H3 identity photos"
       : profiles.length ? "Choose a saved character" : "Create a character with identity photos";
     $("swap-profile-edit").hidden = !profile;
+    $("swap-profile-edit").title = character?.presets ? "Edit character and original photos" : "View identity photos or edit character";
+    $("swap-preset-row").hidden = !character;
+    $("swap-preset-edit").hidden = !isPreset;
+    preset.replaceChildren();
+    if (character) {
+      preset.add(new Option("Original", character.id));
+      for (const item of character.presets ?? []) preset.add(new Option(item.name, item.id));
+      preset.value = profile.id;
+      preset.disabled = !character.presets?.length;
+      preset.title = preset.selectedOptions[0].text;
+    }
     $("video-character-tools").hidden = settings?.mode !== "ref2va" || !settings.characterProfileId;
     notice("swap-library-status", libraryError);
-    onStatus(profile?.identityMode === "individual" ? profile.images.length : profile ? 1 : 0);
+    const individual = profile?.identityMode === "individual";
+    $("video-character-frame").hidden = settings?.mode !== "ref2va" || !individual;
+    onStatus(individual ? profile.images.length : profile ? 1 : 0, individual ? profile.images[0] : null);
   }
 
   function select(profile, workspaceSettings = settings) {
@@ -214,15 +237,16 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
   }
 
   function renderPicker() {
+    const active = owner(settings.characterProfileId);
     const cards = profiles.map((profile) => {
       const card = document.createElement("button");
       card.type = "button";
       card.className = "character-picker-card";
-      card.setAttribute("aria-pressed", String(profile.id === settings.characterProfileId));
+      card.setAttribute("aria-pressed", String(profile === active));
       const caption = document.createElement("span");
       caption.className = "character-picker-label";
       const title = document.createElement("strong"), count = document.createElement("small");
-      title.textContent = profile.name; count.textContent = countText(profile);
+      title.textContent = profile.name; count.textContent = profile.presets ? (profile.presets.length + 1) + " presets" : countText(profile);
       caption.append(title, count);
       const cover = profile.cover ? thumbnail(profile.cover) : document.createElement("span");
       if (profile.cover) cover.loading = "lazy";
@@ -232,7 +256,7 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
         cover.textContent = Array.from(profile.name)[0].toLocaleUpperCase();
       }
       card.append(cover, caption);
-      card.addEventListener("click", () => { select(profile); picker.close(); });
+      card.addEventListener("click", () => { select(profile === active ? selected() : profile); picker.close(); });
       return card;
     });
     $("swap-picker-grid").replaceChildren(...cards);
@@ -272,15 +296,21 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     }
   }
 
-  function openEditor(profile) {
+  function openEditor(profile, parent) {
     if (!isActive() || busy() || !settings) return;
     photos = [...(profile?.images || [])];
     editingId = profile?.id || "";
     editingRevision = profile?.revision;
-    for (const option of identityModes) option.checked = option.value === (profile?.identityMode ?? "mosaic");
+    editingParent = parent;
+    editingPresets = profile?.presets?.map(item => item.revision);
+    const mode = profile?.identityMode ?? (parent && selected()?.identityMode) ?? "mosaic";
+    for (const option of identityModes) option.checked = option.value === mode;
     nameInput.value = profile?.name || "";
-    $("swap-profile-title").textContent = profile ? "Edit character" : "Create character";
-    save.textContent = profile ? "Save changes" : "Create character";
+    const action = profile ? "Edit" : "Create";
+    $("swap-profile-title").textContent = parent ? `${action} preset · ${parent.name}`
+      : editingPresets ? "Edit character · Original" : `${action} character`;
+    $("swap-profile-name-label").textContent = parent ? "Preset name" : "Name";
+    save.textContent = profile ? "Save changes" : parent ? "Create preset" : "Create character";
     $("swap-profile-delete").hidden = !profile;
     notice("swap-profile-error");
     notice("swap-cover-error");
@@ -328,7 +358,10 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     if (isActive() && settings) { renderPicker(); picker.showModal(); }
   });
   for (const id of ["swap-profile-create", "swap-picker-create"]) $(id).addEventListener("click", () => openEditor());
-  $("swap-profile-edit").addEventListener("click", () => { if (selected()) openEditor(selected()); });
+  $("swap-profile-edit").addEventListener("click", () => openEditor(owner(settings.characterProfileId)));
+  preset.addEventListener("change", () => select(find(preset.value)));
+  $("swap-preset-create").addEventListener("click", () => openEditor(null, owner(settings.characterProfileId)));
+  $("swap-preset-edit").addEventListener("click", () => openEditor(selected(), owner(settings.characterProfileId)));
   $("video-character-remove").addEventListener("click", () => {
     select(null);
     $("swap-profile-pick").focus();
@@ -381,26 +414,37 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
     const name = nameInput.value.trim(), id = editingId, revision = editingRevision, workspaceSettings = settings;
     if (!name || photos.length < 2) return;
     const identityMode = editorMode();
+    const parentId = editingParent?.id;
     void mutate("swap-profile-error", async () => ({
-      action: id ? "edit" : "create", id, revision, profile: {
+      action: id ? "edit" : "create", id, revision, ...(!id && parentId && { parentId }), profile: {
         name, identityMode, ...coverEditor.fields(),
         images: await Promise.all(photos.map(async (photo) => photo.id ? { id: photo.id } : { data: await readDataUrl(photo.blob) })),
       },
     }), () => {
-      select(profiles.find((item) => id ? item.id === id : item.name === name), workspaceSettings);
+      const items = parentId ? owner(parentId).presets : profiles;
+      const saved = items.find((item) => id ? item.id === id : item.name === name);
+      if (id && !parentId && owner(workspaceSettings.characterProfileId) === saved) {
+        select(find(workspaceSettings.characterProfileId), workspaceSettings);
+      } else select(saved, workspaceSettings);
       if (editor.open) editor.close();
     });
   });
   $("swap-profile-delete").addEventListener("click", () => {
-    $("swap-delete-name").textContent = profiles.find(({ id }) => id === editingId)?.name || "";
+    const item = find(editingId);
+    if (!item) return;
+    $("swap-delete-title").textContent = $("swap-delete-confirm").textContent = editingParent ? "Delete preset" : "Delete character";
+    $("swap-delete-description").textContent = editingParent ? "Remove only this preset and its identity photos. Keep the character and its other presets."
+      : item.presets?.length ? "Remove this character, all its presets and their identity photos from the Swap library."
+      : "Remove this character and its identity photos from the Swap library.";
+    $("swap-delete-name").textContent = editingParent ? editingParent.name + " · " + item.name : item.name;
     notice("swap-delete-error");
     deletion.showModal();
   });
   $("swap-delete-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const id = editingId, revision = editingRevision, workspaceSettings = settings;
-    void mutate("swap-delete-error", () => ({ action: "delete", id, revision }), () => {
-      if (workspaceSettings.characterProfileId === id) select(null, workspaceSettings);
+    void mutate("swap-delete-error", () => ({ action: "delete", id, revision, presetRevisions: editingPresets }), () => {
+      select(editingParent && find(editingParent.id), workspaceSettings);
       if (deletion.open) deletion.close();
       if (editor.open) editor.close();
     });
@@ -431,7 +475,10 @@ export function createSwapProfiles({ api, isActive, onSelect, onStatus }) {
       renderSummary();
     },
     ready: () => !$("swap-character").inert && Boolean(selected()) && !libraryError,
-    choices: () => profiles.map(({ id, name }) => ({ id, name })),
+    choices: () => profiles.flatMap(character => [
+      { id: character.id, name: character.name },
+      ...(character.presets ?? []).map(item => ({ id: item.id, name: character.name + " · " + item.name })),
+    ]),
     identity() {
       const profile = selected();
       return { identityMode: profile?.identityMode ?? "mosaic", identityPhotoIds: profile?.images.map(({ id }) => id) || [] };
